@@ -194,6 +194,18 @@ fn scp_host_and_path(text: &str) -> Option<(&str, &str)> {
     (segments > 1).then_some((host, path))
 }
 
+/// GitHub and GitLab serve SSH on port 443 from these hosts; their web host is the canonical one.
+pub fn canonical_git_remote_host(host: &str) -> &str {
+    let base = host.strip_suffix(":443").unwrap_or(host);
+    if base.eq_ignore_ascii_case("ssh.github.com") {
+        "github.com"
+    } else if base.eq_ignore_ascii_case("altssh.gitlab.com") {
+        "gitlab.com"
+    } else {
+        host
+    }
+}
+
 /// The host and repository path a remote names, lower case and without a port, or `None` for a
 /// remote that names no host, such as a local path. Most hosts serve `name.git` as `name`, so the
 /// path drops that suffix unless `keep_git_suffix` asks for the name as written.
@@ -221,7 +233,7 @@ pub fn parse_git_remote_repository(
             && segments.len() > 1
         {
             return Some(GitRemoteRepository {
-                host: host.to_owned(),
+                host: canonical_git_remote_host(host).to_owned(),
                 path: canonical_repository_path(&segments.join("/")),
             });
         }
@@ -235,7 +247,7 @@ pub fn parse_git_remote_repository(
     let path = canonical_repository_path(scp_path);
     if !scp_host.starts_with('[') {
         return Some(GitRemoteRepository {
-            host: scp_host.to_owned(),
+            host: canonical_git_remote_host(scp_host).to_owned(),
             path,
         });
     }
@@ -432,6 +444,37 @@ mod tests {
                 *normalized,
                 "normalize {value}"
             );
+        }
+    }
+
+    #[test]
+    fn maps_ssh_over_443_hosts_to_their_web_host() {
+        for (remote, host, path, normalized) in [
+            (
+                "git@github.com:Owner/Repo.git",
+                "github.com",
+                "owner/repo",
+                "github.com/owner/repo",
+            ),
+            (
+                "git@ssh.github.com:Owner/Repo.git",
+                "github.com",
+                "owner/repo",
+                "github.com/owner/repo",
+            ),
+            (
+                "ssh://git@altssh.gitlab.com:443/Group/Project.git",
+                "gitlab.com",
+                "group/project",
+                "gitlab.com/group/project",
+            ),
+        ] {
+            assert_eq!(
+                parse_git_remote_repository(remote, false),
+                repo(host, path),
+                "{remote}"
+            );
+            assert_eq!(normalize_git_remote_url(remote), normalized, "{remote}");
         }
     }
 
