@@ -122,6 +122,7 @@ async fn a_run_that_another_process_took_is_left_to_it() {
     };
     let (ran, ()) = tokio::join!(one.run_due_tasks(), late);
     ran.unwrap();
+    one.settle().await;
     // And once more after the run was recorded.
     let run = two.inner.run_task(listed, Trigger::Scheduled, None);
     assert_eq!(run.await.unwrap().thread_id, None);

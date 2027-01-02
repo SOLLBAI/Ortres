@@ -3,6 +3,7 @@
 use std::panic::AssertUnwindSafe;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::Duration;
 
 use futures::FutureExt;
 use ortres_orchestration::orchestrator::{dispatch_mode_limit, with_dispatch_mode_limit};
@@ -26,6 +27,9 @@ use crate::scheduled_tasks::schedule::{DateTime, ScheduledTaskSchedule, is_misse
 
 const RUN_OUTCOME_WAIT_MS: u64 = 24 * 60 * 60 * 1_000;
 const HELD_OCCURRENCE_ERROR: &str = "A previous occurrence is held in the thread queue. Resume or remove it to run this task again.";
+/// How long a launch or send may take before the run is recorded as failed.
+const DISPATCH_TIMEOUT: Duration = Duration::from_secs(5 * 60);
+const DISPATCH_TIMEOUT_ERROR: &str = "The scheduled run timed out while starting.";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Trigger {
@@ -111,7 +115,7 @@ impl Drop for Reservation {
 }
 
 /// The pause before a record that found the database busy is written again.
-const WRITE_AGAIN: std::time::Duration = std::time::Duration::from_secs(1);
+const WRITE_AGAIN: Duration = Duration::from_secs(1);
 
 /// Whether another connection held the database past the busy timeout.
 fn is_busy(cause: &rusqlite::Error) -> bool {
@@ -877,11 +881,14 @@ impl Inner {
         let command_id = format!("scheduled-task:{fire_key}");
         let message_id = format!("scheduled-task-message:{fire_key}");
         let prompt = webhook.map_or(active.prompt.as_str(), |webhook| &webhook.prompt);
-        // A panic too must reach the record.
-        let result = AssertUnwindSafe(self.dispatch(&active, &command_id, &message_id, prompt))
-            .catch_unwind()
-            .await
-            .unwrap_or_else(|panic| Err(panic_message(panic.as_ref())));
+        // A panic too must reach the record, and a dispatch that never returns must still fail
+        // the run instead of holding its reservation and the due tick.
+        let dispatch = AssertUnwindSafe(self.dispatch(&active, &command_id, &message_id, prompt))
+            .catch_unwind();
+        let result = match tokio::time::timeout(DISPATCH_TIMEOUT, dispatch).await {
+            Ok(result) => result.unwrap_or_else(|panic| Err(panic_message(panic.as_ref()))),
+            Err(_) => Err(DISPATCH_TIMEOUT_ERROR.to_owned()),
+        };
 
         if let Some(webhook) = webhook
             && result.is_ok()
@@ -1126,24 +1133,36 @@ impl Inner {
             let Some(due) = task.next_run_at.as_deref().and_then(date_parse) else {
                 continue;
             };
-            let task_id = task.id.clone();
-            let ran = if is_missed_fixed_time_run(&task.schedule, DateTime(due), DateTime(now)) {
-                self.reschedule_missed_run(
-                    &task,
-                    now,
-                    "missed",
-                    Some("Missed a scheduled run because the server was not running at that time."),
-                )
-                .await
-                .map_err(RunError::from)
-            } else {
-                self.run_task(task, Trigger::Scheduled, None)
-                    .await
-                    .map(|_| ())
+            let Some(scope) = self.scope.upgrade() else {
+                return Ok(());
             };
-            if let Err(cause) = ran {
-                tracing::warn!(%task_id, ?cause, "Scheduled task run failed");
-            }
+            let task_id = task.id.clone();
+            let missed = is_missed_fixed_time_run(&task.schedule, DateTime(due), DateTime(now));
+            let inner = Arc::clone(self);
+            // Each due task runs on its own; a slow or hung dispatch must not hold back the rest.
+            scope.spawn(async move {
+                let ran = if missed {
+                    inner
+                        .reschedule_missed_run(
+                            &task,
+                            now,
+                            "missed",
+                            Some(
+                                "Missed a scheduled run because the server was not running at that time.",
+                            ),
+                        )
+                        .await
+                        .map_err(RunError::from)
+                } else {
+                    inner
+                        .run_task(task, Trigger::Scheduled, None)
+                        .await
+                        .map(|_| ())
+                };
+                if let Err(cause) = ran {
+                    tracing::warn!(%task_id, ?cause, "Scheduled task run failed");
+                }
+            });
         }
         Ok(())
     }
