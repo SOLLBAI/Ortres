@@ -7,7 +7,7 @@ mod header;
 pub mod model;
 pub(in crate::screens) mod parts;
 pub mod strings;
-mod summary;
+pub(super) mod summary;
 
 use std::collections::HashSet;
 use std::sync::Arc;
@@ -158,7 +158,7 @@ pub struct PullRequestScreen {
     pub(super) guide: Guide,
     pub(super) code: Code,
     summary: summary::View,
-    summary_list: TabList<summary::Row>,
+    pub(super) summary_list: TabList<summary::Row>,
     toasts: ToastManager,
     toast_timer: Option<Task<()>>,
     toast_count: usize,
@@ -248,6 +248,15 @@ impl PullRequestScreen {
         screen.guide.enabled = true;
         screen.guide.set_recorded(&recorded["guide"]);
         screen
+    }
+
+    /// The recorded page where its comments end, or the same one before anybody wrote.
+    pub fn show_recorded_comments(&mut self, without: bool) {
+        if without {
+            self.conversations.clear();
+        }
+        self.sync_summary();
+        self.summary_list.state.scroll_to_end();
     }
 
     fn follow(&mut self, cx: &mut Context<Self>) {
@@ -779,6 +788,7 @@ impl Render for PullRequestScreen {
         if self.tab == Tab::Guide && !self.guide.enabled {
             self.tab = Tab::Summary;
         }
+        self.prepare_writer(&detail, window, cx);
         let body = match self.tab {
             Tab::Summary => self.summary_tab(cx),
             Tab::Guide => self.guide_tab(&detail, window, cx),

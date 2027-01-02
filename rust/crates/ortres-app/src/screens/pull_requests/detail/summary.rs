@@ -38,13 +38,15 @@ pub enum Row {
     Note,
     Older,
     Conversation(String),
+    /// Where a comment is written.
+    Write,
 }
 
 /// How the reader looks at the conversations.
 #[derive(Default)]
 pub struct View {
     filter: CommentFilter,
-    oldest_first: bool,
+    newest_first: bool,
     /// Pages past the first.
     more: usize,
 }
@@ -176,33 +178,38 @@ pub(in crate::screens) fn label_color(color: Option<&str>) -> Option<Hsla> {
 }
 
 impl PullRequestScreen {
-    pub(super) fn summary_tab(&mut self, cx: &mut Context<Self>) -> AnyElement {
-        let mut rows = vec![
-            Row::People,
-            Row::Description,
-            Row::Checks,
-            Row::CommentsHead,
-        ];
+    pub(super) fn sync_summary(&mut self) {
+        let mut rows = vec![Row::People, Row::Description, Row::Checks];
         let view = &self.summary;
         let shown = PAGE * (view.more + 1);
-        let (visible, hidden) = page(&self.conversations, view.filter, shown, view.oldest_first);
-        let truncated = self
-            .activity
-            .value
-            .as_ref()
-            .is_some_and(|it| it.comments_truncated);
-        if self.activity.value.is_none() || visible.is_empty() || truncated {
+        let (visible, hidden) = page(&self.conversations, view.filter, shown, !view.newest_first);
+        let activity = self.activity.value.as_ref();
+        let truncated = activity.is_some_and(|it| it.comments_truncated);
+        let all_hidden = visible.is_empty() && !self.conversations.is_empty();
+        // One comment has no order, and nobody wants a heading over none.
+        if self.conversations.len() > 1 || all_hidden {
+            rows.push(Row::CommentsHead);
+        }
+        if activity.is_none() || truncated || all_hidden {
             rows.push(Row::Note);
         }
         let pages = hidden > 0 || view.more > 0;
-        if pages && view.oldest_first {
+        if pages && !view.newest_first {
             rows.push(Row::Older);
         }
         rows.extend(visible.iter().map(|it| Row::Conversation(it.id.clone())));
-        if pages && !view.oldest_first {
+        if pages && view.newest_first {
             rows.push(Row::Older);
         }
+        let detail = self.detail.value.as_ref();
+        if detail.is_some_and(|detail| detail.can_comment()) {
+            rows.push(Row::Write);
+        }
         self.summary_list.sync(rows);
+    }
+
+    pub(super) fn summary_tab(&mut self, cx: &mut Context<Self>) -> AnyElement {
+        self.sync_summary();
         list(
             self.summary_list.state.clone(),
             cx.processor(|this: &mut Self, index: usize, _, cx| this.summary_row(index, cx)),
@@ -225,6 +232,9 @@ impl PullRequestScreen {
             Row::CommentsHead => self.comments_head(cx),
             Row::Note => self.comments_note(&detail, cx),
             Row::Older => self.older(cx),
+            Row::Write => self
+                .comment_form(&detail, cx)
+                .unwrap_or_else(|| gpui_kit::Empty.into_any_element()),
             Row::Conversation(id) => {
                 let conversations = self.conversations.clone();
                 match conversations.iter().find(|it| it.id == id) {
@@ -237,14 +247,14 @@ impl PullRequestScreen {
         let gap = match self.summary_list.rows.get(index) {
             Some(Row::People) => 10.,
             Some(Row::Conversation(_)) if index > 0 => 12.,
+            Some(Row::Write) => 20.,
             _ => 0.,
         };
         div()
             .w_full()
             .px_4()
             .pt(px(gap))
-            // The composer floats over the end of the list.
-            .when(last, |row| row.pb(px(72.)))
+            .when(last, |row| row.pb_6())
             .child(content)
             .into_any_element()
     }
@@ -466,11 +476,6 @@ impl PullRequestScreen {
             .filter(|it| it.passes(filter))
             .map(|it| it.members().count())
             .sum();
-        let count = self
-            .activity
-            .value
-            .as_ref()
-            .map_or(0, |it| it.total_comments());
         let screen = cx.entity().downgrade();
         let filter_menu = KitButton::new("pull-request-filter-comments")
             .ghost()
@@ -502,20 +507,13 @@ impl PullRequestScreen {
                         it.resolved = !it.resolved;
                     }))
             });
-        let oldest = self.summary.oldest_first;
+        let oldest = !self.summary.newest_first;
         div()
             .flex()
             .flex_wrap()
             .items_center()
-            .justify_between()
-            .child(
-                div()
-                    .py_3()
-                    .text_xs()
-                    .font_weight(FontWeight::MEDIUM)
-                    .text_color(self.theme.colors.muted_foreground)
-                    .child(copy::COMMENTS.replace("{count}", &count.to_string())),
-            )
+            .justify_end()
+            .pt_2()
             .when(total > 0, |head| {
                 head.child(
                     div()
@@ -539,7 +537,7 @@ impl PullRequestScreen {
                                 .size(ButtonSize::Xs)
                                 .variant(ButtonVariant::Ghost)
                                 .on_click(cx.listener(|this, _, _, cx| {
-                                    this.summary.oldest_first = !this.summary.oldest_first;
+                                    this.summary.newest_first = !this.summary.newest_first;
                                     this.changed(cx);
                                 })),
                         ),
@@ -600,9 +598,7 @@ impl PullRequestScreen {
             };
             notes.push(text.replace("{count}", &loaded.to_string()));
         }
-        if loaded == 0 && !activity.comments_truncated {
-            notes.push(copy::NO_COMMENTS.to_owned());
-        } else if loaded == 1 && filtered {
+        if loaded == 1 && filtered {
             notes.push(copy::ONLY_COMMENT_HIDDEN.to_owned());
         } else if loaded > 1 && filtered {
             notes.push(copy::ALL_COMMENTS_HIDDEN.replace("{count}", &loaded.to_string()));
@@ -621,7 +617,7 @@ impl PullRequestScreen {
     fn older(&self, cx: &mut Context<Self>) -> AnyElement {
         let view = &self.summary;
         let shown = PAGE * (view.more + 1);
-        let (_, hidden) = page(&self.conversations, view.filter, shown, view.oldest_first);
+        let (_, hidden) = page(&self.conversations, view.filter, shown, !view.newest_first);
         let label = if hidden > 0 {
             let next = counted(
                 hidden.min(PAGE) as u64,

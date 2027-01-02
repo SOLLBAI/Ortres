@@ -1,5 +1,5 @@
-//! The composer: a comment, or a review of the whole pull request. It stands under the page, and
-//! floats over the code, which needs the room
+//! Writing a comment, at the end of the summary, and a review of the whole pull request, over the
+//! page
 //! (`PullRequestComposer.tsx`, `PullRequestCommentForm.tsx`, `PullRequestReviewForm.tsx`).
 
 use gpui_kit::assets::IconName as AssetIcon;
@@ -10,6 +10,7 @@ use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 use serde_json::json;
 
+use super::form::CommentForm;
 use super::strings as copy;
 use super::textarea::{MarkdownTextarea, TextStart, TextareaChange};
 use crate::live;
@@ -29,15 +30,20 @@ const VERDICTS: [(&str, &str); 3] = [
     ("request-changes", copy::REQUEST_CHANGES),
 ];
 
+/// A comment that is being written.
+pub(super) struct Writer {
+    text: Entity<MarkdownTextarea>,
+    form: Entity<CommentForm>,
+    /// What the comment is being posted for.
+    posting: Option<&'static str>,
+    _changes: [Subscription; 2],
+}
+
 pub(super) struct Composer {
-    review: bool,
-    comment: Entity<MarkdownTextarea>,
     summary: Entity<MarkdownTextarea>,
     verdict: &'static str,
     verdicts: Vec<&'static str>,
     select: Entity<SelectState>,
-    /// What the comment is being posted for.
-    posting: Option<&'static str>,
     submitting: bool,
     _changes: Vec<Subscription>,
 }
@@ -71,32 +77,17 @@ impl PullRequestScreen {
             .filter(|(verdict, _)| detail.verdicts().contains(verdict))
             .collect();
         let verdict = verdicts.first().map_or("comment", |(verdict, _)| *verdict);
-        let term = detail.term().lower();
         let completes = self.completes(detail);
         let theme = self.theme.clone();
-        let mut text =
-            |id: &'static str, label: String, placeholder: &'static str, cx: &mut Context<Self>| {
-                let start = TextStart {
-                    label: label.into(),
-                    placeholder: placeholder.into(),
-                    value: String::new(),
-                    completes: completes.clone(),
-                };
-                let theme = theme.clone();
-                cx.new(|cx| MarkdownTextarea::new(theme, id, start, window, cx))
-            };
-        let comment = text(
-            "pull-request-comment",
-            copy::COMMENT_ON_THIS.replace("{term}", term),
-            copy::LEAVE_A_COMMENT,
-            cx,
-        );
-        let summary = text(
-            "pull-request-review-summary",
-            copy::REVIEW_SUMMARY.to_owned(),
-            summary_placeholder(verdict, &detail.provider),
-            cx,
-        );
+        let start = TextStart {
+            label: copy::REVIEW_SUMMARY.into(),
+            placeholder: summary_placeholder(verdict, &detail.provider).into(),
+            value: String::new(),
+            completes,
+        };
+        let summary = cx.new(|cx| {
+            MarkdownTextarea::new(theme, "pull-request-review-summary", start, window, cx)
+        });
         let options = verdicts
             .iter()
             .map(|(verdict, label)| SelectOption::new(*verdict, *label))
@@ -104,10 +95,6 @@ impl PullRequestScreen {
         let select = select_state(options, Some(0), window, cx);
         let provider = detail.provider.clone();
         let changes = vec![
-            cx.subscribe(&comment, |this, _, event, cx| match event {
-                TextareaChange::Submit => this.post_comment("comment", cx),
-                TextareaChange::Edited => cx.notify(),
-            }),
             cx.subscribe(&summary, |this, summary, event, cx| match event {
                 TextareaChange::Submit => this.submit_review(cx),
                 TextareaChange::Edited => {
@@ -145,38 +132,74 @@ impl PullRequestScreen {
             summary.update(cx, |summary, cx| summary.set_value(&kept, window, cx));
         }
         Composer {
-            review: !detail.can_comment(),
-            comment,
             summary,
             verdict,
             verdicts: verdicts.iter().map(|(verdict, _)| *verdict).collect(),
             select,
-            posting: None,
             submitting: false,
             _changes: changes,
         }
     }
 
-    fn open_composer(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(detail) = self.detail.value.clone() else {
+    /// The box under the last comment. Made, and emptied once its comment is sent, with the window
+    /// at hand.
+    pub(in crate::screens::pull_requests) fn prepare_writer(
+        &mut self,
+        detail: &Detail,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if !detail.can_comment() {
             return;
+        }
+        if self.comments.writer.is_none() {
+            self.comments.writer = Some(self.build_writer(detail, window, cx));
+        }
+        if !std::mem::take(&mut self.comments.clear_comment) {
+            return;
+        }
+        if let Some(writer) = &self.comments.writer {
+            writer.text.update(cx, |text, cx| {
+                text.set_value("", window, cx);
+                text.fit_lines(cx);
+            });
+            writer.form.update(cx, |form, cx| form.write(cx));
+            self.summary_list.state.remeasure();
+        }
+    }
+
+    fn build_writer(&self, detail: &Detail, window: &mut Window, cx: &mut Context<Self>) -> Writer {
+        let start = TextStart {
+            label: copy::COMMENT_ON_THIS
+                .replace("{term}", detail.term().lower())
+                .into(),
+            placeholder: copy::LEAVE_A_COMMENT.into(),
+            value: String::new(),
+            completes: self.completes(detail),
         };
-        if self.comments.composer.is_none() {
-            self.comments.composer = Some(self.build_composer(&detail, window, cx));
+        let theme = self.theme.clone();
+        let text =
+            cx.new(|cx| MarkdownTextarea::new(theme, "pull-request-comment", start, window, cx));
+        let (field, cwd) = (text.clone(), detail.workspace_root.clone());
+        let form = cx.new(|cx| CommentForm::new("pull-request-comment-form", field, cwd, cx));
+        let changes = [
+            cx.subscribe(&text, |this, text, event, cx| match event {
+                TextareaChange::Submit => this.post_comment("comment", cx),
+                TextareaChange::Edited => {
+                    if text.update(cx, |text, cx| text.fit_lines(cx)) {
+                        this.summary_list.show_last();
+                    }
+                    cx.notify();
+                }
+            }),
+            cx.observe(&form, |this, _, cx| this.changed(cx)),
+        ];
+        Writer {
+            text,
+            form,
+            posting: None,
+            _changes: changes,
         }
-        self.comments.composer_open = true;
-        if let Some(composer) = &mut self.comments.composer {
-            // A review that was started is what the reader comes back to.
-            let started = !composer.summary.read(cx).value(cx).trim().is_empty();
-            composer.review = !detail.can_comment() || (started && !composer.verdicts.is_empty());
-            let text = if composer.review {
-                composer.summary.clone()
-            } else {
-                composer.comment.clone()
-            };
-            text.update(cx, |text, cx| text.focus(window, cx));
-        }
-        cx.notify();
     }
 
     /// Opens the composer where a review is written.
@@ -185,26 +208,31 @@ impl PullRequestScreen {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.open_composer(window, cx);
-        if let Some(composer) = &mut self.comments.composer {
-            composer.review = true;
+        let Some(detail) = self.detail.value.clone() else {
+            return;
+        };
+        if self.comments.composer.is_none() {
+            self.comments.composer = Some(self.build_composer(&detail, window, cx));
+        }
+        self.comments.composer_open = true;
+        if let Some(composer) = &self.comments.composer {
             let summary = composer.summary.clone();
             summary.update(cx, |text, cx| text.focus(window, cx));
         }
+        cx.notify();
     }
 
     fn post_comment(&mut self, then: &'static str, cx: &mut Context<Self>) {
-        let (Some(composer), Some(reference)) = (&mut self.comments.composer, &self.reference)
-        else {
+        let (Some(writer), Some(reference)) = (&mut self.comments.writer, &self.reference) else {
             return;
         };
-        let body = composer.comment.read(cx).value(cx).trim().to_owned();
-        if body.is_empty() || composer.posting.is_some() || self.actions.pending.is_some() {
+        let body = writer.text.read(cx).value(cx).trim().to_owned();
+        if body.is_empty() || writer.posting.is_some() || self.actions.pending.is_some() {
             return;
         }
-        composer.posting = Some(then);
-        composer
-            .comment
+        writer.posting = Some(then);
+        writer
+            .text
             .update(cx, |text, cx| text.set_disabled(true, cx));
         if then != "comment" {
             self.actions.pending = Some(then);
@@ -216,10 +244,10 @@ impl PullRequestScreen {
             payload,
             move |this, result, cx| {
                 let posted = result.is_ok();
-                if let Some(composer) = &mut this.comments.composer {
-                    composer.posting = None;
-                    composer
-                        .comment
+                if let Some(writer) = &mut this.comments.writer {
+                    writer.posting = None;
+                    writer
+                        .text
                         .update(cx, |text, cx| text.set_disabled(false, cx));
                 }
                 if !posted {
@@ -229,7 +257,6 @@ impl PullRequestScreen {
                     this.toast(ToastType::Error, copy::COMMENT_NOT_POSTED, None, cx);
                     return;
                 }
-                this.comments.composer_open = false;
                 this.comments.clear_comment = true;
                 if then == "comment" {
                     this.load(cx);
@@ -317,50 +344,28 @@ impl PullRequestScreen {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
-        let can_comment = detail.can_comment();
-        if !can_comment && detail.verdicts().is_empty() {
+        if detail.verdicts().is_empty() {
             return None;
         }
         // The text can only be emptied with the window at hand.
-        let clear_comment = std::mem::take(&mut self.comments.clear_comment);
-        let clear_summary = std::mem::take(&mut self.comments.clear_summary);
-        if let Some(composer) = &self.comments.composer {
-            for (clear, text) in [
-                (clear_comment, &composer.comment),
-                (clear_summary, &composer.summary),
-            ] {
-                if clear {
-                    text.update(cx, |text, cx| text.set_value("", window, cx));
-                }
-            }
+        let clear = std::mem::take(&mut self.comments.clear_summary);
+        if let Some(composer) = self.comments.composer.as_ref().filter(|_| clear) {
+            composer
+                .summary
+                .update(cx, |text, cx| text.set_value("", window, cx));
         }
         let open = self.comments.composer_open;
-        let docked = self.tab != Tab::Code;
-        let term = detail.term().lower();
-        let label = if can_comment {
-            copy::COMMENT_ON
-        } else {
-            copy::REVIEW_OF
+        // Under the code it is about; an open one stays when the reader looks at another tab.
+        if !open && !matches!(self.tab, Tab::Code | Tab::Guide) {
+            return None;
         }
-        .replace("{term}", term);
+        let label = copy::REVIEW_OF.replace("{term}", detail.term().lower());
         let panel = self
             .comments
             .composer
             .as_ref()
             .filter(|_| open)
-            .map(|composer| self.composer_panel(composer, detail, docked, cx));
-        if docked {
-            let form = panel.unwrap_or_else(|| self.closed_composer(label, can_comment, cx));
-            return Some(
-                div()
-                    .flex_none()
-                    .px_3()
-                    .pt_2()
-                    .pb_3()
-                    .child(form)
-                    .into_any_element(),
-            );
-        }
+            .map(|composer| self.composer_panel(composer, detail, cx));
         Some(
             div()
                 .absolute()
@@ -380,116 +385,28 @@ impl PullRequestScreen {
                         .label(label.clone())
                         .tooltip(label)
                         .variant(ButtonVariant::Glass)
-                        .on_click(
-                            cx.listener(|this, _, window, cx| this.open_composer(window, cx)),
-                        ),
+                        .on_click(cx.listener(|this, _, window, cx| this.open_review(window, cx))),
                     )
                 })
                 .into_any_element(),
         )
     }
 
-    /// Looks like the field it turns into.
-    fn closed_composer(
-        &self,
-        label: String,
-        can_comment: bool,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
-        let colors = self.theme.colors;
-        let words = if can_comment {
-            copy::LEAVE_A_COMMENT.to_owned()
-        } else {
-            label.clone()
-        };
-        div()
-            .id("pull-request-composer")
-            .role(Role::Button)
-            .aria_label(label)
-            .tab_index(0)
-            .flex()
-            .items_center()
-            .gap_2()
-            .min_h(px(40.))
-            .px_3()
-            .rounded(self.theme.sizes.radius_xl)
-            .border_1()
-            .border_color(colors.border)
-            .bg(colors.popover)
-            .text_sm()
-            .text_color(colors.muted_foreground)
-            .cursor_text()
-            .hover(|field| field.border_color(colors.ring))
-            .focus_visible(|field| field.border_color(colors.ring))
-            .on_click(cx.listener(|this, _, window, cx| this.open_composer(window, cx)))
-            .child(
-                Icon::new(AssetIcon::MessageSquare)
-                    .size(px(14.))
-                    .text_color(colors.muted_foreground),
-            )
-            .child(words)
-            .into_any_element()
-    }
-
     fn composer_panel(
         &self,
         composer: &Composer,
         detail: &Detail,
-        docked: bool,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let colors = &self.theme.colors;
-        let term = detail.term().lower();
-        let both = detail.can_comment() && !composer.verdicts.is_empty();
-        let mode = |label: &'static str, review: bool, cx: &mut Context<Self>| {
-            Button::new(format!("pull-request-composer-{label}"))
-                .label(label)
-                .size(ButtonSize::Xs)
-                .variant(if composer.review == review {
-                    ButtonVariant::Secondary
-                } else {
-                    ButtonVariant::Ghost
-                })
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    if let Some(composer) = &mut this.comments.composer {
-                        composer.review = review;
-                    }
-                    cx.notify();
-                }))
-        };
-        let title = if both {
-            div()
-                .id("pull-request-composer-mode")
-                .aria_label(copy::COMPOSER_MODE)
-                .flex()
-                .gap_1()
-                .child(mode(copy::COMMENT, false, cx))
-                .child(mode(copy::REVIEW, true, cx))
-                .into_any_element()
-        } else {
-            let title = if composer.review {
-                copy::REVIEW_OF
-            } else {
-                copy::COMMENT_ON
-            };
-            title.replace("{term}", term).into_any_element()
-        };
-        let form = if composer.review {
-            self.review_form(composer, cx)
-        } else {
-            self.comment_form(composer, detail, cx)
-        };
+        let title = copy::REVIEW_OF.replace("{term}", detail.term().lower());
+        let form = self.review_form(composer, cx);
         div()
             .id("pull-request-composer-panel")
             .occlude()
+            .w(px(440.))
             .max_w_full()
-            .map(|panel| {
-                if docked {
-                    panel.w_full()
-                } else {
-                    panel.w(px(440.)).shadow_lg()
-                }
-            })
+            .shadow_lg()
             .flex()
             .flex_col()
             .gap_2()
@@ -525,77 +442,76 @@ impl PullRequestScreen {
             .into_any_element()
     }
 
-    fn comment_form(
+    /// The box, and what ends the pull request beside what sends the comment.
+    pub(in crate::screens::pull_requests) fn comment_form(
         &self,
-        composer: &Composer,
         detail: &Detail,
         cx: &mut Context<Self>,
-    ) -> AnyElement {
-        let empty = composer.comment.read(cx).value(cx).trim().is_empty();
-        let locked = composer.posting.is_some() || self.actions.pending.is_some();
+    ) -> Option<AnyElement> {
+        let writer = self.comments.writer.as_ref()?;
+        let empty = writer.text.read(cx).value(cx).trim().is_empty();
+        let locked = writer.posting.is_some() || self.actions.pending.is_some();
         let follow_up = if detail.is_open() && detail.can("close") {
-            let label = if composer.posting == Some("close") {
-                copy::CLOSING
-            } else if self.is_confirming("close-with-comment") {
-                copy::CONFIRM_CLOSE
-            } else {
-                copy::CLOSE_WITH_COMMENT
-            };
-            Some(
-                Button::new("pull-request-close-with-comment")
-                    .label(label)
-                    .icon(AssetIcon::GitPullRequestClosed)
-                    .variant(ButtonVariant::DestructiveOutline)
-                    .on_click(cx.listener(|this, _, window, cx| {
-                        if this.confirm_or("close-with-comment", window, cx) {
-                            this.post_comment("close", cx);
-                        }
-                    })),
-            )
+            Some(("close", AssetIcon::GitPullRequestClosed))
         } else if detail.state == "closed" && detail.can("reopen") {
-            Some(
-                Button::new("pull-request-reopen-with-comment")
-                    .label(if composer.posting == Some("reopen") {
-                        copy::REOPENING
-                    } else {
-                        copy::REOPEN_WITH_COMMENT
-                    })
-                    .icon(AssetIcon::GitPullRequestArrow)
-                    .variant(ButtonVariant::Outline)
-                    .on_click(cx.listener(|this, _, _, cx| this.post_comment("reopen", cx))),
-            )
+            Some(("reopen", AssetIcon::GitPullRequestArrow))
         } else {
             None
         };
-        div()
-            .flex()
-            .flex_col()
-            .gap_2()
-            .child(composer.comment.clone())
-            .child(
-                div()
-                    .flex()
-                    .flex_wrap()
-                    .justify_end()
-                    .gap_2()
-                    .children(follow_up.map(|it| it.size(ButtonSize::Xs).disabled(empty || locked)))
-                    .child(
-                        Button::new("pull-request-post-comment")
-                            .label(if composer.posting == Some("comment") {
-                                copy::POSTING
-                            } else {
-                                copy::COMMENT
-                            })
-                            .icon(AssetIcon::Send)
-                            .size(ButtonSize::Xs)
-                            .variant(ButtonVariant::Outline)
-                            .disabled(empty || locked)
-                            .on_click(
-                                cx.listener(|this, _, _, cx| this.post_comment("comment", cx)),
-                            ),
-                    ),
-            )
-            .into_any_element()
+        let follow_up = follow_up.map(|(action, glyph)| {
+            let close = action == "close";
+            let label = match (close, writer.posting == Some(action), empty) {
+                (true, true, _) => copy::CLOSING,
+                (false, true, _) => copy::REOPENING,
+                (true, ..) if self.is_confirming("close-from-comment") => copy::CONFIRM_CLOSE,
+                (true, _, true) => copy::CLOSE,
+                (true, ..) => copy::CLOSE_WITH_COMMENT,
+                (false, _, true) => copy::REOPEN,
+                (false, ..) => copy::REOPEN_WITH_COMMENT,
+            };
+            Button::new("pull-request-end-from-comment")
+                .label(label.replace("{term}", detail.term().lower()))
+                .icon(glyph)
+                .size(ButtonSize::Sm)
+                .variant(ButtonVariant::Outline)
+                .disabled(locked)
+                .on_click(cx.listener(move |this, _, window, cx| {
+                    if close && !this.confirm_or("close-from-comment", window, cx) {
+                        return;
+                    }
+                    if empty {
+                        this.perform(action, json!({}), cx);
+                    } else {
+                        this.post_comment(action, cx);
+                    }
+                }))
+        });
+        let send = Button::new("pull-request-post-comment")
+            .label(if writer.posting == Some("comment") {
+                copy::POSTING
+            } else {
+                copy::COMMENT
+            })
+            .size(ButtonSize::Sm)
+            .disabled(empty || locked)
+            .on_click(cx.listener(|this, _, _, cx| this.post_comment("comment", cx)));
+        Some(
+            div()
+                .flex()
+                .flex_col()
+                .gap_2()
+                .child(writer.form.clone())
+                .child(
+                    div()
+                        .flex()
+                        .flex_wrap()
+                        .justify_end()
+                        .gap_2()
+                        .children(follow_up)
+                        .child(send),
+                )
+                .into_any_element(),
+        )
     }
 
     fn review_form(&self, composer: &Composer, cx: &mut Context<Self>) -> AnyElement {
@@ -643,5 +559,57 @@ impl PullRequestScreen {
                     ),
             )
             .into_any_element()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use core::prelude::v1::test;
+
+    use super::*;
+    use crate::screens::pull_requests::detail::model::Target;
+    use crate::screens::pull_requests::detail::summary::Row;
+    use crate::screens::pull_requests::detail::tests::{ADDRESS, asked, connect};
+    use crate::shell::route::Route;
+    use crate::theme::Theme;
+
+    #[gpui_kit::test]
+    fn the_box_sends_what_is_written_and_empties(cx: &mut TestAppContext) {
+        cx.update(|cx| {
+            gpui_kit::init(cx);
+            crate::theme::apply_to_gpui_kit(&Theme::light(), cx);
+        });
+        let (_runtime, server, _) = connect(cx, None);
+        let target = Target::from_route(&Route::parse(ADDRESS));
+        let (screen, cx) =
+            cx.add_window_view(|_, cx| PullRequestScreen::live(Theme::light(), target, cx));
+        cx.run_until_parked();
+        screen.update_in(cx, |screen, window, cx| {
+            assert_eq!(screen.summary_list.rows.last(), Some(&Row::Write));
+            let text = screen.comments.writer.as_ref().unwrap().text.clone();
+            text.update(cx, |text, cx| text.set_value("Looks good", window, cx));
+            screen.post_comment("comment", cx);
+        });
+        cx.run_until_parked();
+        let sent = asked(&server, "pullRequests.comment");
+        assert_eq!(sent.len(), 1);
+        assert_eq!(sent[0]["body"], "Looks good");
+        screen.update(cx, |_, cx| cx.notify());
+        cx.run_until_parked();
+        screen.read_with(cx, |screen, cx| {
+            let writer = screen.comments.writer.as_ref().unwrap();
+            assert_eq!(writer.text.read(cx).value(cx), "");
+        });
+    }
+
+    #[gpui_kit::test]
+    fn a_pull_request_nobody_answered_has_only_the_box(cx: &mut TestAppContext) {
+        let (_runtime, _server, screen) = connect(cx, None);
+        screen.update(cx, |screen, _| {
+            screen.show_recorded_comments(true);
+            let rows = &screen.summary_list.rows;
+            assert!(!rows.contains(&Row::CommentsHead) && !rows.contains(&Row::Note));
+            assert_eq!(rows.last(), Some(&Row::Write));
+        });
     }
 }

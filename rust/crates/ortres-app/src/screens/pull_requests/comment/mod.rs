@@ -4,6 +4,7 @@
 mod completion;
 mod composer;
 pub mod editor;
+pub mod form;
 pub(in crate::screens) mod reactions;
 pub mod strings;
 pub mod textarea;
@@ -29,7 +30,7 @@ use crate::shell::Shell;
 use crate::ui::markdown::{MarkdownOptions, markdown_view};
 use crate::ui::{Button, ButtonSize, ButtonVariant, IconButton, ToastType};
 use completion::Completes;
-use composer::Composer;
+use composer::{Composer, Writer};
 use editor::{EditorEvent, EditorStart, MarkdownEditor};
 use reactions::PendingReaction;
 use strings as copy;
@@ -55,6 +56,8 @@ pub struct Comments {
     reactions: Vec<PendingReaction>,
     /// Threads whose resolution is on its way.
     resolving: HashSet<String>,
+    writer: Option<Writer>,
+    /// The review, over the page while it is open.
     composer: Option<Composer>,
     composer_open: bool,
     /// Sent, so the next draw empties it.
@@ -329,13 +332,11 @@ impl PullRequestScreen {
             row = row.child(avatar(&self.theme, author, 18.));
         }
         row = row.child(name);
-        if !card.framed {
-            row = row.child(div().text_color(muted).child(if comment.kind == "review" {
-                copy::REVIEWED
-            } else {
-                copy::COMMENTED
-            }));
-        }
+        row = row.child(div().text_color(muted).child(if comment.kind == "review" {
+            copy::REVIEWED
+        } else {
+            copy::COMMENTED
+        }));
         match review_outcome(comment.review_state.as_deref()) {
             Some(outcome) => {
                 let look = outcome_look(&self.theme, outcome);
@@ -403,6 +404,7 @@ impl PullRequestScreen {
                 .on_click(move |_, _, cx| cx.open_url(&url)),
             );
         }
+        let says_something = editing.is_some() || visible_body(&comment.body).is_some();
         head = div()
             .flex()
             .flex_wrap()
@@ -410,7 +412,12 @@ impl PullRequestScreen {
             .gap_2()
             .map(|head| {
                 if card.framed {
-                    head.px_3().py(px(10.)).bg(colors.muted.opacity(0.25))
+                    head.px_3()
+                        .py(px(6.))
+                        .bg(colors.muted.opacity(0.25))
+                        .when(says_something, |head| {
+                            head.border_b_1().border_color(colors.border)
+                        })
                 } else {
                     head.px_2()
                 }

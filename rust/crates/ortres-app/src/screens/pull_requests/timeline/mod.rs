@@ -60,6 +60,13 @@ impl<R: PartialEq> TabList<R> {
             .splice(head..self.rows.len() - tail, rows.len() - tail - head);
         self.rows = rows;
     }
+
+    /// The last row grew while it was written in, and stays in view.
+    pub fn show_last(&self) {
+        self.state.remeasure();
+        self.state
+            .scroll_to_reveal_item(self.rows.len().saturating_sub(1));
+    }
 }
 
 pub struct Activities {

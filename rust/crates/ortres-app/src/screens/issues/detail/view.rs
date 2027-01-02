@@ -520,22 +520,39 @@ impl IssueScreen {
             None => when.into_any_element(),
         };
         let can_react = detail.access(self.can_write).react;
+        let colors = self.theme.colors;
         div()
             .flex()
             .flex_col()
-            .gap_2()
-            .p_3()
             .rounded(self.theme.sizes.radius_lg)
             .border_1()
-            .border_color(self.theme.colors.border.opacity(0.6))
+            .border_color(colors.border)
+            .overflow_hidden()
             .child(
                 self.meta()
+                    .px_3()
+                    .py_2()
+                    .border_b_1()
+                    .border_color(colors.border)
+                    .bg(colors.muted.opacity(0.25))
                     .child(self.actor(comment.author.as_ref()))
-                    .child("·")
+                    .child(copy::COMMENTED)
                     .child(when),
             )
-            .child(self.markdown(format!("issue-comment-{}", comment.id), &comment.body))
-            .children(self.reactions(&comment.id, comment.reactions.as_ref(), can_react, cx))
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap_2()
+                    .p_3()
+                    .child(self.markdown(format!("issue-comment-{}", comment.id), &comment.body))
+                    .children(self.reactions(
+                        &comment.id,
+                        comment.reactions.as_ref(),
+                        can_react,
+                        cx,
+                    )),
+            )
             .into_any_element()
     }
 
@@ -613,11 +630,7 @@ impl IssueScreen {
                         .on_click(cx.listener(|this, _, _, cx| this.load_older(cx))),
                 )
                 .into_any_element(),
-            Row::Nothing => div()
-                .text_sm()
-                .text_color(self.theme.colors.muted_foreground)
-                .child(copy::NOTHING_HAPPENED)
-                .into_any_element(),
+            Row::Write => self.composer(&detail, cx),
             Row::Item(item) => {
                 let content = match &item {
                     Item::Comment(id) => self
@@ -637,57 +650,64 @@ impl IssueScreen {
         div().w_full().px_4().child(content).into_any_element()
     }
 
-    /// The card that writes a comment, or says why this reader cannot.
-    fn composer(&self, detail: &Detail, cx: &mut Context<Self>) -> Option<AnyElement> {
-        if !detail.capabilities.comment {
-            return None;
-        }
+    /// The box that writes a comment, or why this reader cannot.
+    fn composer(&self, detail: &Detail, cx: &mut Context<Self>) -> AnyElement {
         let access = detail.access(self.can_write);
-        let colors = &self.theme.colors;
-        let card = div()
-            .p_3()
-            .rounded(self.theme.sizes.radius_xl)
-            .border_1()
-            .border_color(colors.border)
-            .bg(colors.popover);
-        let card = if access.comment {
-            let empty = self.composer.read(cx).value(cx).trim().is_empty();
-            let label = if self.posting {
+        let shell = div().flex().flex_col().gap_2().pt_2().pb_6();
+        if !access.comment {
+            return shell
+                .text_sm()
+                .text_color(self.theme.colors.muted_foreground)
+                .child(access.blocked.unwrap_or(copy::CANNOT_COMMENT))
+                .into_any_element();
+        }
+        self.form.update(cx, |form, _| form.set_cwd(&self.cwd));
+        let empty = self.composer.read(cx).value(cx).trim().is_empty();
+        let locked = self.posting || self.changing_state;
+        let other_end = detail.other_end(&access).map(|state| {
+            let label = match (state.category == "closed", empty) {
+                (true, true) => copy::CLOSE_ISSUE,
+                (true, false) => copy::CLOSE_WITH_COMMENT,
+                (false, true) => copy::REOPEN_ISSUE,
+                (false, false) => copy::REOPEN_WITH_COMMENT,
+            };
+            let (glyph, _) = state.look(&self.theme);
+            let name = state.name.clone();
+            Button::new("issue-end-from-comment")
+                .label(label)
+                .icon(glyph)
+                .size(ButtonSize::Sm)
+                .variant(ButtonVariant::Outline)
+                .disabled(locked)
+                .on_click(cx.listener(move |this, _, window, cx| {
+                    if empty {
+                        this.move_to(name.clone(), cx);
+                    } else {
+                        this.post_comment(Some(name.clone()), window, cx);
+                    }
+                }))
+        });
+        let send = Button::new("issue-post-comment")
+            .label(if self.posting {
                 copy::POSTING_COMMENT
             } else {
                 copy::COMMENT
-            };
-            card.flex()
-                .flex_col()
-                .gap_2()
-                .child(self.composer.clone())
-                .child(
-                    div().flex().justify_end().child(
-                        IconButton::new("issue-post-comment", Icon::new(AssetIcon::ArrowUp))
-                            .label(label)
-                            .size(ButtonSize::Icon)
-                            .variant(ButtonVariant::Default)
-                            .loading(self.posting)
-                            .disabled(empty || self.posting)
-                            .on_click(
-                                cx.listener(|this, _, window, cx| this.post_comment(window, cx)),
-                            ),
-                    ),
-                )
-        } else {
-            card.text_sm()
-                .text_color(colors.muted_foreground)
-                .child(access.blocked.unwrap_or(copy::CANNOT_COMMENT))
-        };
-        Some(
-            div()
-                .flex_none()
-                .px_3()
-                .pt_2()
-                .pb_4()
-                .child(card)
-                .into_any_element(),
-        )
+            })
+            .size(ButtonSize::Sm)
+            .disabled(empty || locked)
+            .on_click(cx.listener(|this, _, window, cx| this.post_comment(None, window, cx)));
+        shell
+            .child(self.form.clone())
+            .child(
+                div()
+                    .flex()
+                    .flex_wrap()
+                    .justify_end()
+                    .gap_2()
+                    .children(other_end)
+                    .child(send),
+            )
+            .into_any_element()
     }
 }
 
@@ -719,7 +739,6 @@ impl Render for IssueScreen {
             .bg(self.theme.colors.background)
             .text_color(self.theme.colors.foreground)
             .child(div().flex_1().min_h_0().pt_2().child(rows.size_full()))
-            .children(self.composer(&detail, cx))
             .children(has_toasts.then(|| div().absolute().bottom_4().right_4().child(toasts)))
             .into_any_element()
     }

@@ -171,6 +171,17 @@ impl Detail {
         self.assignees.iter().map(|it| it.login.clone()).collect()
     }
 
+    /// Where the button beside the comment moves the issue: a closed one opens again, and any other
+    /// closes, the way the tracker names first.
+    pub fn other_end<'a>(&self, access: &'a Access) -> Option<&'a State> {
+        let category = if self.state.category == "closed" {
+            "open"
+        } else {
+            "closed"
+        };
+        access.states.iter().find(|it| it.category == category)
+    }
+
     /// The labels of `issues.candidates`, with the ones on the issue ticked.
     pub fn label_candidates(&self, answer: &Value) -> Vec<Candidate> {
         rows(answer, "labels", |it| {
