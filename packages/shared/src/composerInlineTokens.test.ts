@@ -173,6 +173,59 @@ describe("collectComposerInlineTokens", () => {
     expect(collectComposerInlineTokens(`see [${label}](src/${label}) ok`)).toEqual([]);
   });
 
+  it("drops trailing sentence punctuation from unquoted file mentions", () => {
+    expect(collectComposerInlineTokens("Read @AGENTS.md. Thanks")).toEqual([
+      {
+        type: "mention",
+        value: "AGENTS.md",
+        source: "@AGENTS.md",
+        start: 5,
+        end: 15,
+      },
+    ]);
+    expect(collectComposerInlineTokens("see @AGENTS.md, please")).toEqual([
+      {
+        type: "mention",
+        value: "AGENTS.md",
+        source: "@AGENTS.md",
+        start: 4,
+        end: 14,
+      },
+    ]);
+    for (const [text, value, start] of [
+      ["看 @AGENTS.md。 谢谢", "AGENTS.md", 2],
+      ["看 @AGENTS.md，谢谢", "AGENTS.md", 2],
+      ["See @AGENTS.md… then", "AGENTS.md", 4],
+    ] as const) {
+      const end = start + 1 + value.length;
+      expect(collectComposerInlineTokens(text)).toEqual([
+        { type: "mention", value, source: `@${value}`, start, end },
+      ]);
+    }
+    expect(collectComposerInlineTokens("Check @dir/file(1). Next")).toEqual([
+      {
+        type: "mention",
+        value: "dir/file(1)",
+        source: "@dir/file(1)",
+        start: 6,
+        end: 18,
+      },
+    ]);
+    expect(collectComposerInlineTokens("Read @src/a.ts, then @src/b.ts. Done")).toMatchObject([
+      { value: "src/a.ts", source: "@src/a.ts" },
+      { value: "src/b.ts", source: "@src/b.ts" },
+    ]);
+    expect(collectComposerInlineTokens('Read @"AGENTS.md." Thanks')).toEqual([
+      {
+        type: "mention",
+        value: "AGENTS.md.",
+        source: '@"AGENTS.md."',
+        start: 5,
+        end: 18,
+      },
+    ]);
+  });
+
   it("leaves a context reference link alone", () => {
     expect(
       collectComposerInlineTokens("see [checkout.png](t3-context://v1/image/ctx_abc) ok"),
