@@ -1151,6 +1151,73 @@ async fn pages_a_long_conversation_and_the_pr_list_through_the_cursors_they_retu
 }
 
 #[tokio::test]
+async fn filters_matching_pull_requests_when_the_host_cannot_search() {
+    let entry = |number: u64, title: &str, author: &str| {
+        json!({
+            "host": "dev.azure.com", "number": number, "title": title,
+            "url": format!("https://dev.azure.com/contoso/project/_git/repo/pullrequest/{number}"),
+            "author": { "login": author }, "headBranch": "feature", "baseBranch": "main",
+            "state": "open", "isDraft": false, "reviewDecision": null, "checksState": null,
+            "updatedAt": "2026-11-01T00:00:00Z",
+        })
+    };
+    let entries = vec![
+        entry(7, "Other change", "bob"),
+        entry(8, "TICKET-4711 Fix the login", "ana"),
+        entry(9, "Another change", "sam"),
+    ];
+    let world = world(branch_thread()).answering(move |method, _| {
+        (method == "list").then(|| {
+            Ok(json!({
+                "providers": [
+                    { "host": "dev.azure.com", "searchesOnHost": false },
+                ],
+                "entries": entries.clone(), "errors": [], "truncated": true,
+                "nextCursors": { "contoso/project/_git/repo": "page-2" },
+            }))
+        })
+    });
+    let by_title = world
+        .call("pull_request_list", json!({ "query": "ticket-4711" }))
+        .await
+        .unwrap();
+    assert_eq!(by_title["pullRequests"].as_array().unwrap().len(), 1);
+    assert_eq!(by_title["pullRequests"][0]["number"], 8);
+    assert!(by_title["note"].as_str().unwrap().contains("only checked"));
+    assert!(by_title["nextCursor"].is_string());
+
+    let by_author = world
+        .call("pull_request_list", json!({ "query": "bob" }))
+        .await
+        .unwrap();
+    assert_eq!(by_author["pullRequests"].as_array().unwrap().len(), 1);
+    assert_eq!(by_author["pullRequests"][0]["number"], 7);
+    let by_number = world
+        .call("pull_request_list", json!({ "query": "#9" }))
+        .await
+        .unwrap();
+    assert_eq!(by_number["pullRequests"].as_array().unwrap().len(), 1);
+    assert_eq!(by_number["pullRequests"][0]["number"], 9);
+
+    let searched =
+        world_of(branch_thread(), Some(t3code()), vec![t3code()]).answering(|method, _| {
+            (method == "list").then(|| {
+                Ok(json!({
+                    "providers": [{ "host": "github.com", "searchesOnHost": true }],
+                    "entries": [entry(7, "Other", "bob"), entry(8, "TICKET-4711", "ana")],
+                    "errors": [], "truncated": false, "nextCursors": {},
+                }))
+            })
+        });
+    let result = searched
+        .call("pull_request_list", json!({ "query": "TICKET-4711" }))
+        .await
+        .unwrap();
+    assert_eq!(result["pullRequests"].as_array().unwrap().len(), 2);
+    assert!(result.get("note").is_none());
+}
+
+#[tokio::test]
 async fn asks_for_a_number_when_the_threads_branch_has_no_pr() {
     let world = world(thread(Vec::new()));
     let error = world.call("pull_request_read", json!({})).await;
