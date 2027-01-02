@@ -835,6 +835,46 @@ fn reuses_a_local_probe_until_expiry_even_when_inspection_has_no_version() {
     ));
 }
 
+// Not in the TypeScript tests: a failed probe is cached like a ready one, so repeated checks do
+// not start the agent again until the retry delay passes or the cache is invalidated.
+#[test]
+fn reuses_a_failed_probe_until_its_retry_delay_and_skips_it_after_refresh() {
+    let failure = provider_with_models(&[], None);
+    let mut failed_provider = Provider::new();
+    failed_provider.insert("status".to_owned(), json!("warning"));
+    failed_provider.insert("auth".to_owned(), json!({ "status": "unauthenticated" }));
+    failed_provider.insert("version".to_owned(), json!("1.0.0"));
+    failed_provider.insert("models".to_owned(), failure["models"].clone());
+    let entry = AcpRegistryEnrichmentEntry {
+        provider: failed_provider,
+        expires_at: Some(1_000 + PROBE_FAILURE_TTL_MS),
+    };
+    assert!(is_acp_registry_cache_valid(
+        &entry,
+        Some("1.0.0"),
+        false,
+        1_000
+    ));
+    assert!(is_acp_registry_cache_valid(
+        &entry,
+        Some("1.0.0"),
+        false,
+        1_000 + PROBE_FAILURE_TTL_MS - 1
+    ));
+    assert!(!is_acp_registry_cache_valid(
+        &entry,
+        Some("1.0.0"),
+        false,
+        1_000 + PROBE_FAILURE_TTL_MS
+    ));
+    assert!(!is_acp_registry_cache_valid(
+        &entry,
+        Some("2.0.0"),
+        false,
+        1_000
+    ));
+}
+
 fn settled() -> AcpRegistryLiveConfiguration {
     live(&PROBED, Some("auto"), Some(true))
 }
