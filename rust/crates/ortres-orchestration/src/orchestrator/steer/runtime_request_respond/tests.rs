@@ -190,6 +190,25 @@ pub(in crate::orchestrator::steer) async fn refusal(world: &World, command: &Val
 }
 
 #[tokio::test]
+async fn an_unknown_question_id_is_refused_and_the_question_stays_open() {
+    let world = idle().await;
+    attach(&world).await;
+    ask(&world, "open-question", json!(null), live()).await;
+    let command = respond(
+        "unknown",
+        "open-question",
+        json!({"answers": {"not-asked": "Blue"}}),
+    );
+    let cause = refusal(&world, &command).await;
+    assert!(
+        cause.contains("No question has the id \"not-asked\""),
+        "{cause}"
+    );
+    let request = stored(&world, "runtimeRequests", "open-question").await;
+    assert_eq!(request["status"], "pending");
+}
+
+#[tokio::test]
 async fn records_approval_feedback_and_targets_only_its_runtime_request_without_dispatching_a_parent_turn()
  {
     let world = idle().await;

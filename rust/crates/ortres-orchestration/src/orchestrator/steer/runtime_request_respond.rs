@@ -128,6 +128,30 @@ impl Orchestrator {
             let cancelled = matches!(text(command, "decision"), Some("decline" | "cancel"));
             let capability = &runtime_request["responseCapability"];
             let answers_with_message = text(capability, "type") == Some("message");
+            // Adapters forward answer keys verbatim, so a key that names no question is lost silently.
+            if text(capability, "type") == Some("live")
+                && let Some(item) = context.item.as_ref()
+                && text(item, "type") == Some("user_input_request")
+                && answers.is_some()
+            {
+                let questions = list(item, "questions");
+                let unknown = object_entries(answers.as_ref())
+                    .into_iter()
+                    .find(|(key, _)| {
+                        !questions
+                            .iter()
+                            .any(|question| text(question, "id") == Some(key.as_str()))
+                    })
+                    .map(|(key, _)| key);
+                if let Some(unknown) = unknown {
+                    return Err(dispatch_error(
+                        command,
+                        format!(
+                            "No question has the id \"{unknown}\". Key each answer by a question id."
+                        ),
+                    ));
+                }
+            }
             let replies = if answers_with_message && !cancelled {
                 self.message_replies(command, context.item.as_ref(), answers.as_ref())
                     .await?
