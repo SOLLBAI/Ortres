@@ -265,3 +265,51 @@ async fn turns_maintainer_edits_off_without_rewriting_the_text() {
         vec![json!({ "pullRequestId": "PR_7", "maintainerCanModify": false })]
     );
 }
+
+#[tokio::test]
+async fn reads_the_line_counts_of_the_changed_files() {
+    let github = harness(route(vec![(
+        "PullRequestFileStats",
+        json!({ "data": { "repository": { "pullRequest": { "files": {
+            "pageInfo": { "hasNextPage": false, "endCursor": null },
+            "nodes": [
+                { "path": "src/a.ts", "additions": 3, "deletions": 1 },
+                { "path": "", "additions": 9, "deletions": 9 },
+            ],
+        } } } } }),
+    )]));
+    let stats = github
+        .api
+        .get_pull_request_file_stats(&context(), &pull_request())
+        .await
+        .unwrap();
+    assert!(!stats.truncated);
+    assert_eq!(
+        serde_json::to_value(stats.files).unwrap(),
+        json!([{ "path": "src/a.ts", "additions": 3, "deletions": 1 }])
+    );
+}
+
+#[tokio::test]
+async fn takes_a_watch_fingerprint_from_its_own_slice_of_the_batch() {
+    let github = harness(route(vec![(
+        "PullRequestWatchFingerprint",
+        json!({ "data": { "_0_repository": { "pullRequest": {
+            "state": "OPEN",
+            "mergeable": "MERGEABLE",
+            "headRefOid": "abc",
+            "comments": { "totalCount": 2, "nodes": [{ "lastEditedAt": "2026-01-02T00:00:00Z" }] },
+            "reviews": { "totalCount": 1, "nodes": [] },
+            "reviewThreads": { "totalCount": 4 },
+            "commits": { "nodes": [] },
+        } } } }),
+    )]));
+    let fingerprint = github
+        .api
+        .get_pull_request_watch_fingerprint(&context(), &pull_request())
+        .await
+        .unwrap()
+        .expect("a fingerprint");
+    assert_eq!(fingerprint.status, "OPEN MERGEABLE abc   0");
+    assert_eq!(fingerprint.remarks, "2 2026-01-02T00:00:00Z 1  4");
+}
