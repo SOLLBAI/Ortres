@@ -951,6 +951,7 @@ fn deferral(reply: &FromServer) -> Option<(&RequestId, &Value)> {
 }
 
 /// The request a reply hands back to Node, when it does.
+#[cfg(test)]
 pub fn deferred_request(reply: &FromServer) -> Option<&RequestId> {
     deferral(reply).map(|(request_id, _)| request_id)
 }

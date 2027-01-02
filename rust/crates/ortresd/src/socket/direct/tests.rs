@@ -661,7 +661,7 @@ async fn beats_as_often_as_node_does() {
     let opened = Instant::now();
     tokio::spawn(async move {
         let mut client = ClientSocket::plain(Silent { written });
-        converse(&mut client, &[], Router::new(), false).await;
+        converse(&mut client, &[], Router::new(), false, false).await;
     });
     let beats: Vec<Value> = frames
         .take(2)

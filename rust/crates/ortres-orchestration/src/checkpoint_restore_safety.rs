@@ -1170,6 +1170,7 @@ mod tests {
             Some(&worktree_path),
             &worktree_path,
             &[],
+            false,
             &stores,
         )
         .await
@@ -1217,6 +1218,7 @@ mod tests {
             Some(&worktree_path),
             &worktree_path,
             &[],
+            false,
             &stores,
         )
         .await

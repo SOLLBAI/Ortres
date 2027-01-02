@@ -1,5 +1,6 @@
 use std::path::Path;
 use std::sync::Weak;
+use std::sync::atomic::AtomicBool;
 
 use serde_json::json;
 

@@ -182,8 +182,8 @@ async fn protect_and_undo_name_the_restart_hint_for_the_same_home() {
         .protector
         .with_restart("t3 service restart --base-dir /tmp/other".to_owned());
     let mut said = Vec::new();
-    let mut say = |line: &str| said.push(line.to_owned());
     let mut confirm = |_: &str| Ok(true);
+    let mut say = |line: &str| said.push(line.to_owned());
     protector
         .protect(1000, &unit_path, false, &mut say, &mut confirm)
         .await
@@ -195,6 +195,7 @@ async fn protect_and_undo_name_the_restart_hint_for_the_same_home() {
         "{said:?}"
     );
     said.clear();
+    let mut say = |line: &str| said.push(line.to_owned());
     protector
         .protect(1000, &unit_path, true, &mut say, &mut confirm)
         .await

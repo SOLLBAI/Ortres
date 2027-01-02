@@ -303,6 +303,7 @@ async fn ask(home: &Path, method: &str, name: &str, payload: &Value, host: &[Val
             title: project.to_owned(),
             workspace_root: text(&repository),
             repository_identity: None,
+            tracked_folders: Vec::new(),
         });
     }
     std::fs::create_dir_all(root.join("files/owner")).expect("folder");

@@ -311,7 +311,7 @@ fn copies_the_highlighted_thread_link_or_the_open_thread(cx: &mut TestAppContext
 
     cx.simulate_keystrokes("mod+shift+c");
     assert_eq!(
-        cx.update(|cx| cx.read_from_clipboard())
+        cx.update(|_, cx| cx.read_from_clipboard())
             .and_then(|item| item.text())
             .as_deref(),
         Some("https://app.t3.codes/threads/local/t-composer")
@@ -333,7 +333,7 @@ fn copies_the_highlighted_thread_link_or_the_open_thread(cx: &mut TestAppContext
     });
     cx.simulate_keystrokes("mod+shift+c");
     assert_eq!(
-        cx.update(|cx| cx.read_from_clipboard())
+        cx.update(|_, cx| cx.read_from_clipboard())
             .and_then(|item| item.text())
             .as_deref(),
         Some("https://app.t3.codes/threads/local/t-ssh")

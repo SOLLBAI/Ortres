@@ -284,7 +284,7 @@ impl ProjectPorts for LivePorts {
         &self,
         input: Value,
     ) -> Answer<'_, Result<ThreadLaunchResult, ThreadMessageIntakeError>> {
-        async move { self.threads.launches.launch_thread(input).await }.boxed()
+        async move { self.threads.files.intake.launch_thread(&input).await }.boxed()
     }
 
     fn wait_for_thread(

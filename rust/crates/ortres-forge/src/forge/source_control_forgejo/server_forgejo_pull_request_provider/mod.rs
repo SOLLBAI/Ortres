@@ -25,20 +25,20 @@ use crate::forge::source_control_forgejo::server_forgejo_required_checks::{
 use crate::server_forgejo_pull_request_json::{
     self as forgejo_json, ForgejoComment, ForgejoCommit, ForgejoLabel, ForgejoPullRequest,
     ForgejoReaction, ForgejoRepository, ForgejoReview, ForgejoReviewComment, ForgejoStatus,
-    ForgejoUser, forgejo_actions_run_id, forgejo_actor, forgejo_change_request, forgejo_checks,
-    forgejo_comment, forgejo_commit, forgejo_reactions, forgejo_review, forgejo_review_thread,
-    forgejo_team_actor,
+    ForgejoTimelineEvent, ForgejoUser, forgejo_actions_run_id, forgejo_actor,
+    forgejo_auto_merge_scheduled, forgejo_change_request, forgejo_checks, forgejo_comment,
+    forgejo_commit, forgejo_reactions, forgejo_review, forgejo_review_thread, forgejo_team_actor,
 };
 use crate::server_pull_request_provider::provider_diff_file_contents::{
-    ProviderCheckLog, ProviderCheckReference, ProviderCheckRerun, ProviderRepositoryRef,
-    PullRequestAction, PullRequestCapabilities, PullRequestEditCapabilities,
+    ProviderRepositoryRef, PullRequestAction, PullRequestCapabilities, PullRequestEditCapabilities,
     PullRequestListFilters, PullRequestMergeMethod, PullRequestReviewCapabilities,
     PullRequestReviewVerdict, PullRequestReviewerCapabilities, PullRequestUpdateMethod,
     UnavailableRequirement,
 };
 use crate::server_pull_request_provider::{
     ProviderChangeRequest, ProviderChangeRequestActivity, ProviderChangeRequestDetail,
-    ProviderChangeRequestPage, ProviderChangeRequestSummary, ProviderListCursor, PullRequestActor,
+    ProviderChangeRequestPage, ProviderChangeRequestSummary, ProviderCheckLog,
+    ProviderCheckReference, ProviderCheckRerun, ProviderListCursor, PullRequestActor,
     PullRequestCheck, PullRequestComment, PullRequestCommit, PullRequestLabel,
     PullRequestMergeCapabilities, PullRequestProviderError, PullRequestReaction,
     PullRequestReviewThread, PullRequestThreadComment, PullRequestViewerPermissions,
@@ -938,7 +938,7 @@ impl ForgejoPullRequestProvider {
             Ok((events, truncated)) if !truncated => Some(forgejo_auto_merge_scheduled(&events)),
             Ok(_) => None,
             Err(failed) => {
-                tracing::warn!(?failed, "could not read Forgejo auto-merge state");
+                tracing::warn!(error = ?failed.error, "could not read Forgejo auto-merge state");
                 None
             }
         }
@@ -1030,6 +1030,7 @@ impl ForgejoPullRequestProvider {
             auto_merge_method: None,
             unresolved_threads_block_merge: None,
             workflow_approvals_required: None,
+            merge_queue: None,
             merge_queue_removal: None,
         })
     }
@@ -1189,7 +1190,7 @@ impl ForgejoPullRequestProvider {
 #[allow(clippy::unwrap_used, clippy::expect_used)]
 mod tests {
     use super::*;
-    use std::sync::{Arc, Mutex};
+    use std::sync::Arc;
 
     fn provider(
         respond: impl Fn(&str) -> Value + Send + Sync + 'static,
@@ -1352,9 +1353,10 @@ mod tests {
                         "id": 9, "name": "unit", "status": "completed", "conclusion": "failure",
                     }])
                     .to_string()
-                } else if path.ends_with("/rerun") && method.as_deref() == Some("POST") {
-                    "{}".to_owned()
                 } else {
+                    if path.ends_with("/rerun") {
+                        assert_eq!(method.as_deref(), Some("POST"));
+                    }
                     "{}".to_owned()
                 };
                 Ok(SourceControlProcessOutput {

@@ -65,6 +65,10 @@ fn engine(link: &EngineLink) -> Calls {
         }),
         ended: Arc::new(|_| std::future::ready(Ok(())).boxed()),
         watch_turn: Arc::new(|_, _| std::future::ready(Ok(())).boxed()),
+        pool: Arc::new(|_, _, _| {
+            let ticket: PoolTicket = Box::new(());
+            std::future::ready(Ok(ticket)).boxed()
+        }),
     }));
     calls
 }

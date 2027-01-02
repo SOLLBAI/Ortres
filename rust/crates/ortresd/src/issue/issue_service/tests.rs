@@ -466,7 +466,7 @@ async fn an_issue_url_in_a_tracked_folder_resolves_to_its_project() {
     multi.tracked_folders = vec![IssueTrackedFolder {
         path: "/w/multi/mobile".to_owned(),
     }];
-    let mobile = repository_project("multi", "github", "github.com", "acme/mobile")
+    let mobile = repository_project("multi", "github", "github.com", "acme/mobile", None)
         .repository_identity
         .unwrap();
     let service = service_with_identities(

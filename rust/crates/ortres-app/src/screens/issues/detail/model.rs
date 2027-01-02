@@ -3,7 +3,7 @@
 
 use ortres_client::issue_selection::{
     IssueAssigneeCandidate, IssueLabelCandidate, issue_assignee_held, issue_assignee_write,
-    issue_assignees_after_picks, issue_label_write, issue_labels_after_picks,
+    issue_label_write,
 };
 use ortres_client::pull_request_selection::{SelectionDraft, SelectionEntry};
 use ortres_shared::date_parse::date_parse;
@@ -211,23 +211,6 @@ impl Detail {
                 name: login,
             })
         })
-    }
-
-    /// The whole set of labels after the picks; a write replaces it. `None` when nothing changed.
-    pub fn labels_after(&self, draft: &SelectionDraft<Candidate>) -> Option<Vec<String>> {
-        let names: Vec<_> = self.labels.iter().map(|it| it.name.clone()).collect();
-        let draft = picks(draft, |it| IssueLabelCandidate {
-            name: it.name.clone(),
-            color: it.color.clone(),
-            description: it.hint.clone(),
-        });
-        issue_labels_after_picks(&names, &draft)
-    }
-
-    /// People already assigned are written by login, new ones by the tracker's own id.
-    pub fn assignees_after(&self, draft: &SelectionDraft<Candidate>) -> Option<Vec<String>> {
-        let draft = picks(draft, |it| person(&it.key, &it.name));
-        issue_assignees_after_picks(&self.logins(), &draft)
     }
 
     /// The replacement labels older servers read, beside the changes new servers apply to the

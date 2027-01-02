@@ -542,7 +542,7 @@ impl GitLabIssueTracker {
             if let Some(list) = decoded["events"].as_array() {
                 events.extend(list.iter().cloned());
             }
-            let next = next_page.or_else(|| {
+            let next = next_page.unwrap_or_else(|| {
                 (decoded["rawCount"].as_i64().unwrap_or_default() >= PAGE_SIZE).then_some(page + 1)
             });
             let Some(next) = next else {

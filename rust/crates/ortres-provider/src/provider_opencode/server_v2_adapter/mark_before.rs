@@ -1162,19 +1162,19 @@ impl OpenCode2Session {
             self.finish_turn(&state, &stopped, ThreadDisposition::Reusable);
             return Ok(());
         }
-        if !interrupted && self.is_busy(session_id) {
+        if !interrupted && self.is_busy(&session_id) {
             let starts = state.fields().starts;
             let active = match within(self.timeouts.active_check, client.session_active()).await {
                 Ok(active) => active,
                 Err(failure) => {
                     turn.fields().interrupted = false;
-                    return Err(failure.into());
+                    return Err(failure);
                 }
             };
             let settled = {
                 let _permit = self.lock.lock().await;
                 if state.is_active(&turn)
-                    && !active.iter().any(|id| id == session_id)
+                    && !active.contains(&session_id)
                     && state.fields().starts == starts
                     && !self.has_stream_failure()
                 {

@@ -17,7 +17,7 @@ static CURRENCY_AMOUNT: LazyLock<Option<Regex>> = LazyLock::new(|| {
 static SLASH_COMMAND: LazyLock<Option<Regex>> =
     LazyLock::new(|| Regex::new(r"^/[A-Za-z0-9_:-]+(?:\s|$)").ok());
 static COLON_SKILL: LazyLock<Option<Regex>> =
-    LazyLock::new(|| Regex::new(r"^:(?=[\p{L}\p{N}_-]|$)(\S*)$").ok());
+    LazyLock::new(|| Regex::new(r"^:([\p{L}\p{N}_-]\S*)?$").ok());
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ComposerTriggerKind {
@@ -154,14 +154,13 @@ pub fn detect_composer_trigger(text: &str, cursor: usize) -> Option<ComposerTrig
     // A word-leading `(` opens the mention, as in `(@src`; the range begins at the `@`.
     let (at_offset, query) = if let Some(query) = token.strip_prefix('@') {
         (0, query)
-    } else if let Some(query) = token.strip_prefix("(@") {
+    } else {
+        let query = token.strip_prefix("(@")?;
         // The `)` that closes `(@src/a.ts)` ends the mention; `(@app/(home)/a.ts` keeps its own pair.
         if query.matches(')').count() > query.matches('(').count() {
             return None;
         }
         (1, query)
-    } else {
-        return None;
     };
     trigger(ComposerTriggerKind::Path, query, range_start + at_offset)
 }

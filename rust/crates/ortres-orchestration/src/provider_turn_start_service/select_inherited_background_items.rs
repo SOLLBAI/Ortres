@@ -523,7 +523,7 @@ impl Starting {
         } else {
             let pull_requests: Vec<restart_background_note::PullRequestLink> =
                 list(&records.thread, "pullRequests")
-                    .into_iter()
+                    .iter()
                     .map(decode)
                     .collect::<Result<Vec<_>, _>>()?;
             pending_stopped_pull_request_watches(&PendingStoppedPullRequestWatchesInput {

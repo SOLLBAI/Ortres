@@ -4,7 +4,7 @@
 
 use futures::{StreamExt, TryStreamExt};
 use indexmap::{IndexMap, IndexSet};
-use serde_json::json;
+use serde_json::{Value, json};
 
 use super::git_lab_unknown_label_error::{
     COMMIT_PAGE_SIZE, DIFF_FILE_MAX_OUTPUT_BYTES, DIFF_TIMEOUT_MS, GitLabDiscussionThreads,
@@ -802,8 +802,6 @@ impl GitLabPullRequestCli {
         }
     }
 
-    /// Returns the merge request GitLab answers a `disable-auto-merge` with, when it reads; the
-    /// TypeScript returns it without its line and file counts.
     /// The car this merge request occupies in the active merge train for its target branch.
     pub async fn get_merge_train_entry(
         &self,
@@ -878,6 +876,8 @@ impl GitLabPullRequestCli {
         Ok(None)
     }
 
+    /// Returns the merge request GitLab answers a `disable-auto-merge` with, when it reads; the
+    /// TypeScript returns it without its line and file counts.
     pub async fn run_merge_request_action(
         &self,
         input: ActionInput<'_>,

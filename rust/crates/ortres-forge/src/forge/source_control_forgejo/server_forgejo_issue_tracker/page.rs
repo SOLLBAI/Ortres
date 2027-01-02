@@ -8,7 +8,7 @@ use serde_json::{Value, json};
 
 use super::{
     CAPABILITIES, ForgejoIssueTracker, KIND, Page, Request, issue_path, parse_comments_cursor,
-    parse_number, parse_page, refused, repo_path,
+    parse_number, refused, repo_path,
 };
 use crate::server_forgejo_issue_json::{
     ForgejoIssue, ForgejoIssueConfig, ForgejoIssueTemplate, ISSUE_STATES, forgejo_issue_template,
@@ -506,16 +506,12 @@ mod tests {
             }
         });
         let target = target();
-        let comments = |cursor: Option<&str>| async {
-            let page = IssueTrackerApi::get_comments(
-                &api,
-                &IssueCommentsQuery {
-                    target: target.clone(),
-                    cursor: cursor.unwrap_or_default().to_owned(),
-                },
-            )
-            .await
-            .unwrap();
+        let comments = async |cursor: Option<&str>| {
+            let query = IssueCommentsQuery {
+                target: target.clone(),
+                cursor: cursor.unwrap_or_default().to_owned(),
+            };
+            let page = IssueTrackerApi::get_comments(&api, &query).await.unwrap();
             (
                 page.comments
                     .iter()
@@ -526,7 +522,7 @@ mod tests {
         };
         let newest = api
             .comments_page(
-                &target,
+                &scope_of(&target),
                 "getIssue",
                 "repos/acme/web/issues/42",
                 None,

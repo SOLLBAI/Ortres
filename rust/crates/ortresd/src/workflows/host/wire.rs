@@ -76,6 +76,8 @@ pub fn run_filter(filter: &Value) -> RunFilter {
         key_prefix: text(filter, "keyPrefix"),
         kind: text(filter, "kind"),
         tag: text(filter, "tag"),
+        before: None,
+        limit: None,
     }
 }
 

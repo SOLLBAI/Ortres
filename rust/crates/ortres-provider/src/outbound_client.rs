@@ -172,7 +172,7 @@ fn not_after(der: &[u8]) -> Option<i64> {
     }
     let (mut fields, _, rest) = der_expect(certificate, 0x30)?;
     let (_, _, rest) = der_expect(rest, 0x30)?;
-    let (_, _, rest) = der_expect(rest, 0x03)?;
+    der_expect(rest, 0x03)?;
     if let Some((_, _, rest)) = der_expect(fields, 0xa0) {
         fields = rest;
     }

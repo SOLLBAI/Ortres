@@ -131,7 +131,7 @@ fn a_pending_approval_shows_once_in_the_timeline(cx: &mut TestAppContext) {
 
 #[test]
 fn held_digits_and_enter_do_nothing_on_a_question_card() {
-    let event = |key: &str, is_held: bool| KeyDownEvent {
+    let event = |key: &'static str, is_held: bool| KeyDownEvent {
         keystroke: Keystroke::parse(key).unwrap(),
         is_held,
         prefer_character_input: false,

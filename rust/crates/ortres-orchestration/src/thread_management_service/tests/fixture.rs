@@ -278,6 +278,13 @@ impl ThreadManagementOrchestrator for FakeOrchestrator {
         now(Ok(self.active_threads.clone()))
     }
 
+    fn list_active_thread_statuses<'a>(
+        &'a self,
+        _project_id: Option<&'a str>,
+    ) -> BoxFuture<'a, Reply<Vec<(String, String)>>> {
+        now(Ok(Vec::new()))
+    }
+
     fn restart_continuation_pending<'a>(&'a self, run_id: &'a str) -> BoxFuture<'a, bool> {
         now(self.pending_continuation.lock().unwrap().as_deref() == Some(run_id))
     }

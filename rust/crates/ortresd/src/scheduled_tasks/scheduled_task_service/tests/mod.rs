@@ -75,12 +75,13 @@ impl ScheduledTaskThreads for FakeThreads {
     fn launch(&self, input: ThreadLaunchInput) -> BoxFuture<'_, Result<String, String>> {
         async move {
             let thread_id = format!("thread-{}", input.command_id);
+            let title = input.title.clone();
             self.launches.lock().unwrap().push(input);
             let gate = self.launch_gate.lock().unwrap().clone();
             if let Some(gate) = gate {
                 gate.acquire().await.unwrap().forget();
             }
-            if self.hung_launches.lock().unwrap().contains(&input.title) {
+            if self.hung_launches.lock().unwrap().contains(&title) {
                 futures::future::pending::<()>().await;
             }
             self.launch_results

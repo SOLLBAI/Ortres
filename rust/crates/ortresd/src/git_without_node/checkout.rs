@@ -6,6 +6,7 @@ use std::io::Read as _;
 use std::path::{Path, PathBuf};
 
 use indexmap::IndexMap;
+use ortres_paths::workspace_relative_file_path;
 use ortres_store::shell_snapshot::get_shell_snapshot;
 use ortres_store::shell_thread_rows::ShellRowOptions;
 use serde_json::{Value, json};
@@ -16,7 +17,6 @@ use crate::git_command_error::plain_error;
 use crate::list_refs::same_path;
 use crate::project::project_service::blocking;
 use crate::project_shells::list_shells;
-use ortres_shared::path::workspace_relative_file_path;
 
 /// The first line of a cache directory tag (<https://bford.info/cachedir/>).
 const CACHEDIR_SIGNATURE: &[u8] = b"Signature: 8a477f597d28d172789f06886806bc55";
@@ -103,7 +103,7 @@ impl Server {
     /// of `root_paths`.
     async fn inside_same_repository(&self, folder: &str, root_paths: &[String]) -> bool {
         let inside = root_paths.iter().any(|root| {
-            workspace_relative_file_path(folder, root).is_some_and(|relative| relative != ".")
+            workspace_relative_file_path(folder, Some(root)).is_some_and(|relative| relative != ".")
         });
         if !inside {
             return false;
@@ -111,10 +111,11 @@ impl Server {
         let Some(folder_root) = self.repository_root(folder).await else {
             return false;
         };
-        root_paths.iter().any(|root| same_path(&folder_root, root))
-            || root_paths
-                .iter()
-                .any(|root| same_path(&real_path(&folder_root).await, root))
+        if root_paths.iter().any(|root| same_path(&folder_root, root)) {
+            return true;
+        }
+        let resolved = real_path(&folder_root).await;
+        root_paths.iter().any(|root| same_path(&resolved, root))
     }
 
     pub(super) async fn idle_among<R>(
@@ -154,11 +155,8 @@ impl Server {
         let active_snapshot = read(ShellRowOptions::default()).await;
         let mut thread_paths = paths.clone();
         if let Some(snapshot) = active_snapshot {
-            for thread in ["threads", "archivedThreads"]
-                .into_iter()
-                .filter_map(|list| snapshot[list].as_array())
-                .flatten()
-            {
+            let lists = ["threads", "archivedThreads"].map(|list| snapshot[list].as_array());
+            for thread in lists.into_iter().flatten().flatten() {
                 if thread["activityRunStatus"].is_null() {
                     continue;
                 }
@@ -213,7 +211,8 @@ impl Server {
             None => project_ids.iter().any(|id| thread["projectId"] == *id),
         };
         let mut busy = IndexMap::new();
-        for options in in_paths.chain(in_projects) {
+        let lookups: Vec<ShellRowOptions> = in_paths.chain(in_projects).collect();
+        for options in lookups {
             // A lookup that fails keeps what the others found.
             let Some(snapshot) = read(options).await else {
                 continue;

@@ -1,3 +1,5 @@
+use std::sync::atomic::AtomicBool;
+
 use serde_json::json;
 
 use super::viewer_state::{
@@ -377,8 +379,7 @@ impl Inner {
                     "No recording is active for this tab.",
                 ));
             };
-            let saved = self.save_recording(tab, &recording).await;
-            let saved = match saved {
+            match self.save_recording(tab, &recording).await {
                 Ok(artifact) => {
                     let _ = recording.encoder.close(false).await;
                     tab.state().recording = None;
@@ -386,8 +387,7 @@ impl Inner {
                 }
                 // Keep the recording active so a failed save or stop can be tried again.
                 Err(error) => Err(error),
-            };
-            saved
+            }
         })
         .await
     }

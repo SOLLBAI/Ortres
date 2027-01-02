@@ -1,6 +1,7 @@
 //! Where a click on a link goes, the thread's browser tab or the system browser
 //! (`browserLinkTarget.ts` and `useOpenLink.ts`).
 
+use gpui_kit::component::notification::Notification;
 use gpui_kit::*;
 use serde_json::Value;
 

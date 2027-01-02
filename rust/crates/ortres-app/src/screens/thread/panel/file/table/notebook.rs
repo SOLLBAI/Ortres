@@ -352,7 +352,7 @@ mod tests {
 
     #[test]
     fn saved_output_keeps_only_the_final_text_without_terminal_codes() {
-        let notebook = json!({
+        let notebook = serde_json::json!({
             "nbformat": 4,
             "cells": [{
                 "cell_type": "code",

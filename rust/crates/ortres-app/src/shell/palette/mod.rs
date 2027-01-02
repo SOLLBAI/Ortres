@@ -887,7 +887,7 @@ impl Palette {
         if command == "thread.copyReference"
             && let Some(run) = self
                 .item(self.highlighted)
-                .and_then(items::highlighted_thread_copy)
+                .and_then(items::Source::highlighted_thread_copy)
         {
             cx.stop_propagation();
             self.run(run, window, cx);

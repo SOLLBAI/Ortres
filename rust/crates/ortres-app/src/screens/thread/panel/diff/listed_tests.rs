@@ -112,7 +112,7 @@ fn scrollable(method: &str, payload: &Value) -> Result<Value, RpcError> {
 fn opened_scrollable(cx: &mut TestAppContext) -> (Opened, Entity<DiffPanel>, Entity<DiffView>) {
     let opened = open_panel(None, scrollable, cx);
     opened.show(PanelTab::Changes, cx);
-    let changes = opened.panel.read_with(cx, |panel, cx| {
+    let changes = opened.panel.read_with(cx, |panel, _| {
         panel
             .changes
             .clone()

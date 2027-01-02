@@ -13,7 +13,7 @@ use ortres_shared::js_text::js_trim;
 use serde_json::{Value, json};
 
 use super::effect_cache::{Read, lock};
-use super::filter_options_limit::{ProjectFilter, for_each, identity_of};
+use super::filter_options_limit::{ProjectFilter, for_each};
 use super::provider_api::{ProviderMethod, PullRequestProviderApi};
 use super::pull_request_merge_event::{PullRequestService, VIEWER_CACHE_TTL};
 use super::verdict_labels::{

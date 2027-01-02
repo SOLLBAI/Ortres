@@ -74,6 +74,7 @@ impl AcpRegistrySessionPages {
 
     /// `list`. Only membership marks a continuation: agent cursors are opaque and may look like
     /// ours.
+    #[allow(clippy::result_large_err)]
     pub async fn list<F, Fut>(
         &self,
         cwd: &str,
@@ -161,6 +162,8 @@ impl AcpRegistrySessionPages {
 
 #[cfg(test)]
 mod tests {
+    #![allow(clippy::unwrap_used, clippy::expect_used)]
+
     use std::sync::atomic::Ordering;
     use std::sync::{Arc, Mutex};
 

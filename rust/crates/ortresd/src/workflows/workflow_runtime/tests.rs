@@ -8,7 +8,7 @@
 
 use std::io;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -675,6 +675,7 @@ impl Real {
             agents: Arc::new(Agents {
                 answer: watch::Sender::new(None),
                 interrupted: Mutex::default(),
+                interrupt_failures: AtomicUsize::new(0),
             }),
         }
     }

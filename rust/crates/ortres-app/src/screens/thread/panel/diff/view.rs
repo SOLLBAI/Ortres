@@ -1244,10 +1244,8 @@ impl DiffView {
             })
             .text_color(look.theme.colors.code_foreground)
             .on_mouse_down(
-                cx.listener(move |this, event: &MouseDownEvent, window, cx| {
-                    if event.button != MouseButton::Left {
-                        return;
-                    }
+                MouseButton::Left,
+                cx.listener(move |this, _: &MouseDownEvent, window, cx| {
                     window.focus(&this.focus, cx);
                     this.selection = Some(CodeSelection {
                         anchor_row: row,

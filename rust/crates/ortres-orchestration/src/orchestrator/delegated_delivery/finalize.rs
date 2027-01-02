@@ -142,7 +142,7 @@ impl Orchestrator {
                         id: required(message, "id").to_owned(),
                         parent_run_id: required(completion, "parentRunId").to_owned(),
                         task_ids: list(completion, "taskIds")
-                            .into_iter()
+                            .iter()
                             .filter_map(Value::as_str)
                             .map(str::to_owned)
                             .collect(),
@@ -150,7 +150,7 @@ impl Orchestrator {
                 })
                 .collect();
             let delivery_task_ids: Vec<String> = list(delivery, "taskIds")
-                .into_iter()
+                .iter()
                 .filter_map(Value::as_str)
                 .map(str::to_owned)
                 .collect();

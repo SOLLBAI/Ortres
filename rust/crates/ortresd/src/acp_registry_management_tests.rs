@@ -221,6 +221,7 @@ async fn listing_sessions_issues_one_ownership_query() {
     let listed = AcpRegistryListSessionsResult {
         sessions,
         next_cursor: None,
+        long_next_cursor: None,
         can_load: true,
         can_resume: true,
         can_delete: true,

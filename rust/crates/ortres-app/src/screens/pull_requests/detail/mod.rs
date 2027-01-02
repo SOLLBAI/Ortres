@@ -253,7 +253,7 @@ impl PullRequestScreen {
     /// The recorded page where its comments end, or the same one before anybody wrote.
     pub fn show_recorded_comments(&mut self, without: bool) {
         if without {
-            self.conversations.clear();
+            self.conversations = Arc::default();
         }
         self.sync_summary();
         self.summary_list.state.scroll_to_end();

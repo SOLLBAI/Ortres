@@ -610,7 +610,8 @@ impl IssueService {
             ..project.clone()
         });
         let mut resolved = self.standalone_bindings(Arc::clone(&root), binding).await;
-        let tracked: Vec<Arc<IssueProject>> = futures::stream::iter(project.tracked_folders.iter())
+        let project = &project;
+        let lookups: Vec<_> = (project.tracked_folders.iter())
             .map(|folder| async move {
                 self.repository_identities
                     .resolve(&folder.path)
@@ -625,6 +626,8 @@ impl IssueService {
                         })
                     })
             })
+            .collect();
+        let tracked: Vec<Arc<IssueProject>> = futures::stream::iter(lookups)
             .buffered(SCOPE_CONCURRENCY)
             .filter_map(|checkout| async move { checkout })
             .collect()

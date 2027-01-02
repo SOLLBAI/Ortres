@@ -714,13 +714,13 @@ impl IssueScreen {
 impl Render for IssueScreen {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.theme = Theme::installed(cx).clone();
-        let Some(detail) = self.detail.value.clone() else {
+        if self.detail.value.is_none() {
             return if self.connected && self.detail.pending {
                 self.loading()
             } else {
                 self.unavailable(cx)
             };
-        };
+        }
         let mut toasts = ToastStack::new("issue-toasts", ToastPosition::BottomRight);
         for toast in self.toasts.toasts() {
             toasts = toasts.toast(toast.clone());

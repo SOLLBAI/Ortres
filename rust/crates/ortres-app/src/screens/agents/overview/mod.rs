@@ -1020,6 +1020,7 @@ impl Render for Overview {
             });
         }
         let workspace = self.workspace.read(cx);
+        let doc = workspace.doc();
         let deleted = group.as_ref().is_some_and(document::is_deleted);
         let can_edit = workspace.can_edit() && !deleted;
         let on_rules = matches!(self.view, View::Rules(_));

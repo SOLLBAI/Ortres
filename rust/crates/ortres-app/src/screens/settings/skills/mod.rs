@@ -913,7 +913,7 @@ fn empty_library(
 }
 
 impl Render for SkillsScreen {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = Theme::installed(cx).clone();
         let root = div()
             .when(!self.embedded, |root| {

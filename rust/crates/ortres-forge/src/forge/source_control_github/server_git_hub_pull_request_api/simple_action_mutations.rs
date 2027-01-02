@@ -363,6 +363,10 @@ struct ActionReply {
     head_ref_oid: String,
     #[serde(default)]
     auto_merge_request: Option<ReplyAutoMerge>,
+    #[serde(default)]
+    is_in_merge_queue: Option<bool>,
+    #[serde(default)]
+    merge_queue_entry: Option<crate::server_git_hub_pull_request_json::MergeQueueEntryFields>,
 }
 
 #[derive(Deserialize)]
@@ -408,6 +412,8 @@ impl From<ActionReply> for PullRequestActionSummary {
             auto_merge_request: reply.auto_merge_request.map(|request| AutoMergeRequest {
                 merge_method: request.merge_method,
             }),
+            is_in_merge_queue: reply.is_in_merge_queue,
+            merge_queue_entry: reply.merge_queue_entry,
         }
     }
 }

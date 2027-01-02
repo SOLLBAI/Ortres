@@ -274,7 +274,7 @@ impl SidebarView {
                 collapsed,
                 count,
                 dot,
-            } => self.render_group(row, id, name, thread_id, *collapsed, *count, *dot, cx),
+            } => self.render_group(row, &id, &name, &thread_id, collapsed, count, dot, cx),
             Entry::Snoozed { count, expanded } => row
                 .role(Role::Button)
                 .aria_label(format!("{} {count}", strings::SNOOZED_SHELF))

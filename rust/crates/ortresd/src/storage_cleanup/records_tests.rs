@@ -956,7 +956,7 @@ async fn expires_old_tool_outputs_only_with_the_retention_setting() {
     )
     .await;
 
-    super::records::expire_old_tool_outputs(&sql, &Fake::default(), NOW_MS)
+    expire_old_tool_outputs(&sql, &Fake::default(), NOW_MS)
         .await
         .unwrap();
     assert_eq!(
@@ -973,7 +973,7 @@ async fn expires_old_tool_outputs_only_with_the_retention_setting() {
         .as_object()
         .unwrap()
         .clone();
-    super::records::expire_old_tool_outputs(
+    expire_old_tool_outputs(
         &sql,
         &Fake {
             settings,

@@ -79,15 +79,15 @@ fn inline_match(line: &str, searched_file: Option<&str>) -> Option<InlineMatch> 
     }
     let captures = pattern_captures(&PATH_LINE_TEXT, line)?;
     let number = captures.get(2)?.as_str().parse::<u64>().ok()?;
-    if number == 0 {
-        if let Some(positive) = pattern_captures(&PATH_POSITIVE_LINE_TEXT, line) {
-            let positive_number = positive.get(2)?.as_str().parse::<u64>().ok()?;
-            return Some(InlineMatch {
-                file_name: group(&positive, 1).unwrap_or_default(),
-                line: positive_number,
-                text: group(&positive, 3).unwrap_or_default(),
-            });
-        }
+    if number == 0
+        && let Some(positive) = pattern_captures(&PATH_POSITIVE_LINE_TEXT, line)
+    {
+        let positive_number = positive.get(2)?.as_str().parse::<u64>().ok()?;
+        return Some(InlineMatch {
+            file_name: group(&positive, 1).unwrap_or_default(),
+            line: positive_number,
+            text: group(&positive, 3).unwrap_or_default(),
+        });
     }
     Some(InlineMatch {
         file_name: group(&captures, 1).unwrap_or_default(),

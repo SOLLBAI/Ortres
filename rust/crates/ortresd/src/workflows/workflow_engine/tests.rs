@@ -85,7 +85,7 @@ impl WorkflowAgents for Agents {
     ) -> BoxFuture<'a, Result<String, WorkflowAgentError>> {
         if self
             .interrupt_failures
-            .fetch_update(Ordering::SeqCst, Ordering::SeqCst, |left| {
+            .try_update(Ordering::SeqCst, Ordering::SeqCst, |left| {
                 (left > 0).then(|| left - 1)
             })
             .is_ok()
@@ -177,7 +177,7 @@ impl Rig {
 
     async fn build(&self, definitions: Vec<Def>) -> Running {
         let engine = layer(self.options());
-        let running = Engine::build(&engine, definitions).await.unwrap();
+        let running = Engine::build(&engine, definitions, None).await.unwrap();
         let service = running.service();
         (running, service)
     }
@@ -590,6 +590,7 @@ async fn pooled_steps_of_two_runs_take_turns_in_a_pool_of_one() {
             )
             .await
         }
+        .boxed()
     });
     let pooled: Def = Arc::new(workflow("pooled", options, body).unwrap());
     let (_engine, service) = rig.build(vec![pooled]).await;
@@ -656,6 +657,7 @@ async fn cancelling_a_step_waiting_for_a_pool_slot_leaves_the_queue() {
             )
             .await
         }
+        .boxed()
     });
     let pooled: Def = Arc::new(workflow("pooled", options, body).unwrap());
     let (_engine, service) = rig.build(vec![pooled]).await;
@@ -760,6 +762,7 @@ async fn a_failed_stop_is_retried_by_a_later_sweep() {
         let open = Arc::clone(&step_open);
         let code: StepCode<Value> = Arc::new(move |_: InStep| {
             let (store, run_id, open) = (store.clone(), run_id.clone(), Arc::clone(&open));
+            let mut open = open.subscribe();
             async move {
                 store
                     .step_thread(&run_id, "work", "thread-1", None, "turn-1")

@@ -96,9 +96,9 @@ impl ShellCommands {
             account_lookup: Regex::new(&format!(
                 r#"{B}(?:[^\s=;&|(){{}}`'"<>]*/)?gh[ \t]+api[ \t]+/?user[ \t]+(?:-q|--jq)(?:[ \t]+|=)(?:\.login|["']\.login["'])(?:[ \t]+2>(?:&1|/dev/null))?[ \t]*(?P<end>&&|\|\||[\n;&|)])"#
             ))?,
-            bare_account_lookup: Regex::new(&format!(
-                r#"(?m)^[ \t]*(?:[^\s=;&|(){{}}`'"<>]*/)?gh[ \t]+api[ \t]+/?user(?:[ \t]+2>(?:&1|/dev/null))?[ \t]*(?P<end>&&|\|\||[\n;&|])"#
-            ))?,
+            bare_account_lookup: Regex::new(
+                r#"(?m)^[ \t]*(?:[^\s=;&|(){}`'"<>]*/)?gh[ \t]+api[ \t]+/?user(?:[ \t]+2>(?:&1|/dev/null))?[ \t]*(?P<end>&&|\|\||[\n;&|])"#,
+            )?,
         })
     }
 

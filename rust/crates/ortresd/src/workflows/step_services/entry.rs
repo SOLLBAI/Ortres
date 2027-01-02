@@ -263,6 +263,8 @@ pub async fn runs(all: &Runs, filter: Option<&Value>) -> Result<Vec<RunSummary>,
         key_prefix: filter.key_prefix,
         kind: filter.kind,
         tag: filter.tag,
+        before: None,
+        limit: None,
     })
     .await
 }

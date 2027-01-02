@@ -280,7 +280,7 @@ impl Reactor {
     /// could not find; the slow cadence and explicit refreshes still do.
     async fn request_links(&self, thread_id: &str, links: &[Value], include_synced: bool) {
         let requested = async {
-            let mut unsynced: Vec<&Value> = links
+            let unsynced: Vec<&Value> = links
                 .iter()
                 .filter(|link| include_synced || link["snapshot"].is_null())
                 .collect();

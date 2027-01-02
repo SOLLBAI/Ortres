@@ -1202,7 +1202,7 @@ async fn filters_matching_pull_requests_when_the_host_cannot_search() {
     assert_eq!(by_number["pullRequests"][0]["number"], 9);
 
     let searched =
-        world_of(branch_thread(), Some(t3code()), vec![t3code()]).answering(|method, _| {
+        world_of(branch_thread(), Some(t3code()), vec![t3code()]).answering(move |method, _| {
             (method == "list").then(|| {
                 Ok(json!({
                     "providers": [{ "host": "github.com", "searchesOnHost": true }],

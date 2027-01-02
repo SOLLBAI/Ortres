@@ -120,7 +120,7 @@ fn an_unsent_comment_survives_rebuilding_the_issue_page(cx: &mut TestAppContext)
         .add_window(|window, cx| IssueScreen::live(Theme::light(), Some(reference()), window, cx));
     cx.run_until_parked();
     reopened
-        .update(cx, |screen, _, _| {
+        .update(cx, |screen, _, cx| {
             assert_eq!(screen.composer.read(cx).value(cx), "Held comment");
         })
         .unwrap();
@@ -240,13 +240,13 @@ fn a_write_carries_the_whole_set_of_labels() {
     let rows = detail.label_candidates(&answer);
     assert!(rows[0].selected && !rows[1].selected);
     let mut draft = SelectionDraft::default();
-    assert_eq!(detail.labels_after(&draft), None);
+    assert_eq!(detail.labels_update(&draft), None);
     for row in &rows {
         draft = toggle_selection(&draft, &row.key, row.clone(), row.selected);
     }
     assert_eq!(
-        detail.labels_after(&draft),
-        Some(vec!["greenhouse".to_owned(), "water".to_owned()])
+        detail.labels_update(&draft).unwrap()["labels"],
+        json!(["greenhouse", "water"])
     );
 }
 
@@ -328,7 +328,9 @@ fn an_issue_nobody_answered_has_only_the_box(cx: &mut TestAppContext) {
         .update(cx, |screen, _, _| {
             screen.comments.clear();
             screen.cursor = None;
-            screen.detail.value.as_mut().unwrap().events.clear();
+            Arc::make_mut(screen.detail.value.as_mut().unwrap())
+                .events
+                .clear();
             screen.rebuild();
             assert!(!screen.rows.rows.contains(&Row::ActivityHead));
             assert_eq!(screen.rows.rows.last(), Some(&Row::Write));

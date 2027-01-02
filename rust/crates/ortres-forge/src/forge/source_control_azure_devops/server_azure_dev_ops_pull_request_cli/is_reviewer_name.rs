@@ -32,7 +32,7 @@ use crate::forge::source_control_azure_devops::server_azure_dev_ops_pull_request
 use crate::forge::source_control_gitlab::server_git_lab_cli::git_lab_cli::encode_uri_component;
 use crate::server_azure_dev_ops_blob_zip::{blob_content, read_blob_zip};
 use crate::server_pull_request_provider::provider_diff_file_contents::PullRequestInvolvement;
-use crate::server_pull_request_provider::{PullRequestCheck, PullRequestComment};
+use crate::server_pull_request_provider::PullRequestComment;
 use crate::server_source_control_host::SourceControlProcessOutput;
 
 fn is_reviewer_name(value: &str) -> bool {

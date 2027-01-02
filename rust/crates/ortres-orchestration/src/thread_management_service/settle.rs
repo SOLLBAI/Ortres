@@ -83,7 +83,7 @@ impl CloseAction {
         }
     }
 
-    fn after_run_id(self, run_id: &str, sequence: i64) -> String {
+    fn after_run_id(self, run_id: &str, sequence: f64) -> String {
         let name = match self {
             Self::Settle => "settle-after-run",
             Self::Archive => "archive-after-run",

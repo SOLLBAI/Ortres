@@ -359,7 +359,7 @@ impl RootRunIngestion {
     }
 
     /// Retries a write that can succeed once storage is available again, with doubling delays.
-    async fn retry_storage_unavailable<A, F, Fut>(
+    pub(super) async fn retry_storage_unavailable<A, F, Fut>(
         &self,
         log_message: &str,
         mut write: F,

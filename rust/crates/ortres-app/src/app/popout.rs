@@ -57,7 +57,7 @@ pub fn write_routes(path: &Path, routes: &[String]) {
     let _ = write_file_string_atomically(path, &serde_json::json!(routes).to_string());
 }
 
-fn persist(cx: &App) {
+fn persist(cx: &mut App) {
     if let Some(path) = file_path(cx) {
         write_routes(&path, &cx.default_global::<Popped>().routes);
     }
@@ -72,12 +72,13 @@ pub fn open(route: String, cx: &mut App) {
         return;
     }
     {
+        let windows = cx.windows();
         let state = cx.default_global::<Popped>();
         if let Some(id) = state
             .windows
             .iter()
             .find_map(|(id, held)| (held == &route).then_some(*id))
-            && let Some(handle) = cx.windows().into_iter().find(|w| w.window_id() == id)
+            && let Some(handle) = windows.into_iter().find(|w| w.window_id() == id)
         {
             let _ = handle.update(cx, |_, window, _| window.activate_window());
             return;
@@ -91,7 +92,7 @@ pub fn open(route: String, cx: &mut App) {
 }
 
 fn spawn_open(route: String, cx: &mut App) {
-    let opening = crate::shell::open_shell_window_at(cx, route.clone());
+    let opening = crate::shell::open_shell_window_at(cx, &route);
     cx.spawn(async move |cx| {
         let opened = opening.await;
         cx.update(|cx| match opened {

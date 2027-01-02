@@ -1705,7 +1705,8 @@ impl<H: ClaudeSessionHost> ClaudeSessionRuntime<H> {
                 if let Some(subagent) = self.subagents.get_mut(&task_id) {
                     subagent.received_streamed_step = true;
                 }
-                self.complete_subagent_progress_step(&task_id, self.now());
+                let now = self.now();
+                self.complete_subagent_progress_step(&task_id, now);
                 self.emit_subagent_thinking(&task_id, message, &thinking);
             }
         }

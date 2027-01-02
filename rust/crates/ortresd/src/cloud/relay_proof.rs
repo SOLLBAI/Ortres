@@ -32,7 +32,7 @@ pub struct RelayPublicKey([u8; 32]);
 impl RelayPublicKey {
     /// RFC 7638 thumbprint: base64url SHA-256 of `{"crv":"Ed25519","kty":"OKP","x":"..."}`.
     pub fn thumbprint(&self) -> String {
-        let x = base64_url_encode(&self.0);
+        let x = base64_url_encode(self.0);
         let canonical = format!("{{\"crv\":\"Ed25519\",\"kty\":\"OKP\",\"x\":\"{x}\"}}");
         base64_url_encode(digest::digest(&digest::SHA256, canonical.as_bytes()).as_ref())
     }

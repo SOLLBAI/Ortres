@@ -10,7 +10,6 @@ use std::collections::HashMap;
 use std::sync::{Arc, LazyLock};
 
 use futures::try_join;
-use ortres_provider::provider_failure::encode_uri_component;
 use ortres_shared::js_text::{js_trim, locale_compare};
 use regex::Regex;
 use serde_json::Value;
@@ -34,7 +33,7 @@ use crate::forge::source_control_bitbucket::server_bitbucket_source_control_prov
 use crate::forge::source_control_bitbucket::shared_definition::KIND;
 use crate::server_pull_request_checks;
 use crate::server_pull_request_provider::provider_diff_file_contents::{
-    ProviderCheckLog, ProviderCheckReference, ProviderCheckRerun, ProviderFileRevisions,
+    ProviderFileRevisions,
     ProviderRepositoryRef, PullRequestAction, PullRequestCapabilities, PullRequestChecks,
     PullRequestEditCapabilities, PullRequestListFilters, PullRequestListState,
     PullRequestMergeMethod, PullRequestPreview, PullRequestReviewCapabilities,
@@ -42,6 +41,7 @@ use crate::server_pull_request_provider::provider_diff_file_contents::{
     PullRequestReviewerCapabilities, UnavailableRequirement,
 };
 use crate::server_pull_request_provider::{
+    ProviderCheckLog, ProviderCheckReference, ProviderCheckRerun,
     ProviderChangeRequest, ProviderChangeRequestActivity, ProviderChangeRequestDetail,
     ProviderChangeRequestPage, ProviderChangeRequestSummary, ProviderDiffSlice, ProviderListCursor,
     PullRequestActor, PullRequestCheck, PullRequestComment, PullRequestMergeCapabilities,
@@ -616,12 +616,7 @@ impl BitbucketPullRequestProvider {
                 .copied()
                 .collect()
         } else {
-            listed
-                .iter()
-                .filter(|step| step.ran)
-                .next_back()
-                .into_iter()
-                .collect()
+            listed.iter().rfind(|step| step.ran).into_iter().collect()
         };
         if shown.is_empty() {
             return Ok(no_log("No step of this pipeline has run.".to_owned()));

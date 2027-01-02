@@ -389,6 +389,7 @@ impl RootRunIngestion {
         self.state.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
+    #[allow(clippy::too_many_arguments)]
     async fn write_root_terminal(
         &self,
         provider_thread: &Value,

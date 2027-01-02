@@ -455,11 +455,11 @@ impl IssueService {
                             !changes
                                 .remove
                                 .iter()
-                                .any(|removed| same_login(removed.as_str(), *login))
+                                .any(|removed| same_login(removed.as_str(), login))
                                 && !changes
                                     .add
                                     .iter()
-                                    .any(|person| same_login(&person.login, *login))
+                                    .any(|person| same_login(&person.login, login))
                         })
                         .map(str::to_owned)
                         .collect();

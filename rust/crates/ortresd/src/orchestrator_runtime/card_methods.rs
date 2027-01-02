@@ -212,7 +212,7 @@ async fn store_pasted_secret(
         .ok_or_else(|| hand_back_because(Deferred::Unsupported))?;
     let requests = secret_requests(&threads, host, secrets_dir)
         .map_err(|_| hand_back_because(Deferred::Io))?;
-    tokio::task::spawn_blocking(move || secret_rpc::store_pasted(&*requests, input))
+    tokio::task::spawn_blocking(move || secret_rpc::store_pasted(&requests, input))
         .await
         .map_err(|error| Failure::Die(json!(error.to_string())))?
 }

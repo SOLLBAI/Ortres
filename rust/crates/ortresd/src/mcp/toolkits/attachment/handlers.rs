@@ -99,7 +99,7 @@ static UPLOADS: LazyLock<Mutex<HashMap<String, Upload>>> = LazyLock::new(Mutex::
 
 /// One call per command id: claims happen before dispatch takes the thread lock, so only the first
 /// call may touch the pending files.
-static SEND_LOCKS: LazyLock<KeyedLock<String>> = LazyLock::new(|| keyed_lock::make());
+static SEND_LOCKS: LazyLock<KeyedLock<String>> = LazyLock::new(keyed_lock::make);
 
 /// The 24-hour sweep starts at upload completion, possibly one upload-URL lifetime after issue.
 const UPLOAD_OWNER_TTL_MS: i64 = 24 * 60 * 60 * 1000 + ATTACHMENT_UPLOAD_URL_TTL_MS as i64;
@@ -470,7 +470,7 @@ fn management_error_stop(error: &ThreadManagementError) -> Stop {
             tracing::error!(%cause, "an MCP tool could not read a sent message");
             Stop::Defect
         }
-        OrchestratorMcpError::ToNode => unavailable().into(),
+        OrchestratorMcpError::DeferredTool => unavailable().into(),
     }
 }
 

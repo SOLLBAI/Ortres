@@ -182,15 +182,12 @@ fn read_listing(dir: &str) -> Option<Listing> {
         let Ok(kind) = entry.file_type() else {
             return Some(Listing::Unreadable);
         };
-        let kind = if kind.is_symlink() {
-            match std::fs::metadata(join(dir, &name)) {
-                Ok(metadata) => metadata,
-                Err(_) => kind,
-            }
+        let is_dir = if kind.is_symlink() {
+            std::fs::metadata(join(dir, &name)).is_ok_and(|target| target.is_dir())
         } else {
-            kind
+            kind.is_dir()
         };
-        named.push((name, kind.is_dir()));
+        named.push((name, is_dir));
     }
     // libuv's scandir sorts by `strcmp` off Windows; Windows lists in the file system's order,
     // which `read_dir` keeps.
