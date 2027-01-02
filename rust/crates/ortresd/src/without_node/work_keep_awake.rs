@@ -62,9 +62,13 @@ fn inhibitor(platform: &str, pid: u32, is_wsl: bool, powershell: &str) -> Option
             let script = r#"echo && exec caffeinate -i -w "$0""#;
             Some(of("sh", &["-c", script, &pid], false))
         }
-        "linux" => Some(of(
-            "systemd-inhibit",
-            &[
+        "linux" => {
+            let args = [
+                "-c",
+                // systemd 257+ lets polkit ask for a password unless told not to. Older versions
+                // never ask and exit on the unknown option.
+                r#"case "$(systemd-inhibit --help 2>/dev/null)" in *--no-ask-password*) set -- --no-ask-password "$@" ;; esac; exec systemd-inhibit "$@""#,
+                "sh",
                 "--what=sleep",
                 "--who=Ortres",
                 "--why=Agents are working",
@@ -74,9 +78,9 @@ fn inhibitor(platform: &str, pid: u32, is_wsl: bool, powershell: &str) -> Option
                 "-c",
                 r#"echo && exec tail --pid="$0" -f /dev/null"#,
                 &pid,
-            ],
-            false,
-        )),
+            ];
+            Some(of("sh", &args, false))
+        }
         "win32" => {
             let wait = format!("Wait-Process -Id {pid}");
             Some(in_powershell(powershell, &wait, false))
@@ -131,20 +135,52 @@ impl Inhibitor {
         };
         let ((), complaint, status) = tokio::join!(telling, complaint, child.wait());
         let complaint = complaint.trim();
+        let status = status?;
+        if is_polkit_denial(complaint) {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::PermissionDenied,
+                format!("sleep inhibitor denied: {complaint}"),
+            ));
+        }
         Err(std::io::Error::other(format!(
-            "sleep inhibitor ended with {}: {complaint}",
-            status?
+            "sleep inhibitor ended with {status}: {complaint}"
         )))
     }
 
     async fn keep_holding(&self) {
-        let mut wait = FIRST_RETRY;
-        loop {
-            let Err(error) = self.hold().await;
-            tracing::warn!(%error, "keep-awake sleep inhibitor stopped");
-            tokio::time::sleep(wait).await;
-            wait = (wait * 2).min(LAST_RETRY);
+        keep_holding_with(|| self.hold()).await;
+    }
+}
+
+/// systemd-inhibit prints these when polkit refuses the lock; every other failure is worth a retry.
+fn is_polkit_denial(complaint: &str) -> bool {
+    complaint.lines().any(|line| {
+        let line = line.trim_start();
+        line.starts_with("Failed to inhibit: Access denied")
+            || line.starts_with("Failed to inhibit: Interactive authentication required")
+    })
+}
+
+async fn keep_holding_with<F, Fut>(mut hold: F)
+where
+    F: FnMut() -> Fut,
+    Fut: Future<Output = std::io::Result<Infallible>>,
+{
+    let mut wait = FIRST_RETRY;
+    loop {
+        let Err(error) = hold().await;
+        if error.kind() == std::io::ErrorKind::PermissionDenied {
+            // Not worth retrying this work period: a polkit refusal would ask a password every
+            // time. The next stretch of work checks once more for a new polkit rule or login.
+            tracing::warn!(
+                %error,
+                "keep-awake is on, but this system does not let Ortres block sleep without a password, so it can sleep while agents work. Add a polkit rule that allows org.freedesktop.login1.inhibit-block-sleep for this user, or turn off Keep awake while agents work. Ortres checks again the next time agents start working."
+            );
+            return;
         }
+        tracing::warn!(%error, "keep-awake sleep inhibitor stopped");
+        tokio::time::sleep(wait).await;
+        wait = (wait * 2).min(LAST_RETRY);
     }
 }
 
