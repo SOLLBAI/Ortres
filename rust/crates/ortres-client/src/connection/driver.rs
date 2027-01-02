@@ -11,11 +11,16 @@ use crate::supervisor::reducer::{
     SupervisorSignal, connected_state, connecting_state, establishment_budget_ms, idle_wait_ends,
     retry_wait_ends, route_checkable, route_cooldown_until_ns,
 };
+use futures::StreamExt as _;
+use futures::stream::FuturesUnordered;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 use tokio::sync::mpsc;
 use tokio::time::Instant;
+
+/// `ROUTE_CHECK_HEAD_START_MS`: the direct routes' host checks share this head start.
+const ROUTE_CHECK_HEAD_START_MS: u64 = 500;
 
 pub(super) type Signals = mpsc::UnboundedReceiver<SupervisorSignal>;
 
@@ -246,24 +251,149 @@ async fn better_route(
     }
 }
 
-/// The order to try the routes in: the ones that answer as this environment first, then the
-/// rest, both in preference order.
-async fn route_order(shared: &Shared, expected: Option<&str>) -> Vec<usize> {
-    let routes = 0..shared.route_count();
-    let Some(expected) = expected else {
-        return routes.collect();
-    };
-    if shared.route_count() < 2 {
-        return routes.collect();
+struct RouteAttempts<'a, Report> {
+    shared: &'a Shared,
+    expected: Option<&'a str>,
+    synchronizing: &'a AtomicBool,
+    report: &'a Report,
+    transient: Option<ConnectionAttemptError>,
+    blocked: Option<ConnectionAttemptError>,
+    refused: Vec<String>,
+}
+
+impl<'a, Report: Fn(ConnectionAttemptStage)> RouteAttempts<'a, Report> {
+    async fn attempt(&mut self, index: usize) -> Result<Option<Session>, ConnectionAttemptError> {
+        let (shared, expected, synchronizing, report) =
+            (self.shared, self.expected, self.synchronizing, self.report);
+        shared.use_route(index);
+        let connecting = connect_route(shared, index, expected, synchronizing, report);
+        let result = if shared.route_count() < 2 {
+            connecting.await
+        } else {
+            let budget = Duration::from_millis(establishment_budget_ms(1, 1));
+            tokio::time::timeout(budget, connecting)
+                .await
+                .unwrap_or_else(|_| {
+                    Err(ConnectionAttemptError::setup_timeout(&lock(&shared.label)))
+                })
+        };
+        match result {
+            Ok(session) => Ok(Some(session)),
+            Err(error) => {
+                if matches!(
+                    error,
+                    ConnectionAttemptError::Blocked {
+                        reason: ConnectionBlockedReason::Authentication,
+                        ..
+                    }
+                ) {
+                    self.refused.push(shared.route_address(index).to_owned());
+                }
+                // An incompatible server is the same server on every route.
+                if matches!(
+                    error,
+                    ConnectionAttemptError::Blocked {
+                        reason: ConnectionBlockedReason::Unsupported,
+                        ..
+                    }
+                ) {
+                    return Err(error);
+                }
+                if matches!(error, ConnectionAttemptError::Transient { .. }) {
+                    self.transient.get_or_insert(error);
+                } else {
+                    self.blocked.get_or_insert(error);
+                }
+                Ok(None)
+            }
+        }
     }
-    let checks = routes.clone().map(|index| {
-        let http = shared.route_http(index);
-        async move { http.host_answers(expected).await }
-    });
-    let answered = futures::future::join_all(checks).await;
-    let (mut first, silent): (Vec<usize>, Vec<usize>) = routes.partition(|index| answered[*index]);
-    first.extend(silent);
-    first
+
+    /// Try routes in preference order as their host checks answer. The checks share a head
+    /// start, so one silent address does not hold back the rest; late answers take their turn
+    /// before the routes that never answered.
+    async fn connect(&mut self) -> Result<Session, ConnectionAttemptError> {
+        let route_count = self.shared.route_count();
+        let Some(expected) = self.expected else {
+            return self.connect_in_order(route_count).await;
+        };
+        if route_count < 2 {
+            return self.connect_in_order(route_count).await;
+        }
+        let head_start = Instant::now() + Duration::from_millis(ROUTE_CHECK_HEAD_START_MS);
+        let mut checks = FuturesUnordered::new();
+        for index in 0..route_count {
+            let http = self.shared.route_http(index);
+            let expected = expected.to_owned();
+            checks.push(async move { (index, http.host_answers(&expected).await) });
+        }
+        let mut results: Vec<Option<bool>> = vec![None; route_count];
+        let mut silent: Vec<usize> = Vec::new();
+        for index in 0..route_count {
+            while results[index].is_none() {
+                tokio::select! {
+                    biased;
+                    Some((done, answered)) = checks.next() => {
+                        results[done] = Some(answered);
+                    }
+                    () = tokio::time::sleep_until(head_start) => break,
+                }
+            }
+            if results[index] == Some(true) {
+                if let Some(session) = self.attempt(index).await? {
+                    return Ok(session);
+                }
+            } else {
+                silent.push(index);
+            }
+        }
+        // Checks already answered before this point keep route order.
+        for &index in &silent {
+            if results[index] == Some(true) {
+                if let Some(session) = self.attempt(index).await? {
+                    return Ok(session);
+                }
+            }
+        }
+        while let Some((index, answered)) = checks.next().await {
+            results[index] = Some(answered);
+            if answered {
+                if let Some(session) = self.attempt(index).await? {
+                    return Ok(session);
+                }
+            }
+        }
+        let still_silent: Vec<usize> = silent
+            .into_iter()
+            .filter(|index| results[*index] != Some(true))
+            .collect();
+        for index in still_silent {
+            if let Some(session) = self.attempt(index).await? {
+                return Ok(session);
+            }
+        }
+        Err(self.failure())
+    }
+
+    async fn connect_in_order(
+        &mut self,
+        route_count: usize,
+    ) -> Result<Session, ConnectionAttemptError> {
+        for index in 0..route_count {
+            if let Some(session) = self.attempt(index).await? {
+                return Ok(session);
+            }
+        }
+        Err(self.failure())
+    }
+
+    fn failure(&mut self) -> ConnectionAttemptError {
+        let shared = self.shared;
+        self.transient
+            .take()
+            .or(self.blocked.take())
+            .unwrap_or_else(|| ConnectionAttemptError::setup_timeout(&lock(&shared.label)))
+    }
 }
 
 /// `ConnectionDriver.connect`: authorize, open the socket, wait for the configuration.
@@ -283,53 +413,17 @@ async fn establish(
     };
     report(ConnectionAttemptStage::Preparing);
     let expected = lock(&shared.environment_id).clone();
-    let (mut transient, mut blocked, mut refused) = (None, None, Vec::new());
-    for index in route_order(shared, expected.as_deref()).await {
-        shared.use_route(index);
-        let connecting = connect_route(shared, index, expected.as_deref(), synchronizing, &report);
-        let result = if shared.route_count() < 2 {
-            connecting.await
-        } else {
-            let budget = Duration::from_millis(establishment_budget_ms(1, 1));
-            tokio::time::timeout(budget, connecting)
-                .await
-                .unwrap_or_else(|_| {
-                    Err(ConnectionAttemptError::setup_timeout(&lock(&shared.label)))
-                })
-        };
-        match result {
-            Ok(session) => return Ok((session, refused)),
-            Err(error) => {
-                if matches!(
-                    error,
-                    ConnectionAttemptError::Blocked {
-                        reason: ConnectionBlockedReason::Authentication,
-                        ..
-                    }
-                ) {
-                    refused.push(shared.route_address(index).to_owned());
-                }
-                // An incompatible server is the same server on every route.
-                if matches!(
-                    error,
-                    ConnectionAttemptError::Blocked {
-                        reason: ConnectionBlockedReason::Unsupported,
-                        ..
-                    }
-                ) {
-                    return Err(error);
-                }
-                if matches!(error, ConnectionAttemptError::Transient { .. }) {
-                    transient.get_or_insert(error);
-                } else {
-                    blocked.get_or_insert(error);
-                }
-            }
-        }
-    }
-    Err(transient
-        .or(blocked)
-        .unwrap_or_else(|| ConnectionAttemptError::setup_timeout(&lock(&shared.label))))
+    let mut attempts = RouteAttempts {
+        shared,
+        expected: expected.as_deref(),
+        synchronizing,
+        report: &report,
+        transient: None,
+        blocked: None,
+        refused: Vec::new(),
+    };
+    let session = attempts.connect().await?;
+    Ok((session, attempts.refused))
 }
 
 async fn connect_route(
