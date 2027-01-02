@@ -39,6 +39,14 @@ use crate::provider_opencode::server_v2_open_code2_server::{
 use crate::provider_options::ModelSelection;
 use crate::semver::compare_semver_versions;
 
+/// `usageLimitResetAt`: ChatGPT-backed models put the usage-limit reset in the 429 body as Unix
+/// seconds.
+pub fn usage_limit_reset_at(body: Option<&str>) -> Option<String> {
+    let body: Value = serde_json::from_str(body?).ok()?;
+    let resets_at = body.get("error")?.get("resets_at")?;
+    crate::claude_result_failure::claude_usage_limit_reset_at(resets_at)
+}
+
 /// `claudeUsageLimit`: OpenCode's claude-agent reports a spent Claude plan as provider.unknown with
 /// Claude's own text. The inner value is `resetAt`.
 pub fn claude_usage_limit(message: Option<&str>) -> Option<Option<String>> {

@@ -588,6 +588,40 @@ async fn ends_a_turn_that_finished_while_the_stream_was_down() {
     run.finish().await;
 }
 
+// TS: "keeps the usage limit and its reset time when the turn failed while disconnected"
+#[tokio::test]
+async fn keeps_the_usage_limit_and_reset_time_when_the_turn_failed_while_disconnected() {
+    let error = json!({
+        "type": "provider.quota",
+        "message": "The usage limit has been reached",
+        "status": 429,
+        "response": {
+            "body": "{\"error\":{\"type\":\"usage_limit_reached\",\"resets_at\":1793114741}}",
+        },
+    });
+    let mut in_gap = assistant("msg_assistant_gap", 2, json!([]));
+    in_gap["finish"] = json!("error");
+    in_gap["error"] = error.clone();
+    let mut idle_message = idle("msg_idle_gap", 3);
+    idle_message["outcome"] = json!("failed");
+    idle_message["error"] = error;
+    let history = json!([idle_message, in_gap, said(PROMPT_ID, 1, "hi")]);
+    let entries = all([prompt_recorded(), recovered(Vec::new(), &[], history)]);
+    let (run, thread) = Run::resumed(entries, Options::default()).await;
+    run.start(turn_input(&thread)).await.unwrap();
+    let events = run.ended(1).await;
+    assert_eq!(run.statuses(1).await, ["failed"]);
+    let terminal = events.last().unwrap();
+    assert_eq!(terminal["failure"]["class"], "usage_limit");
+    assert_eq!(
+        terminal["failure"]["message"],
+        "The usage limit has been reached"
+    );
+    assert_eq!(terminal["failure"]["code"], "provider.quota");
+    assert_eq!(terminal["failure"]["resetAt"], "2026-10-27T15:25:41.000Z");
+    run.finish().await;
+}
+
 fn command(name: &str, text: &str, before: Value, answer: Entry) -> Vec<Entry> {
     let newest = json!({ "sessionID": SESSION, "order": "desc", "limit": "1" });
     let sent = json!({ "sessionID": SESSION, "name": name, "text": text });
