@@ -9790,12 +9790,16 @@
     {
       "name": "t3_thread_send_attachments",
       "enabledWhen": "hiddenFromTeamMembers",
-      "description": "Send uploaded attachments as a new message to a thread. No retry key. Target modes cannot exceed yours. Success does not mean the provider read them or finished.",
+      "description": "Send attachments within your mode limits. Retry with the same `clientRequestId`. Success: T3 accepted it.",
       "inputSchema": {
         "type": "object",
         "properties": {
           "threadId": {
             "type": "string"
+          },
+          "clientRequestId": {
+            "type": "string",
+            "description": "Reuse it to retry the same call. A new call gets a new key."
           },
           "message": {
             "type": "string",
