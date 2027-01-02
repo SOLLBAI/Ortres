@@ -31,6 +31,7 @@ import {
 } from "../../state/use-composer-drafts";
 import { USAGE_LIMITS_COMMAND } from "@ortres/shared/usageLimits";
 import {
+  continueComposerTrigger,
   detectComposerTrigger,
   replaceTextRange,
   serializeComposerFileLink,
@@ -56,7 +57,7 @@ import {
 import { useAtomRefresh } from "@effect/atom-react";
 import { Atom } from "effect/reactivity";
 import { msg, useGT, useMessages } from "gt-react-native";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
 import type { ComposerEditorSelection } from "../../components/ComposerEditor";
 import { providerWorkspaceSnapshotRefresh } from "../../state/provider-workspace-snapshot-refresh";
@@ -69,6 +70,17 @@ import type { ModelOption } from "../../lib/modelOptions";
 import { m, type MessageResolver } from "../../i18n/messages";
 import type { ComposerCommandItem } from "./ComposerCommandPopover";
 import { matchesSlashSkillQuery } from "./composerSlashSkillSearch";
+
+function itemsMatchPathQuery(items: ReadonlyArray<ComposerCommandItem>, query: string): boolean {
+  const wanted = query.trim().toLowerCase().replace(/^[@./]+/u, "");
+  if (!wanted) return true;
+  return items.some((item) => {
+    const label = item.label.normalize("NFC").toLowerCase();
+    const description = item.description.normalize("NFC").toLowerCase();
+    const path = item.type === "path" ? item.path.normalize("NFC").toLowerCase() : "";
+    return label.includes(wanted) || description.includes(wanted) || path.includes(wanted);
+  });
+}
 
 const idleWorkspaceSnapshotRefreshAtom: Atom.Atom<unknown> = Atom.make<void>(undefined).pipe(
   Atom.withLabel("mobile:provider-workspace-snapshot-refresh:idle"),
@@ -345,11 +357,24 @@ export function useComposerCommandMenu({
     setSelection(nextSelection);
   };
 
+  const previousMenuRef = useRef<{
+    trigger: ComposerTrigger | null;
+    items: ReadonlyArray<ComposerCommandItem>;
+  }>({ trigger: null, items: [] });
+  const editable = enabled && selection.start === selection.end;
   const trigger = (() => {
-    if (!enabled || selection.start !== selection.end) {
+    if (!editable) {
       return null;
     }
-    return detectComposerTrigger(draftMessage, selection.end);
+    return (
+      detectComposerTrigger(draftMessage, selection.end) ??
+      continueComposerTrigger(
+        previousMenuRef.current.trigger,
+        draftMessage,
+        selection.end,
+        (query) => itemsMatchPathQuery(previousMenuRef.current.items, query),
+      )
+    );
   })();
   const pathSearch = useComposerPathSearch({
     environmentId,
@@ -562,6 +587,18 @@ export function useComposerCommandMenu({
     return [];
   })();
 
+  const continuedEmpty =
+    trigger?.kind === "path" &&
+    /\s/u.test(trigger.query) &&
+    !pathSearch.isPending &&
+    items.length === 0;
+  const visibleTrigger = continuedEmpty ? null : trigger;
+  const visibleItems = visibleTrigger ? items : [];
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- remembers suggestions for continuing an `@` query across spaces
+  useEffect(() => {
+    previousMenuRef.current = { trigger: visibleTrigger, items: visibleItems };
+  }, [visibleItems, visibleTrigger]);
+
   const onSelect = (item: ComposerCommandItem) => {
     if (!trigger) return;
     if (item.type === "environment") {
@@ -693,8 +730,8 @@ export function useComposerCommandMenu({
   return {
     selection,
     onSelectionChange,
-    trigger,
-    items,
+    trigger: visibleTrigger,
+    items: visibleItems,
     skills,
     isLoading:
       trigger?.kind === "pull-request" ? pullRequestSearch.isPending : pathSearch.isPending,

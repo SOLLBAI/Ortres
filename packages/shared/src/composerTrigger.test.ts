@@ -3,6 +3,7 @@ import { unified } from "unified";
 import { assert, describe, expect, it } from "vite-plus/test";
 
 import {
+  continueComposerTrigger,
   detectComposerTrigger,
   parseSideChatCommand,
   serializeComposerFileLink,
@@ -136,6 +137,40 @@ describe("detectComposerTrigger", () => {
       kind: "skill",
       query: text.slice(1),
     });
+  });
+  it("keeps a mention open across spaces while a name matches", () => {
+    const matches = (query: string) =>
+      "Foreign Subsidiaries Motion Video".toLowerCase().includes(query.toLowerCase());
+    const previous = {
+      kind: "path" as const,
+      query: "Foreign",
+      rangeStart: 0,
+      rangeEnd: 8,
+    };
+    expect(continueComposerTrigger(previous, "@Foreign S", 10, matches)).toEqual({
+      kind: "path",
+      query: "Foreign S",
+      rangeStart: 0,
+      rangeEnd: 10,
+    });
+    expect(continueComposerTrigger(previous, "@Foreign Subsidiaries", 21, matches)).toEqual({
+      kind: "path",
+      query: "Foreign Subsidiaries",
+      rangeStart: 0,
+      rangeEnd: 21,
+    });
+    expect(continueComposerTrigger(previous, "@Foreign notes", 14, matches)).toBeNull();
+    expect(continueComposerTrigger(previous, "@Foreign\nSubsidiaries", 21, matches)).toBeNull();
+    expect(continueComposerTrigger(previous, "@Foreign @Subsidiaries", 21, matches)).toBeNull();
+    expect(continueComposerTrigger(previous, "@ Foreign", 9, matches)).toBeNull();
+    expect(
+      continueComposerTrigger(
+        { ...previous, query: "Foreign ", rangeEnd: 9 },
+        "@Foreign S",
+        10,
+        matches,
+      ),
+    ).toEqual({ kind: "path", query: "Foreign S", rangeStart: 0, rangeEnd: 10 });
   });
 });
 

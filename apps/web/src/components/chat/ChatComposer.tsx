@@ -88,6 +88,7 @@ import {
   expandCollapsedComposerCursor,
   formatAssistantCitationForComposer,
   isPathSuggestionCurrent,
+  matchesComposerPathQuery,
   extendReplacementRangeForTrailingSpace,
   replaceTextRange,
 } from "../../composer-logic";
@@ -1089,6 +1090,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   const {
     trigger: composerTrigger,
     setTrigger: setComposerTrigger,
+    continueTrigger: continueComposerTrigger,
     followCaret: followComposerCaret,
     resolveTrigger: resolveComposerTrigger,
     dismissTrigger: dismissComposerTrigger,
@@ -1245,7 +1247,12 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     modelMentions: { instanceEntries: providerInstanceEntries, modelOptionsByInstance },
   });
 
-  const composerMenuOpen = Boolean(composerTrigger);
+  const continuedPathMenuEmpty =
+    composerTrigger?.kind === "path" &&
+    /\s/u.test(composerTrigger.query) &&
+    !isComposerMenuLoading &&
+    composerMenuItems.length === 0;
+  const composerMenuOpen = Boolean(composerTrigger) && !continuedPathMenuEmpty;
   const composerMenuSearchKey = composerTrigger
     ? `${composerSuggestionListId}:${composerTrigger.kind}:${composerTrigger.query.trim().toLowerCase()}`
     : null;
@@ -1716,7 +1723,12 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     refreshWorkspaceSnapshotOnTyping();
     const trigger = cursorAdjacentToMention
       ? null
-      : detectComposerTrigger(nextPrompt, expandedCursor);
+      : continueComposerTrigger(
+          detectComposerTrigger(nextPrompt, expandedCursor),
+          nextPrompt,
+          expandedCursor,
+          (query) => matchesComposerPathQuery(composerMenuItemsRef.current, query),
+        );
     const updateTrigger = textChanged ? setComposerTrigger : followComposerCaret;
     if (activePendingProgress?.activeQuestion && pendingUserInputs.length > 0) {
       if (activePendingProgress.activeQuestion.allowCustomAnswer === false) return;
@@ -2059,7 +2071,14 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       snapshot,
       trigger: isLiteralPendingAnswer
         ? null
-        : resolveComposerTrigger(detectComposerTrigger(snapshot.value, snapshot.expandedCursor)),
+        : resolveComposerTrigger(
+            continueComposerTrigger(
+              detectComposerTrigger(snapshot.value, snapshot.expandedCursor),
+              snapshot.value,
+              snapshot.expandedCursor,
+              (query) => matchesComposerPathQuery(composerMenuItemsRef.current, query),
+            ),
+          ),
     };
   };
 

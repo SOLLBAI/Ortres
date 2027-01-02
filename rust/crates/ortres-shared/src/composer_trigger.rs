@@ -150,6 +150,44 @@ pub fn detect_composer_trigger(text: &str, cursor: usize) -> Option<ComposerTrig
     )
 }
 
+/// Keeps an active `@` path query open across spaces while `matches` says a suggestion matches it.
+pub fn continue_composer_trigger(
+    active: &ComposerTrigger,
+    text: &str,
+    cursor: usize,
+    matches: impl Fn(&str) -> bool,
+) -> Option<ComposerTrigger> {
+    if active.kind != ComposerTriggerKind::Path || cursor <= active.range_start {
+        return None;
+    }
+    let before = text.get(..cursor)?;
+    let active_text = format!("@{}", active.query);
+    let kept_end = active.range_end.min(cursor);
+    if kept_end < active.range_start
+        || before.get(active.range_start..kept_end)
+            != active_text.get(..kept_end - active.range_start)
+    {
+        return None;
+    }
+    let query = before.get(active.range_start + 1..)?;
+    if query.starts_with(is_whitespace)
+        || query
+            .chars()
+            .any(|ch| matches!(ch, '\n' | '\r' | '\t' | '\u{FFFC}' | '@'))
+    {
+        return None;
+    }
+    if !matches(query) {
+        return None;
+    }
+    Some(ComposerTrigger {
+        kind: ComposerTriggerKind::Path,
+        query: query.to_owned(),
+        range_start: active.range_start,
+        range_end: cursor,
+    })
+}
+
 /// `isSlashCommand`, for a message without attachments.
 pub fn is_slash_command(text: &str) -> bool {
     is_match(&SLASH_COMMAND, js_trim(text))
@@ -311,6 +349,49 @@ mod tests {
         ] {
             assert_eq!(found(text), None, "{text}");
         }
+    }
+
+    #[test]
+    fn keeps_a_mention_open_across_spaces_while_a_name_matches() {
+        use ComposerTriggerKind::Path;
+        let active = |query: &str, range_end| ComposerTrigger {
+            kind: Path,
+            query: query.to_owned(),
+            range_start: 0,
+            range_end,
+        };
+        let files = |query: &str| {
+            "Foreign Subsidiaries Motion Video"
+                .to_lowercase()
+                .contains(&query.to_lowercase())
+        };
+        let previous = active("Foreign", 8);
+        let continued = |text: &str| continue_composer_trigger(&previous, text, text.len(), files);
+        assert_eq!(
+            continued("@Foreign S"),
+            Some(ComposerTrigger {
+                kind: Path,
+                query: "Foreign S".to_owned(),
+                range_start: 0,
+                range_end: 10,
+            })
+        );
+        assert_eq!(
+            continued("@Foreign Subsidiaries"),
+            Some(ComposerTrigger {
+                kind: Path,
+                query: "Foreign Subsidiaries".to_owned(),
+                range_start: 0,
+                range_end: 21,
+            })
+        );
+        assert_eq!(continued("@Foreign notes"), None);
+        assert_eq!(continued("@Foreign\nSubsidiaries"), None);
+        assert_eq!(continued("@Foreign @Subsidiaries"), None);
+        assert_eq!(continued("@ Foreign"), None);
+
+        let continued = continue_composer_trigger(&active("Foreign ", 9), "@Foreign S", 10, files);
+        assert_eq!(continued.unwrap().query, "Foreign S");
     }
 
     #[test]

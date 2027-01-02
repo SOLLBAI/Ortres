@@ -103,6 +103,32 @@ export function detectComposerPullRequestTrigger(token: string, cursor: number) 
   };
 }
 
+/** Keeps an active `@` path query open across spaces while `matches` says a suggestion matches it. */
+export function continueComposerTrigger(
+  active: ComposerTrigger | null,
+  text: string,
+  cursorInput: number,
+  matches: (query: string) => boolean,
+): ComposerTrigger | null {
+  if (active?.kind !== "path") return null;
+  const cursor = clampCursor(text, cursorInput);
+  if (cursor <= active.rangeStart) return null;
+  const activeText = `@${active.query}`;
+  const keptEnd = Math.min(active.rangeEnd, cursor);
+  if (text.slice(active.rangeStart, keptEnd) !== activeText.slice(0, keptEnd - active.rangeStart)) {
+    return null;
+  }
+  const query = text.slice(active.rangeStart + 1, cursor);
+  if (/^[\s\uFFFC@]/u.test(query) || /[\n\r\t\uFFFC@]/u.test(query)) return null;
+  if (!matches(query)) return null;
+  return {
+    kind: "path",
+    query,
+    rangeStart: active.rangeStart,
+    rangeEnd: cursor,
+  };
+}
+
 export function detectComposerTrigger(
   text: string,
   cursorInput: number,

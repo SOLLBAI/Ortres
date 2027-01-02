@@ -3,7 +3,7 @@
 use std::time::Duration;
 
 use gpui_kit::*;
-use ortres_shared::composer_trigger::detect_composer_trigger;
+use ortres_shared::composer_trigger::{continue_composer_trigger, detect_composer_trigger};
 use serde_json::Value;
 
 use super::{Choice, Place, Question};
@@ -71,14 +71,30 @@ impl Composer {
 
     /// Follows the caret with the menu.
     pub fn track_menu(&mut self, window: &Window, cx: &mut Context<Self>) {
-        let trigger = self.active_draft().and_then(|draft| {
+        let Some(draft) = self.active_draft() else {
+            self.menu.leave();
+            return;
+        };
+        let (text, cursor, editable) = {
             let input = draft.input.read(cx);
             let range = input.selected_range();
             let is_focused = input.focus_handle(cx).is_focused(window);
-            (range.is_empty() && is_focused && !input.is_composing())
-                .then(|| detect_composer_trigger(&input.value(), range.start))
-                .flatten()
-        });
+            (
+                input.value(),
+                range.start,
+                range.is_empty() && is_focused && !input.is_composing(),
+            )
+        };
+        let trigger = if editable {
+            detect_composer_trigger(&text, cursor).or_else(|| {
+                let active = self.menu.trigger.as_ref()?;
+                continue_composer_trigger(active, &text, cursor, |query| {
+                    self.menu.matches_path_query(query)
+                })
+            })
+        } else {
+            None
+        };
         let was_open = self.menu.is_open();
         match trigger {
             Some(trigger) => {
