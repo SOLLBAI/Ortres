@@ -67,7 +67,7 @@ pub struct Base {
 impl Base {
     fn same(branch: String) -> Self {
         Self {
-            reference: branch.clone(),
+            reference: format!("refs/heads/{branch}"),
             branch,
         }
     }
