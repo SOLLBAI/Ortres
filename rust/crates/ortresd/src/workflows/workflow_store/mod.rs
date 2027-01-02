@@ -776,6 +776,28 @@ impl WorkflowStore {
         Ok(count.first().copied().unwrap_or(1))
     }
 
+    /// Whether a run for `key` started before, even when that run was pruned since.
+    pub async fn opened_run_seen(&self, workflow: &str, key: &str) -> rusqlite::Result<bool> {
+        let seen = self
+            .sql
+            .run(|connection| {
+                rows(
+                    connection,
+                    "
+        SELECT 1 FROM workflow_runs WHERE workflow = ? AND idempotency_key = ?
+        UNION ALL
+        SELECT 1 FROM workflow_opened_run_receipts
+        WHERE workflow = ? AND idempotency_key = ?
+        LIMIT 1
+      ",
+                    bind![workflow, key, workflow, key],
+                    |_| Ok(()),
+                )
+            })
+            .await?;
+        Ok(!seen.is_empty())
+    }
+
     pub async fn engine_pruned(&self, run_id: &str) -> rusqlite::Result<()> {
         let at = self.now()?;
         self.sql
@@ -828,7 +850,10 @@ impl WorkflowStore {
                 continue;
             };
             self.sql
-                .with_transaction(self.sql.run(|connection| delete_runs(connection, &ids)))
+                .with_transaction(
+                    self.sql
+                        .run(|connection| delete_pruned_skipped(connection, &workflow, &ids)),
+                )
                 .await?;
             deleted += i64::try_from(ids.len()).unwrap_or(i64::MAX);
             told.last = Some(last.clone());
@@ -1000,6 +1025,37 @@ fn skipped_past(
         bind![workflow, started_at, id, limit],
         |row| row.get("run_id"),
     )
+}
+
+/// Keeps the opened-trigger keys of the runs being pruned, so their items start no second run.
+fn delete_pruned_skipped(
+    connection: &Connection,
+    workflow: &str,
+    ids: &[String],
+) -> rusqlite::Result<()> {
+    let prefixes = [
+        format!("trigger:{workflow}/[\"issues\","),
+        format!("trigger:{workflow}/[\"pullRequests\","),
+    ];
+    for id in ids {
+        let keys: Vec<String> = rows(
+            connection,
+            "SELECT idempotency_key FROM workflow_runs WHERE run_id = ?",
+            bind![id],
+            |row| row.get("idempotency_key"),
+        )?;
+        for key in keys {
+            if prefixes.iter().any(|prefix| key.starts_with(prefix)) {
+                execute(
+                    connection,
+                    "INSERT INTO workflow_opened_run_receipts (workflow, idempotency_key)
+                     VALUES (?, ?) ON CONFLICT DO NOTHING",
+                    bind![workflow, key],
+                )?;
+            }
+        }
+    }
+    delete_runs(connection, ids)
 }
 
 fn delete_runs(connection: &Connection, ids: &[String]) -> rusqlite::Result<()> {

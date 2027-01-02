@@ -293,7 +293,7 @@ impl Core {
             let url = entry["url"].as_str().unwrap_or_default().to_owned();
             let key = format!("trigger:{id}:{url}");
             let new = !lock(&self.turned_down).contains(&key)
-                && self.store.run_by_key(workflow, &key).await?.is_none();
+                && !self.store.opened_run_seen(workflow, &key).await?;
             if new {
                 let reference = self.reference_of(&entry);
                 let options = StartOptions {
