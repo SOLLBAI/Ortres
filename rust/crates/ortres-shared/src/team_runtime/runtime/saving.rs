@@ -96,10 +96,10 @@ impl Runtime {
 
     /// Reads the document again and takes what other clients changed in it.
     pub fn refresh(&self, now: i64) {
-        self.at(now, Self::read_again);
+        self.at(now, Self::reload);
     }
 
-    pub(super) fn read_again(&self) {
+    pub(super) fn reload(&self) {
         if self.is_ready() && !std::mem::replace(&mut self.0.borrow_mut().refresh_waits, true) {
             let runtime = self.clone();
             self.spawn(async move {
