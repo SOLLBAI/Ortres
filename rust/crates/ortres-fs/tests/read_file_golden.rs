@@ -49,6 +49,7 @@ fn to_json(answer: &ReadFile, long_as_hash: bool) -> Value {
             contents,
             byte_length,
             truncated,
+            ..
         } => {
             let mut value = json!({ "relativePath": relative_path });
             if long_as_hash {

@@ -10,6 +10,7 @@ icu_locale_core = "2"
 icu_normalizer = "2.4"
 ortres-paths = { path = "../ortres-paths" }
 serde_json = { version = "1", features = ["preserve_order"] }
+sha2 = "0.10"
 
 [dev-dependencies]
 pretty_assertions = "1"

@@ -130,6 +130,7 @@ impl ClientBounds {
         match failure {
             WriteFailure::OutsideWorkspace => write_error(payload, OUTSIDE, None),
             WriteFailure::ResolvesOutsideWorkspace => write_error(payload, RESOLVES_OUTSIDE, None),
+            WriteFailure::Stale => write_error(payload, "stale_file", None),
             WriteFailure::Operation(name) => write_error(payload, "operation_failed", Some(name)),
         }
     }
