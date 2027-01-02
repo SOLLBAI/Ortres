@@ -1481,6 +1481,22 @@ fn attached(kind: &str, name: &str, mime_type: &str) -> (Value, Options) {
     (attachment, options)
 }
 
+// TS: "ends a turn OpenCode no longer runs"
+#[tokio::test]
+async fn ends_a_turn_opencode_no_longer_runs() {
+    let entries = all([
+        prompted(),
+        vec![execution(SESSION, "started")],
+        interrupt(SESSION, json!({ "interrupted": false })),
+        active(&[]),
+    ]);
+    let (run, thread) = Run::resumed(entries, Options::default()).await;
+    run.start(turn_input(&thread)).await.unwrap();
+    run.stop(&thread, &turn_id(), false).await.unwrap();
+    assert_eq!(run.statuses(1).await, ["interrupted"]);
+    run.finish().await;
+}
+
 // TS: "sends nothing for a turn stopped while extracting document text"
 #[tokio::test(flavor = "multi_thread")]
 async fn sends_nothing_for_a_turn_stopped_while_extracting_text() {
