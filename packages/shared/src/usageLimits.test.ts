@@ -14,6 +14,7 @@ import {
   displayLimitWindows,
   cursorUsageWindowDetails,
   collectProviderUsageLimits,
+  hasProviderUsageLimits,
   sameUsageLimitCommandCoverage,
   withUsageLimitsCommands,
   collectLimitAccounts,
@@ -1851,6 +1852,34 @@ describe("sameUsageLimitCommandCoverage", () => {
     expect(sameUsageLimitCommandCoverage(withCodex, withCodexLater)).toBe(true);
     expect(sameUsageLimitCommandCoverage(withCodex, [{ ...base, accounts: [] }])).toBe(false);
   });
+  it("a failed HTTP quota source does not cover unrelated providers", () => {
+    const unrelated = provider({ driver: ProviderDriverKind.make("claudeAgent") });
+    const failedHttp = {
+      id: UsageLimitSourceId.make("quota"),
+      kind: "http" as const,
+      label: "Quota",
+      checkedAt: "2026-09-03T11:00:00.000Z",
+      accounts: [],
+      error: "timed out",
+    };
+    expect(withUsageLimitsCommands([unrelated], [failedHttp])[0]?.slashCommands).toEqual([]);
+    expect(hasProviderUsageLimits(unrelated.driver, [unrelated], [failedHttp])).toBe(false);
+    expect(
+      sameUsageLimitCommandCoverage([{ ...failedHttp, error: undefined }], [failedHttp]),
+    ).toBe(true);
+
+    const failedHub = { ...failedHttp, kind: "cliproxy" as const };
+    expect(
+      withUsageLimitsCommands([unrelated], [failedHub])[0]?.slashCommands.map(
+        (command) => command.name,
+      ),
+    ).toEqual(["usage-limits"]);
+    expect(hasProviderUsageLimits(unrelated.driver, [unrelated], [failedHub])).toBe(true);
+    expect(
+      sameUsageLimitCommandCoverage([{ ...failedHub, error: undefined }], [failedHub]),
+    ).toBe(false);
+  });
+
   it("treats a failed read as a change in coverage, in both directions", () => {
     const empty = [{ ...base, accounts: [] }];
     const failed = [{ ...base, accounts: [], error: "token expired" }];
