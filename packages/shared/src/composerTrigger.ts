@@ -138,16 +138,20 @@ export function detectComposerTrigger(
       rangeEnd: cursor,
     };
   }
-  if (!token.startsWith("@")) {
-    return null;
+  const SCRIPT_PUNCTUATION = "(?=[　-〿＀-￯،؛؟۔])[\\p{P}\\p{S}]";
+  const pathMatch = new RegExp(
+    `(?:^|(?<=${SCRIPT_PUNCTUATION}))@((?:(?!${SCRIPT_PUNCTUATION}@)\\S)*)$`,
+    "u",
+  ).exec(token);
+  if (pathMatch) {
+    return {
+      kind: "path",
+      query: pathMatch[1] ?? "",
+      rangeStart: cursor - (pathMatch[0]?.length ?? 0),
+      rangeEnd: cursor,
+    };
   }
-
-  return {
-    kind: "path",
-    query: token.slice(1),
-    rangeStart: tokenStart,
-    rangeEnd: cursor,
-  };
+  return null;
 }
 
 export function replaceTextRange(
