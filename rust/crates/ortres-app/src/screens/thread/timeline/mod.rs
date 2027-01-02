@@ -11,7 +11,7 @@ mod lines;
 mod marks;
 mod plan;
 pub mod recorded;
-mod rewind;
+pub(in crate::screens::thread) mod rewind;
 pub mod rows;
 pub(super) mod split;
 mod status;

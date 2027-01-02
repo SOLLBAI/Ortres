@@ -7,8 +7,9 @@ use std::time::Duration;
 
 use gpui_kit::base::{h_flex, v_flex};
 use gpui_kit::component::WindowExt as _;
+use gpui_kit::component::notification::Notification;
 use gpui_kit::*;
-use ortres_client::store::{Row, RowVisibility, ThreadState};
+use ortres_client::store::{OpenThread, Row, RowVisibility, ThreadState};
 use ortres_client::thread_commands::uuid_v4;
 use serde_json::{Value, json};
 
@@ -16,7 +17,9 @@ use super::files::MOST_BYTES;
 use super::images::attachment_bytes;
 use super::strings;
 use super::view::{DISPATCH, TimelineView};
+use crate::live::commands::notify;
 use crate::live::{self, Live};
+use crate::screens::thread::composer::state::Composer;
 use crate::theme::Theme;
 use crate::ui::{Button, ButtonSize, ButtonVariant};
 
@@ -258,34 +261,83 @@ fn targets(state: &ThreadState) -> HashMap<String, u64> {
     by_message
 }
 
-/// A rewind the server was asked for.
-pub struct Rewinding {
+/// What the thread showed when a rewind was chosen: what to ask for, and what it must show
+/// before the rewind counts as done.
+pub struct Plan {
+    payload: Value,
     command: String,
-    message: Row,
-    files: Vec<(Value, Vec<u8>)>,
-    /// What the server must show before the rewind counts as done.
     turns: u64,
     provider: Option<Row>,
     known_providers: HashSet<String>,
     witness: String,
+}
+
+impl Plan {
+    /// `None` when the thread no longer has what a rewind to `turns` needs.
+    pub fn new(state: &ThreadState, turns: u64, restore_files: bool) -> Option<Self> {
+        let shown = state.projection.as_ref()?;
+        let target = checkpoint(state, turns)?;
+        let witness = shown
+            .runs
+            .iter()
+            .filter(|run| {
+                number(run, "ordinal").is_some_and(|ordinal| ordinal > turns)
+                    && run.str("status") != Some("rolled_back")
+                    && SETTLED.contains(&run.str("status").unwrap_or_default())
+            })
+            .max_by_key(|run| number(run, "ordinal"))?;
+        let command = uuid_v4().ok()?;
+        let payload = json!({
+            "type": "checkpoint.rollback",
+            "restoreFiles": restore_files,
+            "commandId": command,
+            "threadId": shown.thread.id(),
+            "scopeId": target.get("scopeId"),
+            "checkpointId": target.id(),
+        });
+        let active = shown.thread.str("activeProviderThreadId");
+        let providers = shown.provider_threads.iter();
+        Some(Self {
+            payload,
+            command,
+            turns,
+            provider: providers
+                .clone()
+                .find(|provider| Some(provider.id()) == active)
+                .cloned(),
+            known_providers: providers.map(|provider| provider.id().to_owned()).collect(),
+            witness: witness.id().to_owned(),
+        })
+    }
+}
+
+/// A rewind under way. The [`Composer`] holds it, so that it outlives the page.
+pub struct Rewinding {
+    plan: Plan,
+    message: Row,
+    files: Vec<(Value, Vec<u8>)>,
     accepted: bool,
-    _timeout: Task<()>,
+    /// Keeps the thread current while no page shows it.
+    open: Option<OpenThread>,
+    /// The machine that was asked.
+    environment: Option<String>,
+    timeout: Option<Task<()>>,
 }
 
 /// `inspect` of `waitForRevertedMessage`: `None` while the server is still at it.
 fn outcome(state: &ThreadState, rewinding: &Rewinding) -> Option<Result<(), String>> {
     let shown = state.projection.as_ref()?;
     if let Some(failure) = shown.thread.get("rollbackFailure")
-        && failure["requestId"] == *rewinding.command
+        && failure["requestId"] == *rewinding.plan.command
     {
         return Some(Err(failure["message"]
             .as_str()
             .unwrap_or_default()
             .to_owned()));
     }
-    let turns = rewinding.turns;
+    let turns = rewinding.plan.turns;
     let is_reset = |provider: &Row| {
-        let held = rewinding.provider.as_ref();
+        let held = rewinding.plan.provider.as_ref();
         let is_same = held.is_some_and(|held| held.id() == provider.id());
         // Claude starts a fresh root session when rewound to the start.
         let is_fresh = turns == 0
@@ -293,13 +345,13 @@ fn outcome(state: &ThreadState, rewinding: &Rewinding) -> Option<Result<(), Stri
             && provider.str("appThreadId") == Some(shown.thread.id())
             && provider.get("providerInstanceId")
                 == held.and_then(|held| held.get("providerInstanceId"))
-            && !rewinding.known_providers.contains(provider.id());
+            && !rewinding.plan.known_providers.contains(provider.id());
         (is_same || is_fresh) && number(provider, "lastRunOrdinal") == (turns > 0).then_some(turns)
     };
     let is_rolled_back = shown
         .runs
         .iter()
-        .any(|run| run.id() == rewinding.witness && run.str("status") == Some("rolled_back"));
+        .any(|run| run.id() == rewinding.plan.witness && run.str("status") == Some("rolled_back"));
     (rewinding.accepted && is_rolled_back && shown.provider_threads.iter().any(is_reset))
         .then_some(Ok(()))
 }
@@ -341,7 +393,7 @@ impl TimelineView {
         if provider.is_some_and(|provider| provider["supportsConversationRollback"] == false) {
             return None;
         }
-        Some((turns, !self.rows.is_working() && self.rewinding.is_none()))
+        Some((turns, !self.rows.is_working() && !self.rewinding))
     }
 
     pub(super) fn ask_rewind(
@@ -437,23 +489,51 @@ impl TimelineView {
         });
     }
 
-    /// Reads the message's files first: the rewind removes them from the server.
+    /// Hands the rewind to the composer, which sees it through even if this page is left.
     fn rewind(&mut self, message: Row, turns: u64, restore_files: bool, cx: &mut Context<Self>) {
+        let Some(composer) = self.composer.clone() else {
+            return;
+        };
+        let attached = message.get("attachments").and_then(Value::as_array);
+        let room = composer.read(cx).room_for(attached.map_or(0, Vec::len));
+        if let Err(problem) = room {
+            self.problem = Some(problem.to_owned());
+            cx.notify();
+            return;
+        }
+        let Some(plan) = Plan::new(&self.shown, turns, restore_files) else {
+            self.problem = Some(strings::THREAD_CHANGED.to_owned());
+            cx.notify();
+            return;
+        };
+        self.problem = None;
+        let open = self.thread(cx);
+        composer.update(cx, |composer, cx| composer.rewind(plan, message, open, cx));
+    }
+}
+
+impl Composer {
+    pub(in crate::screens::thread) fn is_rewinding(&self) -> bool {
+        self.rewind.is_some()
+    }
+
+    /// Reads the message's files first: the rewind removes them from the server.
+    fn rewind(
+        &mut self,
+        plan: Plan,
+        message: Row,
+        open: Option<OpenThread>,
+        cx: &mut Context<Self>,
+    ) {
         let attached: Vec<Value> = message
             .get("attachments")
             .and_then(Value::as_array)
             .cloned()
             .unwrap_or_default();
-        let room = self
-            .composer
-            .as_ref()
-            .map(|composer| composer.read(cx).room_for(attached.len()));
-        if let Some(Err(problem)) = room {
-            self.problem = Some(problem.to_owned());
-            cx.notify();
+        let command = plan.command.clone();
+        if !self.begin_rewind(plan, message, open, cx) {
             return;
         }
-        self.problem = None;
         live::run(
             cx,
             move |data| async move {
@@ -467,124 +547,130 @@ impl TimelineView {
                 }
                 Ok(Some(files))
             },
-            move |this, files, cx| match files {
-                Ok(Some(files)) => {
-                    this.send_rewind(message, turns, restore_files, files, cx);
-                }
+            move |this: &mut Self, files, cx| match files {
+                Ok(Some(files)) => this.send_rewind(&command, files, cx),
                 _ => {
-                    this.problem = Some(strings::ATTACHMENT_UNRESTORABLE.to_owned());
-                    cx.notify();
+                    let problem = strings::ATTACHMENT_UNRESTORABLE.to_owned();
+                    this.end_rewind(Some(problem), cx);
                 }
             },
         );
     }
 
-    fn send_rewind(
+    /// Takes on a rewind; `false` while another one runs.
+    fn begin_rewind(
         &mut self,
+        plan: Plan,
         message: Row,
-        turns: u64,
-        restore_files: bool,
-        files: Vec<(Value, Vec<u8>)>,
+        open: Option<OpenThread>,
         cx: &mut Context<Self>,
-    ) {
-        let Some(shown) = &self.shown.projection else {
-            return;
-        };
-        let target = checkpoint(&self.shown, turns);
-        let witness = shown
-            .runs
-            .iter()
-            .filter(|run| {
-                number(run, "ordinal").is_some_and(|ordinal| ordinal > turns)
-                    && run.str("status") != Some("rolled_back")
-                    && SETTLED.contains(&run.str("status").unwrap_or_default())
-            })
-            .max_by_key(|run| number(run, "ordinal"));
-        let (Some(target), Some(witness), Ok(command)) = (target, witness, uuid_v4()) else {
-            self.problem = Some(strings::THREAD_CHANGED.to_owned());
-            cx.notify();
-            return;
-        };
-        let payload = json!({
-            "type": "checkpoint.rollback",
-            "restoreFiles": restore_files,
-            "commandId": command,
-            "threadId": shown.thread.id(),
-            "scopeId": target.get("scopeId"),
-            "checkpointId": target.id(),
-        });
-        let active = shown.thread.str("activeProviderThreadId");
-        let providers = shown.provider_threads.iter();
-        let timeout = cx.spawn(async move |this, cx| {
-            cx.background_executor().timer(WAIT).await;
-            let _ = this.update(cx, |this, cx| {
-                this.rewinding = None;
-                this.problem = Some(strings::REWIND_TIMED_OUT.to_owned());
-                cx.notify();
-            });
-        });
-        self.rewinding = Some(Rewinding {
-            command: command.clone(),
+    ) -> bool {
+        if self.rewind.is_some() {
+            return false;
+        }
+        self.rewind_problem = None;
+        self.rewind = Some(Rewinding {
+            plan,
             message,
-            files,
-            turns,
-            provider: providers
-                .clone()
-                .find(|provider| Some(provider.id()) == active)
-                .cloned(),
-            known_providers: providers.map(|provider| provider.id().to_owned()).collect(),
-            witness: witness.id().to_owned(),
+            files: Vec::new(),
             accepted: false,
-            _timeout: timeout,
+            open,
+            environment: Live::get(cx)
+                .and_then(Live::data)
+                .and_then(|data| data.active_id()),
+            timeout: None,
         });
         cx.notify();
-        live::call(cx, DISPATCH, payload, move |this, result, cx| {
-            let Some(rewinding) = &mut this.rewinding else {
-                return;
-            };
-            if rewinding.command != command {
-                return;
-            }
-            match result {
-                Ok(_) => {
-                    rewinding.accepted = true;
-                    this.follow_rewind(cx);
+        true
+    }
+
+    /// Asks the server for the rewind, now that the files are here.
+    fn send_rewind(&mut self, command: &str, files: Vec<(Value, Vec<u8>)>, cx: &mut Context<Self>) {
+        let Some(rewinding) = &mut self.rewind else {
+            return;
+        };
+        if rewinding.plan.command != command {
+            return;
+        }
+        rewinding.files = files;
+        rewinding.timeout = Some(cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(WAIT).await;
+            let _ = this.update(cx, |this, cx| {
+                this.end_rewind(Some(strings::REWIND_TIMED_OUT.to_owned()), cx);
+            });
+        }));
+        let payload = rewinding.plan.payload.clone();
+        let environment = rewinding.environment.clone();
+        let command = command.to_owned();
+        live::call_in(
+            cx,
+            environment,
+            DISPATCH,
+            payload,
+            move |this: &mut Self, result, cx| {
+                let Some(rewinding) = &mut this.rewind else {
+                    return;
+                };
+                if rewinding.plan.command != command {
+                    return;
                 }
-                Err(error) => {
-                    this.rewinding = None;
-                    this.problem = Some(error.to_string());
-                    cx.notify();
+                match result {
+                    Ok(_) => {
+                        rewinding.accepted = true;
+                        this.follow_open_rewind(cx);
+                        cx.notify();
+                    }
+                    Err(error) => this.end_rewind(Some(error.to_string()), cx),
                 }
-            }
-        });
+            },
+        );
+    }
+
+    /// Reads the thread through the rewind's own handle, as no page may show it.
+    pub(in crate::screens::thread) fn follow_open_rewind(&mut self, cx: &mut Context<Self>) {
+        let open = self.rewind.as_ref().and_then(|held| held.open.as_ref());
+        if let Some(state) = open.map(OpenThread::state) {
+            self.follow_rewind(&state, cx);
+        }
     }
 
     /// Ends a rewind that the thread now shows as done or refused.
-    pub(super) fn follow_rewind(&mut self, cx: &mut Context<Self>) {
+    pub(in crate::screens::thread) fn follow_rewind(
+        &mut self,
+        state: &ThreadState,
+        cx: &mut Context<Self>,
+    ) {
         let Some(outcome) = self
-            .rewinding
+            .rewind
             .as_ref()
-            .and_then(|rewinding| outcome(&self.shown, rewinding))
+            .and_then(|rewinding| outcome(state, rewinding))
         else {
             return;
         };
-        let Some(rewinding) = self.rewinding.take() else {
+        let Some(rewinding) = self.rewind.take() else {
             return;
         };
         match outcome {
             Ok(()) => {
-                self.problem = unrestored(&self.shown, &rewinding.command);
-                if let Some(composer) = &self.composer {
-                    composer.update(cx, |composer, cx| {
-                        composer.in_window(cx, move |composer, window, cx| {
-                            let Rewinding { message, files, .. } = rewinding;
-                            composer.restore_rewound(&message, files, window, cx);
-                        });
-                    });
-                }
+                let problem = unrestored(state, &rewinding.plan.command);
+                self.in_window(cx, move |composer, window, cx| {
+                    let Rewinding { message, files, .. } = rewinding;
+                    composer.restore_rewound(&message, files, window, cx);
+                });
+                self.end_rewind(problem, cx);
             }
-            Err(problem) => self.problem = Some(problem),
+            Err(problem) => self.end_rewind(Some(problem), cx),
         }
+    }
+
+    /// The page of the thread shows `problem`; without one it is said over whatever is shown.
+    fn end_rewind(&mut self, problem: Option<String>, cx: &mut Context<Self>) {
+        self.rewind = None;
+        if let Some(problem) = problem.as_ref().filter(|_| self.context().is_none()) {
+            let (window, note) = (self.window_handle(), Notification::error(problem.clone()));
+            cx.defer(move |cx| notify(window, note, cx));
+        }
+        self.rewind_problem = problem;
         cx.notify();
     }
 }
@@ -593,12 +679,27 @@ impl TimelineView {
 mod tests {
     use core::prelude::v1::test;
 
-    use super::super::recorded;
+    use super::super::recorded::{self, NOW};
     use super::*;
+    use crate::screens::thread::composer::recorded::{Server, config, connect, write};
+    use crate::screens::thread::composer::state::{BoxId, for_context};
+    use crate::screens::thread::page::ThreadContext;
+    use crate::shell::route::Route;
+    use crate::theme::apply_to_gpui_kit;
 
     fn state() -> ThreadState {
+        recorded_state(false)
+    }
+
+    /// Two turns; `rewound` once the second one is rolled back.
+    fn recorded_state(rewound: bool) -> ThreadState {
         let run = |n: u64| {
-            json!({"id": format!("r{n}"), "ordinal": n, "status": "completed",
+            let status = if rewound && n == 2 {
+                "rolled_back"
+            } else {
+                "completed"
+            };
+            json!({"id": format!("r{n}"), "ordinal": n, "status": status,
                 "activeAttemptId": format!("a{n}")})
         };
         let turn = |n: u64| {
@@ -622,7 +723,7 @@ mod tests {
             "attempts": [],
             "providerTurns": [turn(1), turn(2)],
             "providerThreads": [{"id": "p", "providerSessionId": "s",
-                "providerInstanceId": "codex"}],
+                "providerInstanceId": "codex", "lastRunOrdinal": rewound.then_some(1)}],
             "checkpoints": [checkpoint("c0", None, 0), checkpoint("c1", Some(1), 1)],
             "items": [message(1), message(2)],
         }))
@@ -635,5 +736,148 @@ mod tests {
         assert_eq!((targets.get("m1"), targets.get("m2")), (Some(&0), Some(&1)));
         assert_eq!(checkpoint(&state, 0).map(Row::id), Some("c0"));
         assert_eq!(checkpoint(&state, 1).map(Row::id), Some("c1"));
+    }
+
+    /// A window whose composers are those of the pages opened in it.
+    fn app(cx: &mut TestAppContext) -> (Arc<Server>, &mut VisualTestContext) {
+        let server = cx.update(|cx| {
+            gpui_kit::init(cx);
+            apply_to_gpui_kit(&Theme::light(), cx);
+            connect(config(), cx).expect("a recorded server")
+        });
+        let opening = cx.update(|cx| {
+            gpui_kit::open_window(WindowOptions::default(), cx, |_, cx| {
+                cx.new(|_| gpui_kit::Empty)
+            })
+        });
+        cx.run_until_parked();
+        let mut opening = std::pin::pin!(opening);
+        let mut waker = std::task::Context::from_waker(std::task::Waker::noop());
+        let std::task::Poll::Ready(handle) = opening.as_mut().poll(&mut waker) else {
+            panic!("the window has not opened");
+        };
+        let (window, _) = handle.expect("window opens");
+        (
+            server,
+            VisualTestContext::from_window(window, cx).into_mut(),
+        )
+    }
+
+    /// The page of `path`: dropping the context leaves it.
+    fn page(path: &str, cx: &mut VisualTestContext) -> (Entity<ThreadContext>, Entity<Composer>) {
+        cx.update(|window, cx| {
+            let route = Route::parse(path);
+            let context = cx.new(|cx| ThreadContext::new(&route, cx));
+            let composer = for_context(&context, window, cx);
+            (context, composer)
+        })
+    }
+
+    /// Asks to rewind before the second message, with the file it had already read.
+    fn start(composer: &Entity<Composer>, cx: &mut VisualTestContext) {
+        let message = Row::from(json!({"messageId": "m2", "text": "rewound words"}));
+        let file = json!({"type": "file", "name": "a.txt", "mimeType": "text/plain"});
+        composer.update(cx, |composer, cx| {
+            let plan = Plan::new(&state(), 1, false).expect("a rewind");
+            let command = plan.command.clone();
+            assert!(composer.begin_rewind(plan, message, None, cx));
+            composer.send_rewind(&command, vec![(file, b"bytes".to_vec())], cx);
+        });
+    }
+
+    fn finish(composer: &Entity<Composer>, cx: &mut VisualTestContext) {
+        composer.update(cx, |composer, cx| {
+            let command = composer
+                .rewind
+                .as_ref()
+                .map(|held| held.plan.command.clone());
+            composer.follow_rewind(&recorded_state(true), cx);
+            assert!(command.is_some() && composer.rewind.is_none());
+        });
+        cx.run_until_parked();
+    }
+
+    fn held(composer: &Entity<Composer>, cx: &mut VisualTestContext) -> (String, Vec<String>) {
+        composer.read_with(cx, |composer, cx| {
+            let draft = &composer.drafts[&BoxId::Thread];
+            let files = draft.attachments.iter().map(|file| file.name.clone());
+            (draft.text(cx).to_string(), files.collect())
+        })
+    }
+
+    fn restored(text: &str) -> (String, Vec<String>) {
+        (text.to_owned(), vec!["a.txt".to_owned()])
+    }
+
+    #[gpui_kit::test]
+    fn a_rewind_finished_after_the_page_was_left_fills_the_draft(cx: &mut TestAppContext) {
+        let (_, cx) = app(cx);
+        let (context, composer) = page("/a/thread-1", cx);
+        cx.update(|window, cx| write(&composer, "typed meanwhile", window, cx));
+        start(&composer, cx);
+        let id = composer.entity_id();
+        drop((context, composer));
+        cx.run_until_parked();
+        let _other = page("/a/thread-2", cx);
+        let (_context, composer) = page("/a/thread-1", cx);
+        assert_eq!(composer.entity_id(), id);
+        finish(&composer, cx);
+        assert_eq!(
+            held(&composer, cx),
+            restored("typed meanwhile\n\nrewound words")
+        );
+    }
+
+    #[gpui_kit::test]
+    fn coming_back_during_a_rewind_shows_it_running(cx: &mut TestAppContext) {
+        let (server, cx) = app(cx);
+        let (context, composer) = page("/a/thread-1", cx);
+        start(&composer, cx);
+        drop((context, composer));
+        cx.run_until_parked();
+        let (_context, composer) = page("/a/thread-1", cx);
+        let timeline = cx.update(|_, cx| cx.new(|cx| TimelineView::recorded(state(), NOW, cx)));
+        timeline.update(cx, |view, cx| view.answer_with(composer.clone(), cx));
+        assert!(timeline.read_with(cx, |view, _| view.rewinding));
+        cx.update(|window, cx| {
+            write(&composer, "not yet", window, cx);
+            composer.update(cx, |composer, cx| composer.submit(false, window, cx));
+        });
+        cx.run_until_parked();
+        assert_eq!(server.calls(DISPATCH).len(), 1);
+        assert_eq!(held(&composer, cx).0, "not yet");
+        finish(&composer, cx);
+        assert!(!timeline.read_with(cx, |view, _| view.rewinding));
+    }
+
+    #[gpui_kit::test]
+    fn a_rewind_refused_after_leaving_is_said_and_changes_nothing(cx: &mut TestAppContext) {
+        let (server, cx) = app(cx);
+        server.refuse_once(DISPATCH);
+        let (context, composer) = page("/a/thread-1", cx);
+        cx.update(|window, cx| write(&composer, "mine", window, cx));
+        start(&composer, cx);
+        drop(context);
+        cx.run_until_parked();
+        composer.read_with(cx, |composer, _| {
+            assert!(composer.rewind.is_none());
+            assert!(composer.rewind_problem.is_some());
+        });
+        assert_eq!(held(&composer, cx), ("mine".to_owned(), Vec::new()));
+        cx.update(|window, cx| assert_eq!(window.notifications(cx).len(), 1));
+    }
+
+    #[gpui_kit::test]
+    fn the_same_thread_id_on_two_machines_stays_apart(cx: &mut TestAppContext) {
+        let (_, cx) = app(cx);
+        let (context, first) = page("/a/thread-1", cx);
+        let (_context, second) = page("/b/thread-1", cx);
+        start(&first, cx);
+        drop(context);
+        cx.run_until_parked();
+        assert!(!second.read_with(cx, |composer, _| composer.is_rewinding()));
+        finish(&first, cx);
+        assert_eq!(held(&first, cx), restored("rewound words"));
+        assert_eq!(held(&second, cx), (String::new(), Vec::new()));
     }
 }

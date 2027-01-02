@@ -25,7 +25,7 @@ use super::clock::{Clock, now_ms};
 use super::draw::{attached, text};
 use super::failure::Recoveries;
 use super::images::Images;
-use super::rewind::{Restore, Rewinding, Targets};
+use super::rewind::{Restore, Targets};
 use super::rows::{Edit, RowKey, RowKind, Rows, TimelineRow};
 use super::texts::Texts;
 use super::tools::detail::{Fetch, Fetched};
@@ -113,7 +113,8 @@ pub struct TimelineView {
     pub(super) hold: Option<(HistoryReach, HistoryHold)>,
     pub(super) forking: Option<String>,
     pub(super) targets: Targets,
-    pub(super) rewinding: Option<Rewinding>,
+    /// A copy of [`Composer::is_rewinding`].
+    pub(super) rewinding: bool,
     pub(super) restore: Restore,
     pub(super) recoveries: Recoveries,
     pub(super) problem: Option<String>,
@@ -272,7 +273,7 @@ impl TimelineView {
             forking: None,
             problem: None,
             targets: Targets::default(),
-            rewinding: None,
+            rewinding: false,
             restore: Restore::Nothing,
             recoveries: Recoveries::default(),
             composer: None,
@@ -301,9 +302,18 @@ impl TimelineView {
 
     /// The composer changes with each typed letter; the rows care about little of it.
     fn follow_composer(&mut self, cx: &mut Context<Self>) {
-        let Some(composer) = &self.composer else {
+        let Some(composer) = self.composer.clone() else {
             return;
         };
+        if composer.read(cx).rewind_problem.is_some() {
+            self.problem = composer.update(cx, |composer, _| composer.rewind_problem.take());
+            cx.notify();
+        }
+        let rewinding = composer.read(cx).is_rewinding();
+        if rewinding != self.rewinding {
+            self.rewinding = rewinding;
+            cx.notify();
+        }
         let shown = composer.read(cx).approvals_shown(cx);
         if shown == self.approvals {
             return;
@@ -384,7 +394,12 @@ impl TimelineView {
         if self.targets.follow(&self.shown) {
             cx.notify();
         }
-        self.follow_rewind(cx);
+        if self.rewinding
+            && let Some(composer) = self.composer.clone()
+        {
+            let state = Arc::clone(&self.shown);
+            composer.update(cx, |composer, cx| composer.follow_rewind(&state, cx));
+        }
         self.follow_timer(cx);
         if self.revealing.is_some() {
             self.try_reveal(cx);

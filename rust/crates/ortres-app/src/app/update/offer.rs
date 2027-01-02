@@ -13,7 +13,7 @@ pub enum Phase {
     Available(String),
     Installing(String),
     /// It runs once the app is started again.
-    Installed,
+    Installed(String),
     Failed(String),
 }
 
@@ -60,7 +60,7 @@ impl Updates {
     /// The user's click on the offer; whether the app has to start again for it.
     pub fn click(&self) -> bool {
         let version = match self.phase() {
-            Phase::Installed => return true,
+            Phase::Installed(_) => return true,
             Phase::Nothing | Phase::Installing(_) => return false,
             Phase::Available(version) | Phase::Failed(version) => version,
         };
@@ -75,13 +75,13 @@ impl Updates {
     pub(super) fn settle(&self, agreed: Option<String>, result: Result<Outcome, UpdateError>) {
         match (result, agreed) {
             (Ok(Outcome::Available(version)), _) => self.set(Phase::Available(version)),
-            (Ok(Outcome::Installed(_)), _) => self.set(Phase::Installed),
+            (Ok(Outcome::Installed(version)), _) => self.set(Phase::Installed(version)),
             // The user may try again.
             (Ok(Outcome::Busy) | Err(_), Some(version)) => self.set(Phase::Failed(version)),
             (Ok(Outcome::Busy) | Err(_), None) => {}
             // One that waits for the next start is the current one of the installed copy.
             (Ok(Outcome::Off | Outcome::Current), _) => {
-                if self.phase() != Phase::Installed {
+                if !matches!(self.phase(), Phase::Installed(_)) {
                     self.set(Phase::Nothing);
                 }
             }

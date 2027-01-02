@@ -14,7 +14,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use ortres_app::app::local_server::{
-    self, Home, KEEP_ARGUMENT, LocalServer, Plan, Programs, Status,
+    self, Exposure, Home, KEEP_ARGUMENT, LocalServer, Plan, Programs, Status,
 };
 use ortres_client::thread_commands::uuid_v4;
 use ortres_shared::desktop_bootstrap_token::{
@@ -45,7 +45,19 @@ fn run(arguments: Vec<String>) {
     if has("--list") {
         return;
     }
-    let tests: [(&str, fn()); 8] = [
+    let tests: [(&str, fn()); 11] = [
+        (
+            "starts_the_server_as_it_was_chosen",
+            starts_the_server_as_it_was_chosen,
+        ),
+        (
+            "goes_back_when_the_server_does_not_start",
+            goes_back_when_the_server_does_not_start,
+        ),
+        (
+            "goes_back_when_a_policy_refuses",
+            goes_back_when_a_policy_refuses,
+        ),
         ("starts_and_signs_in", starts_and_signs_in),
         ("waits_until_ortresd_signs_in", waits_until_ortresd_signs_in),
         (
@@ -141,8 +153,12 @@ impl Setup {
     }
 
     fn start(&self) -> LocalServer {
+        self.start_with(Exposure::default(), None)
+    }
+
+    fn start_with(&self, exposure: Exposure, fallback: Option<Exposure>) -> LocalServer {
         let changes = Arc::clone(&self.changes);
-        LocalServer::start(&self.plan(), move || {
+        LocalServer::start(&self.plan(), exposure, fallback, move || {
             changes.fetch_add(1, Ordering::Relaxed);
         })
         .unwrap()
@@ -333,6 +349,59 @@ fn leaves_the_folder_of_another_server() {
     assert_eq!(setup.records("server").len(), 1);
 }
 
+fn starts_the_server_as_it_was_chosen() {
+    for (network, serve, host) in [
+        (false, false, "127.0.0.1"),
+        (true, false, "0.0.0.0"),
+        (false, true, "127.0.0.1"),
+        (true, true, "0.0.0.0"),
+    ] {
+        let setup = Setup::new();
+        let exposure = Exposure {
+            network,
+            serve,
+            serve_port: 8443,
+        };
+        let server = setup.start_with(exposure, None);
+        let (address, _) = ready(&server);
+        let envelope = &setup.records("server")[0]["envelope"];
+        assert_eq!(envelope["host"], host, "{exposure:?}");
+        assert_eq!(envelope["tailscaleServeEnabled"], serve, "{exposure:?}");
+        assert_eq!(envelope["tailscaleServePort"], 8443, "{exposure:?}");
+        // The app itself stays on loopback.
+        assert!(address.starts_with("http://127.0.0.1:"), "{address}");
+        let port = envelope["port"].as_u64().unwrap();
+        if network || serve {
+            assert!(port >= 3773, "{port}");
+        }
+    }
+}
+
+fn goes_back(behaviour: &str, reason: &str) {
+    let setup = Setup::new();
+    setup.want(behaviour);
+    let network = Exposure {
+        network: true,
+        ..Exposure::default()
+    };
+    let server = setup.start_with(network, Some(Exposure::default()));
+    ready(&server);
+    let said = server.take_fallback().expect("a reason");
+    assert!(said.contains(reason), "{said}");
+    assert_eq!(server.take_fallback(), None);
+    let records = setup.records("server");
+    assert_eq!(records[0]["envelope"]["host"], "0.0.0.0");
+    assert_eq!(records.last().unwrap()["envelope"]["host"], "127.0.0.1");
+}
+
+fn goes_back_when_the_server_does_not_start() {
+    goes_back("network-exit", "code 3");
+}
+
+fn goes_back_when_a_policy_refuses() {
+    goes_back("network-refused", "policy");
+}
+
 /// The part of the app in the next test: it owns a server until it is killed.
 fn own_a_server(arguments: &[String]) {
     let root = PathBuf::from(arguments.last().unwrap());
@@ -436,6 +505,14 @@ mod fake {
         if wants(&home, "server-exit") {
             eprintln!("the disk is full");
             std::process::exit(3);
+        }
+        if envelope["host"] == "0.0.0.0" {
+            if wants(&home, "network-exit") {
+                std::process::exit(3);
+            }
+            if wants(&home, "network-refused") {
+                std::process::exit(77);
+            }
         }
         if wants(&home, "server-taken") {
             std::process::exit(78);

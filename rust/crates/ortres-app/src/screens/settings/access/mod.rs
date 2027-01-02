@@ -6,6 +6,7 @@
 //! The value of a pairing link is kept only in memory, is shown only when the person asks, and
 //! is never put into an error or a log.
 
+mod endpoints;
 pub mod strings;
 mod view;
 
@@ -24,6 +25,9 @@ const CLOUD_CONNECT: &str = "cloud-connect";
 
 /// `access:read`
 pub const ACCESS_READ: &str = "access:read";
+
+/// `environment:maintain`
+const ENVIRONMENT_MAINTAIN: &str = "environment:maintain";
 
 /// The "Read only" preset of a new link.
 pub const READ_ONLY_SCOPES: [&str; 4] = [
