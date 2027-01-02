@@ -5586,5 +5586,7 @@
   "856812e7e1fc445e": "Llamadas a herramientas en el chat",
   "8d545d54c0a9e950": "Oculta los comandos, ediciones y búsquedas que ejecutan los agentes. Ocultar las correctas mantiene los fallos. Zen solo muestra las respuestas finales. Las aprobaciones, preguntas y errores siempre se muestran.",
   "a340a02fdce7dbbb": "La app se conecta directamente a la dirección que introduces. Las direcciones de red local y de Tailscale no usan los servidores de T3 Tools.",
-  "988aa861f1b7241d": "Más información"
+  "988aa861f1b7241d": "Más información",
+  "15166c1be00d83be": "No disponible",
+  "9934be8a15d616f3": [["amount"]," (parcial)"]
 }

@@ -84,6 +84,57 @@ fn tokens(bucket: &Value) -> f64 {
     .sum()
 }
 
+#[derive(Default)]
+struct CacheSavings {
+    has_records: bool,
+    has_priced: bool,
+    has_unknown: bool,
+    amount: f64,
+}
+
+impl CacheSavings {
+    fn add(&mut self, bucket: &Value) {
+        self.has_records |= number(&bucket["records"]) > 0.0;
+        let cached = number(&bucket["totals"]["cachedInputTokens"]);
+        if cached == 0.0 {
+            return;
+        }
+        self.amount += number(&bucket["cacheSavingsUsd"]);
+        if let Some(priced) = bucket["pricedCachedInputTokens"].as_f64() {
+            self.has_priced |= priced > 0.0;
+            self.has_unknown |= priced < cached;
+            return;
+        }
+        // Older summaries only price savings for records split by category, so any unsplit cost is unknown.
+        let known = number(&bucket["unpricedRecords"]) == 0.0
+            && match bucket["categoryCostUsd"].as_object() {
+                None => bucket["costSource"].as_str() == Some("modelPriced"),
+                Some(_) => {
+                    let cost = number(&bucket["costUsd"]);
+                    let split = ["input", "cacheRead", "cacheWrite", "output"]
+                        .iter()
+                        .map(|key| number(&bucket["categoryCostUsd"][*key]))
+                        .sum::<f64>();
+                    cost - split < 1e-5
+                }
+            };
+        self.has_priced |= known || number(&bucket["cacheSavingsUsd"]) != 0.0;
+        self.has_unknown |= !known;
+    }
+
+    fn status(&self) -> &'static str {
+        if !self.has_records {
+            "unavailable"
+        } else if !self.has_unknown {
+            "complete"
+        } else if self.has_priced {
+            "partial"
+        } else {
+            "unavailable"
+        }
+    }
+}
+
 fn share(part: f64, whole: f64) -> f64 {
     if whole == 0.0 { 0.0 } else { part / whole }
 }
@@ -335,7 +386,7 @@ pub fn combined(mut reported: Vec<Reported>) -> (Value, Vec<String>) {
 pub fn merged(summary: &Value, hidden: &[String]) -> Map<String, Value> {
     let shown = |provider: &str| !hidden.iter().any(|it| it == provider);
     let mut totals = Model::default();
-    let mut savings = 0.0;
+    let mut savings = CacheSavings::default();
     let mut providers: BTreeMap<String, (Sum, u64)> = BTreeMap::new();
     let mut models: BTreeMap<(String, String), Model> = BTreeMap::new();
     let mut days: BTreeMap<String, Period> = BTreeMap::new();
@@ -362,7 +413,7 @@ pub fn merged(summary: &Value, hidden: &[String]) -> Map<String, Value> {
         let name = bucket["model"].as_str().unwrap_or_default();
         let records = number(&bucket["records"]);
         let unpriced = number(&bucket["unpricedRecords"]);
-        savings += number(&bucket["cacheSavingsUsd"]);
+        savings.add(bucket);
         providers
             .entry(provider.to_owned())
             .or_default()
@@ -452,7 +503,8 @@ pub fn merged(summary: &Value, hidden: &[String]) -> Map<String, Value> {
     total["outputTokens"] = json!(totals.output);
     total["sessions"] = json!(sessions);
     total["unpricedShare"] = json!(share(totals.unpriced_records, totals.records));
-    total["cacheSavingsUsd"] = json!(savings);
+    total["cacheSavingsUsd"] = json!(savings.amount);
+    total["cacheSavingsStatus"] = json!(savings.status());
     let mut merged = Map::new();
     merged.insert("totals".to_owned(), total);
     merged.insert("providers".to_owned(), json!(providers));

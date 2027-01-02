@@ -357,6 +357,7 @@ pub struct Totals {
     pub sessions: u64,
     pub unpriced_share: f64,
     pub cache_savings_usd: f64,
+    pub cache_savings_status: String,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -675,6 +676,8 @@ impl UsageModel {
                 .unwrap_or(0),
             unpriced_share: number(&totals_value, "unpricedShare"),
             cache_savings_usd: number(&totals_value, "cacheSavingsUsd"),
+            cache_savings_status: text(&totals_value, "cacheSavingsStatus")
+                .unwrap_or_else(|| "complete".to_owned()),
         };
         let models = value
             .get("models")

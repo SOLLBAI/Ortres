@@ -59,7 +59,11 @@ import {
   formatUsageCost,
   makeWindow,
 } from "@ortres/shared/usageFormat";
-import { formatUsageContractMismatch, usageSourceMessages } from "@ortres/shared/usageFormatCopy";
+import {
+  formatCacheSavings,
+  formatUsageContractMismatch,
+  usageSourceMessages,
+} from "@ortres/shared/usageFormatCopy";
 import { Button, InlineButton } from "../ui/button";
 import { ProviderInstanceIcon } from "../chat/ProviderInstanceIcon";
 import {
@@ -899,7 +903,7 @@ function UsageOverview({
           <Metric
             loading={loadingPartial}
             label={gt("Cache savings")}
-            value={formatUsd(merged.costQuality.cacheSavingsUsd, locale)}
+            value={formatCacheSavings(merged.costQuality, m, locale)}
           />
         </dl>
       </section>

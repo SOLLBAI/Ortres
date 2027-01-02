@@ -17535,6 +17535,13 @@ pub enum ServerGetUsageSummarySuccessBucketsItem {
         )]
         hour_start: ::std::option::Option<::std::option::Option<::std::string::String>>,
         model: ::std::string::String,
+        #[serde(
+            rename = "pricedCachedInputTokens",
+            default,
+            deserialize_with = "crate::deserialize_some",
+            skip_serializing_if = "::std::option::Option::is_none"
+        )]
+        priced_cached_input_tokens: ::std::option::Option<::std::option::Option<i64>>,
         provider: ServerGetUsageSummarySuccessBucketsItemVariant0Provider,
         records: i64,
         sessions: i64,
