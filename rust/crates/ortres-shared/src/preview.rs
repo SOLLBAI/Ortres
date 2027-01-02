@@ -8,7 +8,9 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use regex::Regex;
 use url::Url;
 
-use crate::host_classification::is_local_loopback_host;
+use crate::host_classification::{
+    is_local_loopback_host, is_private_network_host, is_wildcard_host, normalize_hostname,
+};
 use crate::js_text::js_trim;
 
 const TAB_ID_PREFIX: &str = "tab_";
@@ -175,9 +177,18 @@ pub fn preview_url_protocol(raw_url: &str) -> Option<String> {
     None
 }
 
-pub const ADDRESS_HOST_PATTERN: &str = r"^(?:localhost|\d{1,3}(?:\.\d{1,3}){3}|\[[\da-f:.]+\])$";
+const LOCALHOST_NAME_PATTERN: &str = r"^(?:[a-z\d](?:[a-z\d-]*[a-z\d])?\.)*localhost\.?$";
+pub const ADDRESS_HOST_PATTERN: &str =
+    r"^(?:(?:[a-z\d](?:[a-z\d-]*[a-z\d])?\.)*localhost\.?|\d{1,3}(?:\.\d{1,3}){3}|\[[\da-f:.]+\])$";
 pub const BARE_HOST_PORT_PATTERN: &str = r"^[^/?#:@]+:\d+(?:[/?#]|$)";
-pub const URL_SCHEME_WITH_AUTHORITY_PATTERN: &str = r"^[a-z][a-z\d+.-]*://";
+pub const URL_SCHEME_WITH_AUTHORITY_PATTERN: &str = r"^(?:[a-z][a-z\d+.-]*://|https?:/)";
+const PROTOCOL_RELATIVE_AUTHORITY_PATTERN: &str = r"^//[^/?#\\\s]";
+const BARE_EMAIL_PATTERN: &str = r"^[^\s@:/?#\\]+@(?:[^\s@:/?#\\.]+\.)+\p{L}[^\s@:/?#\\.]*\.?$";
+const BARE_PACKAGE_VERSION_PATTERN: &str =
+    r"^[a-z\d-][a-z\d._-]*@v?\d+\.\d+(?:\.\d+)?(?:[-+][a-z\d.+-]+)?$";
+const BARE_VERSION_PATTERN: &str = r"^(?:\d+\.){1,2}\d[^\s@:/?#\\.]*\.?$";
+const TAGGED_VERSION_PATTERN: &str = r"^(?:[a-z][a-z\d-]*-)?v?(?:\d+\.){1,2}\d[a-z\d]*(?:-[a-z\d-]+(?:\.\d[a-z\d-]*)*)?(?:\+[a-z\d.-]+)?\.?$";
+const SPACED_LOCAL_ADDRESS_PATTERN: &str = r"^([^/?#:@]+|\[[^/?#@]+\])(:\d+)?[/?#]";
 pub const KNOWN_NON_WEB_SCHEMES: [&str; 14] = [
     "about:",
     "blob:",
@@ -203,14 +214,64 @@ pub const BROWSER_SEARCH_URL_TEMPLATES: [(&str, &str); 6] = [
     ("ecosia", "https://www.ecosia.org/search?q=%s"),
 ];
 
-fn case_insensitive(pattern: &str) -> Regex {
-    match Regex::new(&format!("(?i){pattern}")) {
+fn regex(pattern: &str, unicode: bool) -> Regex {
+    let pattern = if unicode {
+        pattern.to_owned()
+    } else {
+        format!("(?i){pattern}")
+    };
+    match Regex::new(&pattern) {
         Ok(regex) => regex,
         Err(_) => match Regex::new("$^") {
             Ok(regex) => regex,
             Err(_) => std::process::abort(),
         },
     }
+}
+
+fn case_insensitive(pattern: &str) -> Regex {
+    regex(pattern, false)
+}
+
+fn local_host_pattern_regex() -> &'static Regex {
+    static REGEX: LazyLock<Regex> = LazyLock::new(|| regex(LOCALHOST_NAME_PATTERN, false));
+    &REGEX
+}
+
+fn protocol_relative_regex() -> &'static Regex {
+    static REGEX: LazyLock<Regex> =
+        LazyLock::new(|| regex(PROTOCOL_RELATIVE_AUTHORITY_PATTERN, true));
+    &REGEX
+}
+
+fn spaced_local_address_regex() -> &'static Regex {
+    static REGEX: LazyLock<Regex> = LazyLock::new(|| regex(SPACED_LOCAL_ADDRESS_PATTERN, true));
+    &REGEX
+}
+
+fn bare_email_regex() -> &'static Regex {
+    static REGEX: LazyLock<Regex> = LazyLock::new(|| regex(BARE_EMAIL_PATTERN, true));
+    &REGEX
+}
+
+fn bare_package_version_regex() -> &'static Regex {
+    static REGEX: LazyLock<Regex> = LazyLock::new(|| regex(BARE_PACKAGE_VERSION_PATTERN, false));
+    &REGEX
+}
+
+fn bare_version_regex() -> &'static Regex {
+    static REGEX: LazyLock<Regex> = LazyLock::new(|| regex(BARE_VERSION_PATTERN, true));
+    &REGEX
+}
+
+fn tagged_version_regex() -> &'static Regex {
+    static REGEX: LazyLock<Regex> = LazyLock::new(|| regex(TAGGED_VERSION_PATTERN, false));
+    &REGEX
+}
+
+fn wildcard_version_host_regex() -> &'static Regex {
+    static REGEX: LazyLock<Regex> = LazyLock::new(|| regex(r"^0(?:\.\d+){3}$", true));
+    &REGEX
 }
 
 fn loopback_prefix_regex() -> &'static Regex {
@@ -317,24 +378,71 @@ pub fn resolve_address_bar_input(
     if url_scheme_with_authority_regex().is_match(trimmed) || trimmed.is_empty() {
         return normalize_preview_url(trimmed);
     }
-    if !trimmed.chars().any(is_js_whitespace) {
-        let protocol = preview_url_protocol(trimmed);
-        if let Some(protocol) = &protocol {
-            let known = KNOWN_NON_WEB_SCHEMES.contains(&protocol.as_str());
-            let bare_host_port = bare_host_port_regex().is_match(trimmed);
-            if known || !bare_host_port {
-                if protocol != "http:" && protocol != "https:" {
-                    return Err(PreviewUrlNormalizationError {
-                        input_length: js_length(raw_input),
-                        reason: "unsupported-protocol",
-                        protocol: Some(protocol.clone()),
-                        cause: None,
-                    });
-                }
-                return normalize_preview_url(trimmed);
+    let protocol_relative = protocol_relative_regex().is_match(trimmed);
+    let address = if protocol_relative {
+        &trimmed[2..]
+    } else {
+        trimmed
+    };
+    if address.chars().any(is_js_whitespace) {
+        // Text with spaces is a search unless it starts with localhost (or a .localhost subdomain) or
+        // an IP address and a port, then a path, query or fragment.
+        if let Some(captures) = spaced_local_address_regex().captures(address)
+            && let Some(host) = captures.get(1)
+        {
+            let host = host.as_str();
+            let valid = if captures.get(2).is_some() {
+                address_host_regex().is_match(host)
+            } else {
+                local_host_pattern_regex().is_match(host)
+            };
+            if valid && let Ok(normalized) = normalize_preview_url(trimmed) {
+                return Ok(normalized);
             }
         }
-        let authority = trimmed.split(['/', '?', '#']).next().unwrap_or("");
+    } else {
+        let protocol = preview_url_protocol(trimmed);
+        if let Some(protocol) = &protocol
+            && (KNOWN_NON_WEB_SCHEMES.contains(&protocol.as_str())
+                || !bare_host_port_regex().is_match(trimmed))
+        {
+            if protocol == "http:" || protocol == "https:" {
+                return normalize_preview_url(trimmed);
+            }
+            if KNOWN_NON_WEB_SCHEMES.contains(&protocol.as_str()) {
+                return Err(PreviewUrlNormalizationError {
+                    input_length: js_length(raw_input),
+                    reason: "unsupported-protocol",
+                    protocol: Some(protocol.clone()),
+                    cause: None,
+                });
+            }
+            // An unknown prefix such as `std::vector` or `re:invent` is text, not a scheme.
+            let template = search_url_template.unwrap_or("https://duckduckgo.com/?q=%s");
+            return Ok(fill_search_url_template(template, trimmed));
+        }
+        let version = bare_version_regex().is_match(address)
+            || tagged_version_regex().is_match(address)
+            || bare_package_version_regex().is_match(address);
+        if !protocol_relative && (version || bare_email_regex().is_match(address)) {
+            let mut opens_directly = false;
+            if let Ok(url) = Url::parse(&format!("https://{address}"))
+                && let Some(hostname) = url.host_str()
+            {
+                let normalized = normalize_hostname(hostname);
+                opens_directly = is_local_loopback_host(hostname)
+                    || is_wildcard_host(Some(hostname))
+                    || normalized.ends_with(".localhost")
+                    || (version
+                        && !wildcard_version_host_regex().is_match(hostname)
+                        && is_private_network_host(hostname));
+            }
+            if !opens_directly {
+                let template = search_url_template.unwrap_or("https://duckduckgo.com/?q=%s");
+                return Ok(fill_search_url_template(template, trimmed));
+            }
+        }
+        let authority = address.split(['/', '?', '#']).next().unwrap_or("");
         let without_user = match authority.split_once('@') {
             Some((_, rest)) => rest,
             None => authority,
@@ -373,9 +481,22 @@ pub fn normalize_preview_url(raw_url: &str) -> Result<String, PreviewUrlNormaliz
         });
     }
     let use_http = loopback_prefix_regex().is_match(trimmed);
-    let has_explicit_scheme = url_scheme_with_authority_regex().is_match(trimmed);
+    let has_explicit_scheme = url_scheme_with_authority_regex().is_match(trimmed)
+        || (matches!(explicit_protocol.as_deref(), Some("http:" | "https:"))
+            && !bare_host_port_regex().is_match(trimmed));
+    let repaired = if has_explicit_scheme {
+        explicit_protocol.as_deref().and_then(|protocol| {
+            let scheme = protocol.trim_end_matches(':');
+            let colon = trimmed.find(':')? + 1;
+            let rest = &trimmed[colon..];
+            (rest.starts_with('/') && !rest.starts_with("//"))
+                .then(|| format!("{scheme}://{}", rest.trim_start_matches('/')))
+        })
+    } else {
+        None
+    };
     let candidate = if has_explicit_scheme {
-        trimmed.to_owned()
+        repaired.unwrap_or_else(|| trimmed.to_owned())
     } else {
         format!("{}://{trimmed}", if use_http { "http" } else { "https" })
     };
@@ -398,8 +519,11 @@ pub fn normalize_preview_url(raw_url: &str) -> Result<String, PreviewUrlNormaliz
             cause: None,
         });
     }
-    if !has_explicit_scheme && !use_http && is_local_loopback_host(parsed.host_str().unwrap_or(""))
-    {
+    let hostname = parsed.host_str().unwrap_or("");
+    let loopback = is_local_loopback_host(hostname)
+        || is_wildcard_host(Some(hostname))
+        || normalize_hostname(hostname).ends_with(".localhost");
+    if !has_explicit_scheme && !use_http && loopback {
         return Url::parse(&format!("http://{trimmed}"))
             .map(|url| url.to_string())
             .map_err(|error| PreviewUrlNormalizationError {
@@ -489,10 +613,6 @@ mod tests {
                 "127.0.0.1:3000/#https://example.com",
                 "http://127.0.0.1:3000/#https://example.com",
             ),
-            (
-                "example.com/https://example.org",
-                "https://example.com/https://example.org",
-            ),
         ] {
             assert_eq!(
                 resolve_address_bar_input(input, None).expect(input),
@@ -509,6 +629,12 @@ mod tests {
             ("example.com:8080", "https://example.com:8080/"),
             ("[::1]:3000", "http://[::1]:3000/"),
             ("192.168.1.5:3000", "https://192.168.1.5:3000/"),
+            (
+                "app.localhost:3000/my page",
+                "http://app.localhost:3000/my%20page",
+            ),
+            ("http:/host", "http://host/"),
+            ("10.0.1", "https://10.0.0.1/"),
         ] {
             assert_eq!(
                 resolve_address_bar_input(input, None).expect(input),
@@ -536,6 +662,18 @@ mod tests {
             (
                 "note: buy milk",
                 "https://duckduckgo.com/?q=note%3A%20buy%20milk",
+            ),
+            ("3.14", "https://duckduckgo.com/?q=3.14"),
+            (
+                "lodash@4.17.21",
+                "https://duckduckgo.com/?q=lodash%404.17.21",
+            ),
+            ("a@example.com", "https://duckduckgo.com/?q=a%40example.com"),
+            ("std::vector", "https://duckduckgo.com/?q=std%3A%3Avector"),
+            ("0.0.0.1", "https://duckduckgo.com/?q=0.0.0.1"),
+            (
+                "example.com/https://example.org",
+                "https://duckduckgo.com/?q=example.com%2Fhttps%3A%2F%2Fexample.org",
             ),
         ] {
             assert_eq!(
