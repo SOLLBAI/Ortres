@@ -274,12 +274,29 @@ pub fn wait_of(millis: f64) -> Duration {
     Duration::try_from_secs_f64(millis.max(0.0) / 1000.0).unwrap_or(Duration::MAX)
 }
 
+/// The last instant an ISO date can name, for a duration with no end.
+pub const FAR_FUTURE_ISO: &str = "9999-12-31T23:59:59.999Z";
+const FAR_FUTURE_MS: f64 = 253_402_300_799_999.0;
+
 /// `DateTime.formatIso(DateTime.addDuration(now, millis))`, `None` where that throws.
+/// An infinite or overflowing duration ends at the farthest represented date; a negative
+/// infinite one is already over.
 pub fn format_iso_after(now: i64, millis: f64) -> Option<String> {
+    if millis.is_nan() {
+        return None;
+    }
+    if millis == f64::NEG_INFINITY {
+        return crate::iso::format(now as f64);
+    }
+    if millis == f64::INFINITY {
+        return Some(FAR_FUTURE_ISO.to_owned());
+    }
     let at = (now as f64 + millis).trunc();
+    if !at.is_finite() || at > FAR_FUTURE_MS {
+        return Some(FAR_FUTURE_ISO.to_owned());
+    }
     // TypeScript also writes a date before 1970; no store here does, and either way it is past.
-    let at = if at.is_finite() { at.max(0.0) } else { at };
-    crate::iso::format(at)
+    crate::iso::format(at.max(0.0))
 }
 
 fn listed(keys: &[String]) -> String {

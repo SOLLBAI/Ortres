@@ -367,6 +367,39 @@ async fn a_step_or_sleep_with_an_option_it_cannot_read_says_which_and_what_it_ta
 }
 
 #[tokio::test]
+async fn an_infinite_wait_timeout_opens_no_deadline_and_an_infinite_sleep_waits() {
+    let bench = Bench::listed().await;
+    let options = WaitOptions {
+        timeout: Some(crate::workflows::options::wait_of(f64::INFINITY)),
+        ..waiting()
+    };
+    assert_eq!(wait_on_go(&bench, &options).await, None);
+    let open = bench
+        .fixture
+        .store
+        .wait_at(&at_wait())
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(open.deadline, None);
+
+    let bench = Bench::listed().await;
+    let run = bench.context();
+    assert!(
+        bench
+            .engine
+            .pass(sleep(&run, "forever", &json!("Infinity")))
+            .await
+            .is_none()
+    );
+    assert_eq!(bench.status().await, some("waiting", "sleep forever"));
+    assert_eq!(
+        bench.only_step().await.detail.as_deref(),
+        Some("9999-12-31T23:59:59.999Z")
+    );
+}
+
+#[tokio::test]
 async fn a_name_is_taken_once_per_pass_and_the_cleanup_steps_name_never() {
     let bench = Bench::listed().await;
     let run = bench.context();
