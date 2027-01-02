@@ -843,6 +843,7 @@ impl TanStackSourcePullRequestProvider {
                 squash: may_merge,
                 rebase: false,
                 fast_forward: None,
+                merge_trains_enabled: None,
             },
             viewer_permissions: permissions,
             base_comparison: Some(base_comparison.to_owned()),

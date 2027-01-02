@@ -512,6 +512,7 @@ impl GitCafePullRequestProvider {
                 squash: merge_strategy_open(&status, "squash"),
                 rebase: merge_strategy_open(&status, "rebase"),
                 fast_forward: None,
+                merge_trains_enabled: None,
             },
             viewer_permissions,
             base_comparison: Some(

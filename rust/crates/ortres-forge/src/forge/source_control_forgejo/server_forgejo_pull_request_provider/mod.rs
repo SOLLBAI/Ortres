@@ -830,6 +830,7 @@ impl ForgejoPullRequestProvider {
                 rebase: repo.allow_rebase.unwrap_or(true),
                 // Added in Forgejo 7; older servers cannot fast-forward-only merge.
                 fast_forward: Some(repo.allow_fast_forward_only_merge.unwrap_or(false)),
+                merge_trains_enabled: None,
             },
             behind_by: None,
             auto_merge_enabled: None,

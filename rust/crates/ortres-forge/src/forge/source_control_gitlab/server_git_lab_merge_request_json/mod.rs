@@ -332,6 +332,8 @@ pub struct RawProjectMergeSettings {
     pub merge_method: Option<Option<String>>,
     #[serde(default)]
     pub squash_option: Option<Option<String>>,
+    #[serde(default)]
+    pub merge_trains_enabled: Option<Option<bool>>,
 }
 
 /// `PullRequestActor` contract fields this part produces (`login`, `name`, `avatarUrl`).

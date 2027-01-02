@@ -593,6 +593,7 @@ pub fn to_pull_request_core(result: &PullRequestCoreResult) -> Option<GitHubPull
                 squash: repository.squash_merge_allowed,
                 rebase: repository.rebase_merge_allowed,
                 fast_forward: None,
+                merge_trains_enabled: None,
             },
             auto_merge_allowed: repository.auto_merge_allowed,
             can_write: to_can_write(Some(viewer_permission)),

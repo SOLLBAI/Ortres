@@ -485,6 +485,42 @@ impl GitLabPullRequestProvider {
             })
     }
 
+    /// Adds the merge train car of an armed merge request on a project that has merge trains on.
+    async fn with_merge_train(
+        &self,
+        reference: Reference<'_>,
+        mut detail: Value,
+        merge_trains_enabled: Option<bool>,
+    ) -> Value {
+        if detail["state"] != "open" || detail["autoMergeEnabled"] != json!(true) {
+            return detail;
+        }
+        let enabled = match merge_trains_enabled {
+            Some(enabled) => enabled,
+            None => self
+                .project_capabilities(reference)
+                .await
+                .ok()
+                .and_then(|capabilities| capabilities["mergeTrainsEnabled"].as_bool())
+                .unwrap_or(false),
+        };
+        if !enabled {
+            return detail;
+        }
+        let Some(branch) = detail["baseBranch"].as_str().map(str::to_owned) else {
+            return detail;
+        };
+        if let Ok(Some(entry)) = self
+            .cli
+            .get_merge_train_entry(reference.input(), &branch)
+            .await
+        {
+            detail["mergeQueue"] = entry;
+            detail["autoMergeEnabled"] = json!(true);
+        }
+        detail
+    }
+
     /// REST omits line counts; the CLI recovers optional stats failures per batch.
     async fn merge_request_with_stats(
         &self,
@@ -710,7 +746,15 @@ impl GitLabPullRequestProvider {
         )
         .map_err(fail(OPERATION))?;
         let mut detail = contract::<Value>(OPERATION, &merge_request)?;
-        detail["mergeCapabilities"] = merge_capabilities;
+        let merge_trains_enabled = merge_capabilities["mergeTrainsEnabled"].as_bool();
+        let mut capabilities = merge_capabilities;
+        if let Some(fields) = capabilities.as_object_mut() {
+            fields.remove("mergeTrainsEnabled");
+        }
+        detail["mergeCapabilities"] = capabilities;
+        detail = self
+            .with_merge_train(reference, detail, merge_trains_enabled)
+            .await;
         detail["viewerPermissions"] = json!(git_lab_viewer_permissions((&merge_request).into()));
         // Missing divergence counts mean unknown, not up to date.
         detail["baseComparison"] = json!(match merge_request.diverged_commits {
@@ -1136,24 +1180,53 @@ impl GitLabPullRequestProvider {
     ) -> Outcome<Value> {
         const OPERATION: &str = "runAction";
         let reference = Reference::of(input, number);
+        let merge_trains_enabled = if action == PullRequestAction::Merge {
+            let key = json!([reference.cwd, reference.repository, reference.host]).to_string();
+            self.project_merge_capabilities.invalidate(&key);
+            self.project_capabilities(reference)
+                .await
+                .ok()
+                .and_then(|capabilities| capabilities["mergeTrainsEnabled"].as_bool())
+                .unwrap_or(false)
+        } else {
+            false
+        };
         let write = self.cli.run_merge_request_action(ActionInput {
             target: reference.input(),
             action,
             merge_method,
+            merge_trains_enabled,
             expected_head_sha,
             remove_agent_credits_on_merge,
         });
-        let Some(detail) = self.writing(OPERATION, reference, write).await? else {
-            return Ok(Value::Null);
-        };
-        let mut summary = contract::<Value>(OPERATION, &detail)?;
-        // GitLab leaves the counts out of this reply, so the decoder's zeros are guesses.
-        if let Some(fields) = summary.as_object_mut() {
-            for guess in ["additions", "deletions", "changedFiles"] {
-                fields.remove(guess);
+        let summary = self.writing(OPERATION, reference, write).await?;
+        if let Some(detail) = summary {
+            let mut summary = contract::<Value>(OPERATION, &detail)?;
+            // GitLab leaves the counts out of this reply, so the decoder's zeros are guesses.
+            if let Some(fields) = summary.as_object_mut() {
+                for guess in ["additions", "deletions", "changedFiles"] {
+                    fields.remove(guess);
+                }
             }
+            return Ok(summary);
         }
-        Ok(summary)
+        if action == PullRequestAction::Merge
+            && merge_trains_enabled
+            && let Ok(detail) = self
+                .cli
+                .get_merge_request_detail(reference.input(), false, false)
+                .await
+        {
+            let mut summary = contract::<Value>(OPERATION, &detail)?;
+            summary = self.with_merge_train(reference, summary, Some(true)).await;
+            if let Some(fields) = summary.as_object_mut() {
+                for guess in ["additions", "deletions", "changedFiles"] {
+                    fields.remove(guess);
+                }
+            }
+            return Ok(summary);
+        }
+        Ok(Value::Null)
     }
 
     pub async fn update_change_request(

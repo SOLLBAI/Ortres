@@ -118,6 +118,8 @@ pub struct PullRequestMergeCapabilities {
     pub rebase: bool,
     #[serde(rename = "fast-forward", skip_serializing_if = "Option::is_none")]
     pub fast_forward: Option<bool>,
+    #[serde(rename = "mergeTrainsEnabled", skip_serializing_if = "Option::is_none")]
+    pub merge_trains_enabled: Option<bool>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

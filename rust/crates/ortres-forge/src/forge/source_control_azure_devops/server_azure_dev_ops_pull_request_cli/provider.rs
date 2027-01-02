@@ -830,6 +830,7 @@ impl AzureDevOpsPullRequestProvider {
                 squash: true,
                 rebase: false,
                 fast_forward: None,
+                merge_trains_enabled: None,
             },
             viewer_permissions: viewer_permissions(),
             base_comparison: None,

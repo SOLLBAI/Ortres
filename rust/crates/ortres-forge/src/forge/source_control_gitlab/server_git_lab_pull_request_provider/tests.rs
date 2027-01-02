@@ -187,6 +187,66 @@ fn refs(revision: &str) -> Value {
     })
 }
 
+#[tokio::test]
+async fn queues_merge_requests_in_a_merge_train_project_and_reports_the_car() {
+    let glab = Glab::new();
+    glab.set_detail(json!({
+        "state": "opened",
+        "auto_merge_enabled": true,
+        "target_branch": "main",
+    }));
+    glab.answer(
+        |path, _| path == CAPABILITIES,
+        json!({
+            "merge_method": "merge",
+            "squash_option": "default_off",
+            "merge_trains_enabled": true,
+        }),
+    );
+    glab.answer(
+        |path, _| path.starts_with("projects/acme%2Fweb/merge_trains/main?"),
+        json!([{ "merge_request": { "iid": 7 }, "status": "idle" }]),
+    );
+    let provider = glab.provider();
+
+    let detail = provider
+        .get_change_request_json(&reference(), 7)
+        .await
+        .unwrap();
+    assert_eq!(
+        detail["mergeQueue"],
+        json!({ "state": "queued", "position": 1 })
+    );
+    assert_eq!(detail["autoMergeEnabled"], json!(true));
+    assert!(
+        detail["mergeCapabilities"]
+            .get("mergeTrainsEnabled")
+            .is_none()
+    );
+
+    let summary = provider
+        .run_action_json(&reference(), 7, PullRequestAction::Merge, None, false, None)
+        .await
+        .unwrap();
+    assert_eq!(
+        summary["mergeQueue"],
+        json!({ "state": "queued", "position": 1 })
+    );
+    let merge = glab
+        .calls()
+        .into_iter()
+        .find(|call| {
+            call.args.first().map(String::as_str) == Some("mr")
+                && call.args.get(1).map(String::as_str) == Some("merge")
+        })
+        .unwrap();
+    assert!(
+        merge.args.iter().any(|arg| arg == "--auto-merge=true"),
+        "{:?}",
+        merge.args
+    );
+}
+
 fn reference() -> ProviderRepositoryRef {
     ProviderRepositoryRef {
         cwd: "/w".to_string(),

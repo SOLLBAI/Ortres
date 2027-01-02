@@ -246,6 +246,8 @@ pub fn decode_project_merge_capabilities_json(
             Some("always" | "default_on" | "default_off")
         ),
         fast_forward: None,
+        merge_trains_enabled: (settings.merge_trains_enabled.flatten() == Some(true))
+            .then_some(true),
     })
 }
 

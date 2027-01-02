@@ -66,6 +66,7 @@ pub fn colour_labels(rest: Vec<GitLabLabel>, graphql: Option<&[GitLabLabel]>) ->
 pub fn action_args(
     action: PullRequestAction,
     merge_method: Option<PullRequestMergeMethod>,
+    merge_trains_enabled: bool,
 ) -> Option<Vec<&'static str>> {
     let squash = merge_method == Some(PullRequestMergeMethod::Squash);
     let merge = |auto_merge: &'static str| {
@@ -76,7 +77,12 @@ pub fn action_args(
         args
     };
     Some(match action {
-        PullRequestAction::Merge => merge("--auto-merge=false"),
+        // Merge trains only enqueue through auto-merge; an immediate merge skips the train.
+        PullRequestAction::Merge => merge(if merge_trains_enabled {
+            "--auto-merge=true"
+        } else {
+            "--auto-merge=false"
+        }),
         PullRequestAction::EnableAutoMerge => merge("--auto-merge=true"),
         PullRequestAction::DisableAutoMerge | PullRequestAction::Revert => Vec::new(),
         PullRequestAction::Ready => vec!["update", "--ready"],
