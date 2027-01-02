@@ -5,6 +5,7 @@
 //! an owner. Secrets only travel on that pipe and the servers' own.
 
 mod child;
+mod exposure;
 mod home;
 mod keeper;
 mod log;
@@ -17,6 +18,9 @@ use std::process::{Child, ChildStdin, ChildStdout, Stdio};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
+pub use exposure::{
+    DEFAULT_SERVE_PORT, Exposure, MODE_PREFERENCE, SERVE_PORT_PREFERENCE, SERVE_PREFERENCE,
+};
 pub use home::{Home, HomeError};
 pub use keeper::keep;
 
@@ -102,6 +106,8 @@ pub enum Status {
 struct Shared {
     status: Mutex<Status>,
     changed: Box<dyn Fn() + Send + Sync>,
+    /// Why the keeper left the asked exposure, until somebody takes it.
+    fell_back: Mutex<Option<String>>,
 }
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -133,7 +139,14 @@ pub struct LocalServer {
 
 impl LocalServer {
     /// `changed` runs on another thread whenever [`Self::status`] has a new answer.
-    pub fn start(plan: &Plan, changed: impl Fn() + Send + Sync + 'static) -> std::io::Result<Self> {
+    /// With a `fallback`, a server that does not start with `exposure` gets that one instead, and
+    /// [`Self::take_fallback`] says why.
+    pub fn start(
+        plan: &Plan,
+        exposure: Exposure,
+        fallback: Option<Exposure>,
+        changed: impl Fn() + Send + Sync + 'static,
+    ) -> std::io::Result<Self> {
         let mut keeper = quiet(&plan.keeper)
             .arg(KEEP_ARGUMENT)
             .stdin(Stdio::piped())
@@ -149,6 +162,7 @@ impl LocalServer {
             shared: Arc::new(Shared {
                 status: Mutex::new(Status::Starting),
                 changed: Box::new(changed),
+                fell_back: Mutex::new(None),
             }),
             renewed: None,
         };
@@ -159,6 +173,8 @@ impl LocalServer {
             folder: plan.programs.0.clone(),
             home: plan.home.folder().to_owned(),
             secrets: secrets.clone(),
+            exposure,
+            fallback,
         };
         let mut line = serde_json::to_string(&start)?;
         line.push('\n');
@@ -173,6 +189,10 @@ impl LocalServer {
 
     pub fn status(&self) -> Status {
         lock(&self.shared.status).clone()
+    }
+
+    pub fn take_fallback(&self) -> Option<String> {
+        lock(&self.shared.fell_back).take()
     }
 
     /// Signs in once more after the server has refused the session.
@@ -224,6 +244,10 @@ fn follow(events: ChildStdout, secrets: &Secrets, shared: &Shared) {
                 if !known {
                     shared.sign_in(address, secrets);
                 }
+            }
+            Ok(Event::FellBack { reason }) => {
+                *lock(&shared.fell_back) = Some(reason);
+                (shared.changed)();
             }
             Ok(Event::Failed { reason }) => shared.set(Status::Failed(reason)),
             Err(_) => {}
