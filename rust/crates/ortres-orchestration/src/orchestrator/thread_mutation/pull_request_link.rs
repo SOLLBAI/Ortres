@@ -27,6 +27,7 @@ impl Orchestrator {
                 && !matches!(source, "stack" | "stack-dismissed")
         });
         if found.is_some() && !undismisses {
+            // The link stays as it is; the sync reactor reads it again from the synced event.
             let updated = thread.clone();
             self.emit_updated_thread(
                 command,
