@@ -146,7 +146,9 @@ async fn clicks_types_reads_and_captures_a_page_and_leaves_no_chrome() {
 
     let cdp = context.new_cdp_session(page.as_ref()).await.unwrap();
     let sum = json!({ "expression": "await Promise.resolve(1 + 2)" });
-    let sum = operations.evaluate(Arc::clone(&cdp), sum, 5_000).await;
+    let sum = operations
+        .evaluate(Arc::clone(&page), Arc::clone(&cdp), sum, 5_000)
+        .await;
     assert_eq!(sum.unwrap(), Some(json!(3)));
 
     let snapshot = operations

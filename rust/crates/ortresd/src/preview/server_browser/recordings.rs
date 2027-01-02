@@ -208,7 +208,12 @@ impl Inner {
             }
             Operation::Evaluate => {
                 pages
-                    .evaluate(Arc::clone(&tab.cdp), input, request.timeout_ms)
+                    .evaluate(
+                        Arc::clone(&tab.page),
+                        Arc::clone(&tab.cdp),
+                        input,
+                        request.timeout_ms,
+                    )
                     .await
             }
             Operation::WaitFor => pages.wait_for(page, input).await,

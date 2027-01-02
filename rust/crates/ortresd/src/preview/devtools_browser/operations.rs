@@ -233,11 +233,15 @@ async fn drag(page: Arc<Page>, input: Value, pointer: PointerReporter) -> Operat
 }
 
 async fn press_keys(page: &Arc<Page>, keys: String) -> Result<(), SharedError> {
-    page.run("keyboard.press", 0.0, move |page, _| async move {
+    let mut dialogs = page.dialogs();
+    let pressed = page.run("keyboard.press", 0.0, move |page, _| async move {
         page.press_keys(&keys).await
-    })
-    .await
-    .map_err(shared)
+    });
+    tokio::select! {
+        biased;
+        result = pressed => result.map_err(shared),
+        _ = dialogs.changed() => Err(page.dialog_error()),
+    }
 }
 
 fn is_line_break(character: char) -> bool {
@@ -380,6 +384,7 @@ fn terminate(cdp: Arc<dyn BrowserCdpSession>) {
 
 /// Terminates expired page scripts so a hung expression cannot block the tab's control queue.
 async fn evaluate(
+    page: Arc<Page>,
     cdp: Arc<dyn BrowserCdpSession>,
     input: Value,
     timeout_ms: u64,
@@ -390,50 +395,64 @@ async fn evaluate(
         "awaitPromise": input["awaitPromise"].as_bool().unwrap_or(true),
         "returnByValue": true,
     });
+    let mut dialogs = page.dialogs();
     // The devtools console's replMode allows top-level await but returns a trailing promise
     // unawaited, so it only retries what the page's parser rejected. A parse error has a scriptId
     // but no stack and ran nothing; a browser-internal rejection has neither.
-    let evaluation = async {
-        let classic = cdp.send("Runtime.evaluate", params.clone()).await?;
-        let failure = &classic["exceptionDetails"];
-        let unparsed = failure["exception"]["className"] == "SyntaxError"
-            && !failure["scriptId"].is_null()
-            && failure["stackTrace"].is_null();
-        if !unparsed || !expression.contains("await") {
-            return Ok(classic);
+    let timed = async move {
+        let evaluate_cdp = Arc::clone(&cdp);
+        let evaluation = async {
+            let classic = evaluate_cdp
+                .send("Runtime.evaluate", params.clone())
+                .await?;
+            let failure = &classic["exceptionDetails"];
+            let unparsed = failure["exception"]["className"] == "SyntaxError"
+                && !failure["scriptId"].is_null()
+                && failure["stackTrace"].is_null();
+            if !unparsed || !expression.contains("await") {
+                return Ok(classic);
+            }
+            params["replMode"] = true.into();
+            evaluate_cdp.send("Runtime.evaluate", params).await
+        };
+        let answer = timeout(Duration::from_millis(timeout_ms), evaluation).await;
+        let Ok(answer) = answer else {
+            // Stops a busy script; an awaited promise is abandoned and settles unread.
+            terminate(cdp);
+            return Err(shared(ServerBrowserOperationError::new(
+                "PreviewAutomationTimeoutError",
+                &format!("Evaluation did not finish within {timeout_ms}ms and was stopped."),
+            )));
+        };
+        let answer = answer.map_err(|message: String| shared(js_error(message)))?;
+        let failure = &answer["exceptionDetails"];
+        if failure.is_object() {
+            let description = failure["exception"]["description"].as_str();
+            return Err(shared(ServerBrowserOperationError::new(
+                "PreviewAutomationExecutionError",
+                description.or(failure["text"].as_str()).unwrap_or_default(),
+            )));
         }
-        params["replMode"] = true.into();
-        cdp.send("Runtime.evaluate", params).await
+        let result = &answer["result"];
+        let value = result.get("value").unwrap_or(&result["description"]);
+        let bytes = value.to_string().len();
+        if bytes > MAX_EVALUATION_BYTES {
+            return Err(shared(ServerBrowserOperationError::with_detail(
+                "PreviewAutomationResultTooLargeError",
+                &format!(
+                    "Evaluation result is {bytes} bytes; the limit is {MAX_EVALUATION_BYTES}."
+                ),
+                Some(json!({ "maximumBytes": MAX_EVALUATION_BYTES })),
+            )));
+        }
+        Ok(Some(value.clone()))
     };
-    let answer = timeout(Duration::from_millis(timeout_ms), evaluation).await;
-    let Ok(answer) = answer else {
-        // Stops a busy script; an awaited promise is abandoned and settles unread.
-        terminate(cdp);
-        return Err(shared(ServerBrowserOperationError::new(
-            "PreviewAutomationTimeoutError",
-            &format!("Evaluation did not finish within {timeout_ms}ms and was stopped."),
-        )));
-    };
-    let answer = answer.map_err(|message: String| shared(js_error(message)))?;
-    let failure = &answer["exceptionDetails"];
-    if failure.is_object() {
-        let description = failure["exception"]["description"].as_str();
-        return Err(shared(ServerBrowserOperationError::new(
-            "PreviewAutomationExecutionError",
-            description.or(failure["text"].as_str()).unwrap_or_default(),
-        )));
+    // A dialog ends the wait without stopping the script: its answer still has to be handled.
+    tokio::select! {
+        biased;
+        result = timed => result,
+        _ = dialogs.changed() => Err(page.dialog_error()),
     }
-    let result = &answer["result"];
-    let value = result.get("value").unwrap_or(&result["description"]);
-    let bytes = value.to_string().len();
-    if bytes > MAX_EVALUATION_BYTES {
-        return Err(shared(ServerBrowserOperationError::with_detail(
-            "PreviewAutomationResultTooLargeError",
-            &format!("Evaluation result is {bytes} bytes; the limit is {MAX_EVALUATION_BYTES}."),
-            Some(json!({ "maximumBytes": MAX_EVALUATION_BYTES })),
-        )));
-    }
-    Ok(Some(value.clone()))
 }
 
 async fn wait_for(page: Arc<Page>, input: Value) -> OperationResult {
@@ -585,11 +604,12 @@ impl ServerBrowserPageOperations for DevToolsPageOperations {
 
     fn evaluate(
         &self,
+        page: Arc<dyn BrowserPage>,
         cdp: Arc<dyn BrowserCdpSession>,
         input: Value,
         timeout_ms: u64,
     ) -> BoxFuture<'static, OperationResult> {
-        begun(evaluate(cdp, input, timeout_ms))
+        on_page(&page, move |page| evaluate(page, cdp, input, timeout_ms))
     }
 
     fn wait_for(
