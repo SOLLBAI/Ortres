@@ -111,10 +111,23 @@ pub struct DiffOptions {
     pub collapsed: bool,
 }
 
+/// A line a comment is on, as another version of the diff can be searched for it.
+struct Spot {
+    /// `number` counts the old file.
+    before: bool,
+    number: u32,
+    text: String,
+}
+
+/// The path of a comment's file, and its first and last line.
+type Anchor = (String, Spot, Spot);
+
 struct Draft {
     file: usize,
     first: usize,
     last: usize,
+    /// Set while the diff has no line to show the comment under; the indices mean nothing then.
+    lost: Option<Anchor>,
     input: Entity<TextareaState>,
     _submit: Subscription,
 }
@@ -261,6 +274,7 @@ impl DiffView {
         let Some(file) = file else {
             return;
         };
+        let anchor = self.anchor();
         let fetched = match patch {
             // A change of whitespace alone leaves no patch while whitespace is hidden.
             Some((patch, cut)) if patch.files.is_empty() => Fetch::Read { cut },
@@ -272,6 +286,7 @@ impl DiffView {
             _ => Fetch::Failed,
         };
         self.patches.insert(key.to_owned(), fetched);
+        self.place_draft(anchor);
         self.lay_out(cx);
     }
 
@@ -286,12 +301,7 @@ impl DiffView {
         else {
             return;
         };
-        // Lines under a comment being written stay as they are.
-        let is_written = self.draft.as_ref().is_some_and(|draft| draft.file == file);
-        if self.patches.get(&held.key) != Some(&Fetch::Needed)
-            || is_written
-            || self.is_collapsed(held)
-        {
+        if self.patches.get(&held.key) != Some(&Fetch::Needed) || self.is_collapsed(held) {
             return;
         }
         let asked = self.patches.values().filter(|it| **it == Fetch::Asked);
@@ -375,6 +385,7 @@ impl DiffView {
         let added = document.files[file].lines.len() - before;
         // A comment being written stays on its lines.
         if let (Some(draft), Some(hunk)) = (&mut self.draft, hunk)
+            && draft.lost.is_none()
             && draft.file == file
             && draft.first > hunk
         {
@@ -444,7 +455,14 @@ impl DiffView {
                 top.item_ix - start,
             ))
         });
+        // A comment being written goes along to the new version.
+        let (anchor, draft) = (self.anchor(), self.draft.take());
         self.set_document(document, cx);
+        if draft.is_some() {
+            self.draft = draft;
+            self.place_draft(anchor);
+            self.lay_out(cx);
+        }
         let Some((key, rows_in)) = from else {
             return;
         };
@@ -465,6 +483,73 @@ impl DiffView {
     #[cfg(test)]
     pub fn top_row(&self) -> usize {
         self.list.logical_scroll_top().item_ix
+    }
+
+    fn anchor(&self) -> Option<Anchor> {
+        let draft = self.draft.as_ref()?;
+        if let Some((path, first, last)) = &draft.lost {
+            let copy = |spot: &Spot| Spot {
+                text: spot.text.clone(),
+                ..*spot
+            };
+            return Some((path.clone(), copy(first), copy(last)));
+        }
+        let file = self.document.files.get(draft.file)?;
+        let spot = |index: usize| {
+            let line = file.lines.get(index)?;
+            let before = line.new == 0;
+            Some(Spot {
+                before,
+                number: if before { line.old } else { line.new },
+                text: self.document.text(file, line).to_owned(),
+            })
+        };
+        Some((file.path.clone(), spot(draft.first)?, spot(draft.last)?))
+    }
+
+    /// Puts the comment back on the lines of `anchor`, or on the nearest ones of its file.
+    fn place_draft(&mut self, anchor: Option<Anchor>) {
+        let (Some(draft), Some((path, first, last))) = (&mut self.draft, anchor) else {
+            return;
+        };
+        let document = &self.document;
+        let found = document.files.iter().position(|file| file.path == path);
+        let found = found.and_then(|index| {
+            let file = &document.files[index];
+            let nearest = |spot: &Spot| {
+                let lines = file.lines.iter().enumerate();
+                let code =
+                    lines.filter(|(_, it)| !matches!(it.kind, LineKind::Hunk | LineKind::Note));
+                code.min_by_key(|(_, line)| {
+                    let (own, other) = if spot.before {
+                        (line.old, line.new)
+                    } else {
+                        (line.new, line.old)
+                    };
+                    let number = if own > 0 { own } else { other };
+                    // Then the nearest line, one on the comment's side before another.
+                    (
+                        document.text(file, line) != spot.text,
+                        number.abs_diff(spot.number),
+                        own == 0,
+                    )
+                })
+                .map(|(at, _)| at)
+            };
+            let last = nearest(&last)?;
+            Some((index, nearest(&first)?.min(last), last))
+        });
+        match found {
+            Some((file, first, last)) => {
+                (draft.file, draft.first, draft.last) = (file, first, last);
+                draft.lost = None;
+                let file = &self.document.files[file];
+                if self.is_collapsed(file) {
+                    self.folds.insert(file.key.clone(), false);
+                }
+            }
+            None => draft.lost = Some((path, first, last)),
+        }
     }
 
     /// Whether a comment is being written, which another diff would throw away.
@@ -520,7 +605,8 @@ impl DiffView {
         let top = self.list.logical_scroll_top();
         let was = self.rows.get(top.item_ix).copied();
         let at = self.at.and_then(|at| self.rows.get(at).copied());
-        let draft = self.draft.as_ref().map(|draft| (draft.file, draft.last));
+        let draft = self.draft.as_ref().filter(|draft| draft.lost.is_none());
+        let draft = draft.map(|draft| (draft.file, draft.last));
         let hide_tests = self.options.hide_tests;
         let notes: Vec<_> = self
             .notes
@@ -639,6 +725,7 @@ impl DiffView {
             file,
             first,
             last,
+            lost: None,
             input,
             _submit: submit,
         });
@@ -648,8 +735,48 @@ impl DiffView {
         }
     }
 
-    fn written(&self, cx: &App) -> Option<Comment> {
+    /// Lets a test comment on a view it did not build.
+    #[cfg(test)]
+    pub fn take_comments(&mut self) {
+        self.on_comment = Some(Rc::new(|_, _, _| {}));
+    }
+
+    /// Writes a comment under a line of the first file that has it.
+    #[cfg(test)]
+    pub fn type_comment(
+        &mut self,
+        path: &str,
+        line: usize,
+        text: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let file = self.document.files.iter().position(|it| it.path == path);
+        let (Some(file), text) = (file, text.to_owned()) else {
+            return;
+        };
+        self.write_comment_on(file, line, line, window, cx);
+        if let Some(draft) = &self.draft {
+            draft
+                .input
+                .update(cx, |input, cx| input.set_value(text, window, cx));
+        }
+    }
+
+    /// The comment being written, and the file and line text it is under while the diff has them.
+    #[cfg(test)]
+    pub fn typed(&self, cx: &App) -> Option<(String, Option<(String, String)>)> {
         let draft = self.draft.as_ref()?;
+        let under = draft.lost.is_none().then(|| {
+            let file = &self.document.files[draft.file];
+            let line = &file.lines[draft.last];
+            (file.path.clone(), self.document.text(file, line).to_owned())
+        });
+        Some((draft.input.read(cx).value().to_string(), under))
+    }
+
+    fn written(&self, cx: &App) -> Option<Comment> {
+        let draft = self.draft.as_ref().filter(|draft| draft.lost.is_none())?;
         let file = self.document.files.get(draft.file)?;
         let text = draft.input.read(cx).value();
         on_diff(&self.document, file, draft.first, draft.last, &text)
@@ -668,7 +795,10 @@ impl DiffView {
         let (Some(draft), Some(handler)) = (&self.draft, handler) else {
             return;
         };
-        if draft.input.read(cx).value().trim().is_empty() || post && self.refusal(cx).is_some() {
+        if draft.lost.is_some()
+            || draft.input.read(cx).value().trim().is_empty()
+            || post && self.refusal(cx).is_some()
+        {
             return;
         }
         let comment = self.written(cx);
@@ -1161,6 +1291,16 @@ impl DiffView {
             return div().into_any_element();
         };
         let theme = &look.theme;
+        let gone = draft.lost.as_ref().map(|(path, ..)| {
+            let listed = self.document.files.iter().any(|file| file.path == *path);
+            let text = if listed {
+                strings::COMMENT_LINES_GONE
+            } else {
+                strings::COMMENT_FILE_GONE
+            };
+            text.replace("{path}", path)
+        });
+        let is_lost = gone.is_some();
         div()
             .id("diff-comment")
             .px_3()
@@ -1173,6 +1313,14 @@ impl DiffView {
                     cx.stop_propagation();
                     this.close_draft(window, cx);
                 }
+            }))
+            .children(gone.map(|text| {
+                div()
+                    .id("diff-comment-gone")
+                    .text_xs()
+                    .text_color(theme.colors.muted_foreground)
+                    .child(text)
+                    .test_support()
             }))
             .child(
                 TextareaField::new("diff-comment-text", draft.input.clone())
@@ -1191,7 +1339,7 @@ impl DiffView {
                             .truncate()
                             .text_size(theme.typography.text_3xs)
                             .text_color(theme.colors.muted_foreground.opacity(0.7))
-                            .child(strings::COMMENT_HINT),
+                            .when(!is_lost, |hint| hint.child(strings::COMMENT_HINT)),
                     )
                     .child(
                         Button::new("diff-comment-cancel")
@@ -1202,7 +1350,7 @@ impl DiffView {
                                 cx.listener(|this, _, window, cx| this.close_draft(window, cx)),
                             ),
                     )
-                    .child(
+                    .children((!is_lost).then(|| {
                         Button::new("diff-comment-send")
                             .label(self.comment_label)
                             .size(ButtonSize::Xs)
@@ -1211,9 +1359,9 @@ impl DiffView {
                             })
                             .on_click(cx.listener(|this, _, window, cx| {
                                 this.send_comment(false, window, cx);
-                            })),
-                    )
-                    .children(self.post.as_ref().map(|post| {
+                            }))
+                    }))
+                    .children(self.post.as_ref().filter(|_| !is_lost).map(|post| {
                         let refusal = self.refusal(cx);
                         let button = Button::new("diff-comment-post")
                             .label(post.label)
@@ -1359,6 +1507,11 @@ impl Render for DiffView {
         };
         let held = above.map(|file| self.file_row("diff-file-above".into(), file, &look, cx));
         let row_look = Rc::clone(&look);
+        let lost = self
+            .draft
+            .as_ref()
+            .is_some_and(|draft| draft.lost.is_some());
+        let lost = lost.then(|| self.draft_row(&look, cx));
         div()
             .id("diff")
             .track_focus(&self.focus)
@@ -1390,5 +1543,10 @@ impl Render for DiffView {
                 view.child(div().absolute().top_0().left_0().right_0().child(file))
             })
             .vertical_scrollbar(&self.list)
+            .when_some(lost, |view, comment| {
+                let strip = div().absolute().bottom_0().left_0().right_0();
+                let strip = strip.border_t_1().border_color(look.theme.colors.border);
+                view.child(strip.bg(look.theme.colors.background).child(comment))
+            })
     }
 }

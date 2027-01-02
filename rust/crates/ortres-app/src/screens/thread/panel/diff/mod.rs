@@ -3,6 +3,8 @@
 //! know nothing about threads, so the review of a pull request can use them too.
 
 pub mod comment;
+#[cfg(test)]
+mod draft_tests;
 pub mod expand;
 pub mod files;
 mod links;
@@ -124,6 +126,8 @@ pub struct DiffPanel {
     pull_request: Entity<FromChat>,
     /// A comment was being written when this was last looked at.
     was_writing: bool,
+    /// The diff on screen has to be read again once there is a connection.
+    stale: bool,
     _subscriptions: [Subscription; 3],
 }
 
@@ -282,6 +286,7 @@ impl DiffPanel {
             hide_tests: false,
             pull_request,
             was_writing: false,
+            stale: false,
             _subscriptions: subscriptions,
         };
         this.follow(cx);
@@ -359,8 +364,12 @@ impl DiffPanel {
         let is_old = turn_ended
             && matches!(self.selection, Selection::Branch | Selection::Uncommitted)
             && !self.diff.read(cx).is_writing();
-        if target != self.target || (is_old && target.is_some()) {
+        // A lost connection leaves the diff on screen; it is read again once the server is back.
+        if target.is_none() && self.target.is_some() && !is_connected(cx) {
+            self.stale = true;
+        } else if target != self.target || ((is_old || self.stale) && target.is_some()) {
             self.target = target;
+            self.stale = false;
             self.load(cx);
         }
         self.list(cx);
@@ -629,6 +638,13 @@ impl DiffPanel {
                         this.show(loaded, cx);
                     }
                     Ok(None) => this.state = State::Failed(strings::NO_PATCH.to_owned()),
+                    Err(_)
+                        if matches!(this.state, State::Ready)
+                            && this.shown == this.target
+                            && !is_connected(cx) =>
+                    {
+                        this.stale = true;
+                    }
                     Err(error) => this.state = State::Failed(failure(&error)),
                 }
                 cx.notify();
@@ -794,6 +810,11 @@ impl DiffPanel {
     fn select(&mut self, selection: Selection, cx: &mut Context<Self>) {
         self.selection = selection;
         self.part = None;
+        // What is held over a lost connection belongs to the choice before.
+        if !is_connected(cx) {
+            self.target = None;
+            self.load(cx);
+        }
         self.follow(cx);
         cx.notify();
     }
@@ -1142,7 +1163,9 @@ impl DiffPanel {
     }
 
     fn render_body(&self, theme: &Theme, cx: &mut Context<Self>) -> AnyElement {
-        let has_files = !self.diff.read(cx).document().files.is_empty();
+        // The view also holds a comment whose file left the diff.
+        let diff = self.diff.read(cx);
+        let has_files = !diff.document().files.is_empty() || diff.is_writing();
         let missing = self.turn().is_some_and(|turn| turn.missing);
         if self.context.read(cx).work_id().is_none() {
             return message("diff-empty", strings::NO_THREAD, theme);

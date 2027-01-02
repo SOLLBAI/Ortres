@@ -14,6 +14,9 @@ pub const NO_COMMITS: &str = "No commits on this branch.";
 pub const LATEST_COMMITS: &str = "Showing latest {count} commits";
 pub const NO_REFS: &str = "No matching refs.";
 
+pub const COMMENT_FILE_GONE: &str = "{path} is no longer in the diff.";
+pub const COMMENT_LINES_GONE: &str = "The commented lines of {path} are no longer in the diff.";
+
 pub const REFRESH: &str = "Refresh diff";
 pub const EXPAND_ALL: &str = "Expand all files";
 pub const COLLAPSE_ALL: &str = "Collapse all files";
