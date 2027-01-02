@@ -115,8 +115,8 @@ pub fn capabilities() -> PullRequestCapabilities {
 /// `UNAVAILABLE_REQUIREMENT`.
 pub fn unavailable_requirement() -> UnavailableRequirement {
     UnavailableRequirement {
-        missing: "Install Forgejo CLI (`fj` 0.6 or later) from https://codeberg.org/forgejo-contrib/forgejo-cli or Gitea CLI (`gt`) from https://gitea.com/gitea/cli to browse Forgejo pull requests.".to_string(),
-        unauthenticated: "Authenticate your Forgejo or Gitea server with `fj --host <server-url> auth add-token` on the Ortres server. If fj is missing or unconfigured for that server, use `gt auth login`. A configured fj account must be repaired with fj.".to_string(),
+        missing: Some("Install Forgejo CLI (`fj` 0.6 or later) from https://codeberg.org/forgejo-contrib/forgejo-cli or Gitea CLI (`gt`) from https://gitea.com/gitea/cli to browse Forgejo pull requests.".to_string()),
+        unauthenticated: Some("Authenticate your Forgejo or Gitea server with `fj --host <server-url> auth add-token` on the Ortres server. If fj is missing or unconfigured for that server, use `gt auth login`. A configured fj account must be repaired with fj.".to_string()),
     }
 }
 

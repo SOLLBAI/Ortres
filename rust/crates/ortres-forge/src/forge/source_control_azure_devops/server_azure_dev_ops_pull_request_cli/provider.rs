@@ -154,8 +154,8 @@ pub fn capabilities() -> PullRequestCapabilities {
 /// `UNAVAILABLE_REQUIREMENT`.
 pub fn unavailable_requirement() -> UnavailableRequirement {
     UnavailableRequirement {
-        missing: "Azure CLI (`az`) with the Azure DevOps extension is required. Install `az`, then run `az extension add --name azure-devops`.".to_owned(),
-        unauthenticated: "Azure CLI is not signed in. Run `az login` and retry.".to_owned(),
+        missing: Some("Azure CLI (`az`) with the Azure DevOps extension is required. Install `az`, then run `az extension add --name azure-devops`.".to_owned()),
+        unauthenticated: Some("Azure CLI is not signed in. Run `az login` and retry.".to_owned()),
     }
 }
 
