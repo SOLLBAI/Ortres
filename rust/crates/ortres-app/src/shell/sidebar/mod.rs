@@ -69,32 +69,44 @@ pub fn render(
     crate::shell::render_placeholder(shell, window, cx)
 }
 
-struct Shared(Entity<SidebarView>);
+/// One for each window: each marks the thread that its own window shows.
+#[derive(Default)]
+struct Sidebars(HashMap<WindowId, Entity<SidebarView>>);
 
-impl Global for Shared {}
+impl Global for Sidebars {}
 
-/// The one sidebar. The header of a thread uses its menu too, also while the list is hidden.
+/// The sidebar of this window. The header of a thread uses its menu too, also while the list is
+/// hidden.
 pub fn shared(theme: &Theme, window: &mut Window, cx: &mut App) -> Entity<SidebarView> {
-    if let Some(Shared(sidebar)) = cx.try_global::<Shared>() {
+    let id = window.window_handle().window_id();
+    let held = cx.try_global::<Sidebars>();
+    if let Some(sidebar) = held.and_then(|held| held.0.get(&id)) {
         return sidebar.clone();
     }
     let theme = theme.clone();
     let sidebar = cx.new(|cx| SidebarView::live(theme, window, cx));
-    cx.set_global(Shared(sidebar.clone()));
+    cx.default_global::<Sidebars>()
+        .0
+        .insert(id, sidebar.clone());
     sidebar
 }
 
 /// Lets the sidebar of a closed window go.
-pub fn release(cx: &mut App) {
-    if cx.has_global::<Shared>() {
-        cx.remove_global::<Shared>();
+pub fn forget(window: WindowId, cx: &mut App) {
+    if cx.has_global::<Sidebars>() {
+        cx.global_mut::<Sidebars>().0.remove(&window);
     }
 }
 
 pub fn set_theme(theme: &Theme, cx: &mut App) {
-    if let Some(Shared(sidebar)) = cx.try_global::<Shared>() {
+    let held = cx.try_global::<Sidebars>();
+    let sidebars: Vec<_> = held
+        .into_iter()
+        .flat_map(|held| held.0.values().cloned())
+        .collect();
+    for sidebar in sidebars {
         let theme = theme.clone();
-        sidebar.clone().update(cx, |sidebar, cx| {
+        sidebar.update(cx, |sidebar, cx| {
             sidebar.theme = theme;
             // Other text sizes make other row heights.
             sidebar.scroll.remeasure();
