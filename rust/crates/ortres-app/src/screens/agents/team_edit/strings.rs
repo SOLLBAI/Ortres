@@ -73,8 +73,4 @@ pub const NO_INTEGRATIONS: &str = "No installed integrations";
 pub const MCP_AND_TOOLS: &str = "MCP servers and tools";
 pub const SAVE_MEMBER: &str = "Save member";
 
-pub const EDIT_TEAM: &str = "Edit team";
-pub const EDIT_TEAM_HINT: &str = "Change the team's name, description and logo.";
 pub const GIVE_A_NAME: &str = "Give the team a name.";
-pub const TEAM_AVATAR: &str = "Team avatar";
-pub const SAVE: &str = "Save";

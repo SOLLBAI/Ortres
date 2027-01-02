@@ -6,7 +6,9 @@ pub mod strings;
 #[allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
 mod tests;
 
+use gpui_kit::assets::IconName;
 use gpui_kit::component::Icon;
+use gpui_kit::component::input::InputEvent;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use serde_json::{Value, json};
@@ -14,15 +16,17 @@ use serde_json::{Value, json};
 use self::panel::{ManagerPanel, PanelEvent, Section};
 use self::strings as s;
 use super::confirm::{Answer, Confirm};
+use super::fields::controls::Block;
 use super::fields::frame;
-use super::kit::{self, AvatarSize, avatar};
+use super::kit::{self, AvatarSize, avatar, pressable};
 use super::strings::{CONFIRM, with};
+use super::team_edit::strings::{DESCRIPTION, TEAM_PURPOSE};
 use super::workspace::document::{self, flag, some_text, text};
 use super::workspace::team_form::{changed_settings, manager_settings};
 use super::workspace::{Workspace, edits, form};
 use crate::shell::{Guarded, Proceed, Shell};
 use crate::theme::Theme;
-use crate::ui::{Button, ButtonSize, ButtonVariant};
+use crate::ui::{Button, ButtonSize, ButtonVariant, DraftInput};
 
 pub const SCREEN_ID: &str = "A9";
 pub const IMPLEMENTED: bool = true;
@@ -49,6 +53,8 @@ pub struct TeamSettings {
     team: String,
     section: Section,
     form: Option<Form>,
+    /// The description of the team while it is being changed. It is saved by itself.
+    describing: Option<Block>,
     /// The question that is open, and whether it is about full access.
     confirm: Option<(Entity<Confirm>, bool)>,
     /// Where the person was going when the page asked about its changes.
@@ -111,6 +117,7 @@ impl TeamSettings {
             team,
             section: Section::Decisions,
             form: None,
+            describing: None,
             confirm: None,
             away: None,
             _workspace: changes,
@@ -216,6 +223,76 @@ impl TeamSettings {
         cx.notify();
     }
 
+    /// Turns the description into a field.
+    fn describe(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let doc = self.workspace.read(cx).doc();
+        let Some(group) = document::group(doc, &self.team) else {
+            return;
+        };
+        let before = text(group, "description").to_owned();
+        let block = Block::growing(
+            &before,
+            TEAM_PURPOSE,
+            (3, 8),
+            window,
+            cx,
+            |_: &mut Self, _, _, _| {},
+        );
+        cx.subscribe(&block.state, |this, _, event, cx| {
+            if matches!(
+                event,
+                InputEvent::PressEnter { shift: false, .. } | InputEvent::Blur
+            ) {
+                this.end_describe(cx);
+            }
+        })
+        .detach();
+        block.state.update(cx, |state, cx| state.focus(window, cx));
+        self.describing = Some(block);
+        cx.notify();
+    }
+
+    fn end_describe(&mut self, cx: &mut Context<Self>) {
+        let Some(block) = self.describing.take() else {
+            return;
+        };
+        let typed = block.state.read(cx).value().trim().to_owned();
+        let doc = self.workspace.read(cx).doc();
+        let same = document::group(doc, &self.team)
+            .is_some_and(|group| text(group, "description") == typed);
+        if !same {
+            let (team, patch) = (self.team.clone(), json!({ "description": typed }));
+            self.workspace
+                .update(cx, |workspace, cx| workspace.update_group(&team, patch, cx));
+        }
+        cx.notify();
+    }
+
+    fn description(&self, group: &Value, theme: &Theme, cx: &Context<Self>) -> AnyElement {
+        let words = some_text(group, "description").unwrap_or(s::NO_DESCRIPTION);
+        let words = frame::rail_hint(words.to_owned(), theme);
+        if !self.workspace.read(cx).can_edit() {
+            return words.into_any_element();
+        }
+        pressable("team-description", theme)
+            .aria_label(s::EDIT_DESCRIPTION)
+            .tooltip(kit::hint(s::EDIT_DESCRIPTION))
+            .flex()
+            .items_start()
+            .gap_1()
+            .rounded(theme.sizes.radius_md)
+            .on_click(cx.listener(|this, _, window, cx| this.describe(window, cx)))
+            .child(words.flex_1().min_w_0())
+            .child(
+                Icon::new(IconName::Pencil)
+                    .size_3()
+                    .flex_none()
+                    .mt(px(2.))
+                    .text_color(theme.colors.muted_foreground),
+            )
+            .into_any_element()
+    }
+
     fn rail(&self, group: &Value, theme: &Theme, cx: &Context<Self>) -> Vec<AnyElement> {
         let name = text(group, "name");
         let face = avatar(
@@ -226,15 +303,31 @@ impl TeamSettings {
             true,
             theme,
         );
-        let hint = some_text(group, "description").unwrap_or(s::NO_DESCRIPTION);
-        let header = frame::rail_header(
-            face,
-            Some(s::SETTINGS),
-            name.to_owned(),
-            hint.to_owned(),
-            theme,
-        );
+        let under = self
+            .describing
+            .is_none()
+            .then(|| self.description(group, theme, cx));
+        let header =
+            frame::rail_header_over(face, Some(s::SETTINGS), name.to_owned(), under, theme);
         let mut rail = vec![header.into_any_element()];
+        // The place beside the picture is too narrow to write in.
+        rail.extend(self.describing.as_ref().map(|block| {
+            div()
+                .mb_4()
+                .on_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| {
+                    if event.keystroke.key == "escape" {
+                        cx.stop_propagation();
+                        this.describing = None;
+                        cx.notify();
+                    }
+                }))
+                .child(
+                    DraftInput::new("team-describe", block.state.clone(), TEAM_PURPOSE)
+                        .height(px(72.), px(200.))
+                        .aria_label(DESCRIPTION),
+                )
+                .into_any_element()
+        }));
         rail.extend(Section::ALL.map(|section| {
             frame::rail_item(
                 section.label(),

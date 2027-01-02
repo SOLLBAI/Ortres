@@ -26,6 +26,7 @@ pub enum AvatarSize {
     Md,
     Lg,
     Xl,
+    Xxl,
 }
 
 /// `AgentAvatar`: the chosen emoji or text, else the initials of the name.
@@ -44,7 +45,8 @@ pub fn avatar(
         AvatarSize::Sm => (28., theme.typography.text_3xs, px(14.)),
         AvatarSize::Md => (36., theme.typography.text_2xs, px(16.)),
         AvatarSize::Lg => (44., rems(0.75), px(20.)),
-        AvatarSize::Xl => (72., rems(1.5), px(32.)),
+        AvatarSize::Xl => (56., rems(1.), px(26.)),
+        AvatarSize::Xxl => (72., rems(1.5), px(32.)),
     };
     let circle = div()
         .flex_none()

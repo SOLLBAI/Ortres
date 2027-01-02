@@ -434,8 +434,8 @@ pub static SCREENSHOTS: &[ScreenShot] = &[
         build: crate::screens::agents_add_member,
     },
     ScreenShot {
-        id: "agents-edit-team",
-        build: crate::screens::agents_edit_team,
+        id: "agents-rename-team",
+        build: crate::screens::agents_rename_team,
     },
     ScreenShot {
         id: "agents-member",

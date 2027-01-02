@@ -12,7 +12,7 @@ use super::providers::Provider;
 use super::{iso_now, new_id};
 use crate::screens::agents::fields::strings::{NAME_RESERVED, NAME_TAKEN};
 
-pub const TEAM_NAME_MAX: usize = 80;
+const TEAM_NAME_MAX: usize = 80;
 const MEMBER_ROLE: &str = "Member";
 const MANAGER_ROLE: &str = "Manager";
 /// `WORKFLOW_MAX_ROWS_PER_COLUMN`
@@ -83,6 +83,11 @@ pub enum NameProblem {
     Duplicate,
     /// A deleted team that can still be undone has it.
     Deleted,
+}
+
+/// Cuts a typed name at the length the web app allows.
+pub fn team_name(typed: &str) -> String {
+    typed.chars().take(TEAM_NAME_MAX).collect()
 }
 
 /// `teamNameProblem`

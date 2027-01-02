@@ -6,7 +6,6 @@ pub const AGENT_DETAILS: &str = "Agent Details";
 pub const BACK_TO_TEAM: &str = "Back to team";
 pub const CLOSE_OVERVIEW: &str = "Close overview";
 pub const TEAM_DELETED: &str = "This team was deleted. Undo to restore it.";
-pub const CHANGE_AVATAR: &str = "Change team avatar";
 pub const RENAME_TEAM: &str = "Rename team";
 pub const ADD_AGENT: &str = "Add agent";
 pub const WORKFLOW: &str = "Workflow";
