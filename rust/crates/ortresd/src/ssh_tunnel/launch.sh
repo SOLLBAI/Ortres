@@ -100,6 +100,25 @@ pick_port() {
 wait_ready() {
   "$RUNNER_FILE" __ssh-helper wait-ready "$REMOTE_PORT" "$1" "1000"
 }
+# A newly started server may wait minutes for data migrations before it listens.
+# Keep waiting while it is alive, with a progress note, instead of killing it at
+# one minute; a server that exited is reported right away.
+WAIT_NEW_SERVER_SECONDS=600
+wait_for_new_server() {
+  WAIT_NEW_SECONDS=0
+  while [ "$WAIT_NEW_SECONDS" -lt "$WAIT_NEW_SERVER_SECONDS" ]; do
+    if ! server_running "$REMOTE_PID"; then return 1; fi
+    if wait_ready "1000"; then
+      server_running "$REMOTE_PID" && return 0 || return 1
+    fi
+    if ! server_running "$REMOTE_PID"; then return 1; fi
+    WAIT_NEW_SECONDS=$((WAIT_NEW_SECONDS + 1))
+    if [ $((WAIT_NEW_SECONDS % 15)) -eq 0 ]; then
+      printf 'The remote Ortres server is still starting; waiting for it to finish upgrading.\n' >&2
+    fi
+  done
+  return 1
+}
 wait_for_pid_exit() {
   PID_TO_WAIT="$1"
   WAIT_COUNT=0
@@ -349,15 +368,17 @@ if [ -z "$REMOTE_PORT" ]; then
   else
     rm -f "$STATE_DIR/launcher"
   fi
-  if ! wait_ready "60000"; then
+  if ! wait_for_new_server; then
     printf 'Remote Ortres server did not become ready on 127.0.0.1:%s.\n' "$REMOTE_PORT" >&2
     if [ -s "$LOG_FILE" ]; then
       tail -n 80 "$LOG_FILE" >&2 2>/dev/null || true
     else
       printf 'It wrote nothing to %s, so it exited before producing any output.\n' "$LOG_FILE" >&2
     fi
-    kill "$REMOTE_PID" 2>/dev/null || true
-    wait_for_pid_exit "$REMOTE_PID"
+    if server_running "$REMOTE_PID"; then
+      kill "$REMOTE_PID" 2>/dev/null || true
+      wait_for_pid_exit "$REMOTE_PID"
+    fi
     rm -f "$PID_FILE" "$PORT_FILE" "$MANAGED_FILE"
     exit 1
   fi
