@@ -552,12 +552,42 @@ mod tests {
     }
 
     #[test]
-    fn a_time_out_of_range_has_no_text_and_a_time_below_zero_is_not_waited_for() {
+    fn a_time_below_zero_is_not_waited_for_and_durations_end_at_the_farthest_date() {
         assert_eq!(format_iso_after(1_000, -5_000.0), crate::iso::format(0.0));
         assert_eq!(format_iso_after(1_000, 1.75), crate::iso::format(1_001.0));
-        for millis in [f64::INFINITY, f64::NEG_INFINITY, 1e300] {
-            assert_eq!(format_iso_after(1_000, millis), None);
-        }
+        assert_eq!(format_iso_after(1_000, f64::NAN), None);
+        assert_eq!(
+            format_iso_after(1_000, f64::INFINITY).as_deref(),
+            Some(FAR_FUTURE_ISO)
+        );
+        assert_eq!(
+            format_iso_after(1_000, f64::NEG_INFINITY),
+            crate::iso::format(1_000.0)
+        );
+        assert_eq!(
+            format_iso_after(1_000, 1e300).as_deref(),
+            Some(FAR_FUTURE_ISO)
+        );
+        assert_eq!(
+            format_iso_after(1_000, f64::MAX).as_deref(),
+            Some(FAR_FUTURE_ISO)
+        );
+        assert_eq!(
+            format_iso_after(0, FAR_FUTURE_MS).as_deref(),
+            Some(FAR_FUTURE_ISO)
+        );
+        assert_eq!(
+            format_iso_after(0, FAR_FUTURE_MS - 1.0),
+            Some("9999-12-31T23:59:59.998Z".to_owned())
+        );
+        assert_eq!(
+            format_iso_after(1_000, FAR_FUTURE_MS - 1_000.0).as_deref(),
+            Some(FAR_FUTURE_ISO)
+        );
+        assert_eq!(
+            format_iso_after(0, FAR_FUTURE_MS + 1.0).as_deref(),
+            Some(FAR_FUTURE_ISO)
+        );
         assert_eq!(wait_of(-5.0), Duration::ZERO);
         assert_eq!(wait_of(1_500.0), Duration::from_millis(1_500));
         assert_eq!(wait_of(f64::INFINITY), Duration::MAX);
