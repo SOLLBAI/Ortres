@@ -32,6 +32,34 @@ pub trait ThreadManagementOrchestrator: Send + Sync + 'static {
         filter: ProjectionRecordFilter,
     ) -> Answer<'a, ThreadRecords>;
 
+    /// Which of these threads, or their descendants, have running or queued work.
+    /// `listChildrenWithActiveWork`: one query where the orchestrator can answer it.
+    fn list_children_with_active_work<'a>(
+        &'a self,
+        thread_ids: &'a [String],
+    ) -> Answer<'a, Vec<String>> {
+        Box::pin(async move {
+            let mut active = Vec::new();
+            for thread_id in thread_ids {
+                let child = self
+                    .get_thread_records(
+                        thread_id,
+                        &[
+                            ProjectionRecordField::Runs,
+                            ProjectionRecordField::Subagents,
+                            ProjectionRecordField::TurnItems,
+                        ],
+                        ProjectionRecordFilter::default(),
+                    )
+                    .await?;
+                if super::delegated_tasks::records_have_active_work(&child) {
+                    active.push(thread_id.clone());
+                }
+            }
+            Ok(active)
+        })
+    }
+
     fn get_thread_event_sequence<'a>(&'a self, thread_id: &'a str) -> Answer<'a, f64>;
 
     fn get_thread_shell<'a>(&'a self, thread_id: &'a str) -> Answer<'a, Option<Value>>;
@@ -70,6 +98,13 @@ impl ThreadManagementOrchestrator for OrchestratorV2 {
         filter: ProjectionRecordFilter,
     ) -> Answer<'a, ThreadRecords> {
         Box::pin(Self::get_thread_records(self, thread_id, fields, filter))
+    }
+
+    fn list_children_with_active_work<'a>(
+        &'a self,
+        thread_ids: &'a [String],
+    ) -> Answer<'a, Vec<String>> {
+        Box::pin(Self::list_children_with_active_work(self, thread_ids))
     }
 
     fn get_thread_event_sequence<'a>(&'a self, thread_id: &'a str) -> Answer<'a, f64> {
