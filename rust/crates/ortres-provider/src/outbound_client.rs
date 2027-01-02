@@ -4,7 +4,8 @@
 //! from [`trusting`].
 
 use std::ffi::OsStr;
-use std::sync::{Arc, LazyLock, Once, PoisonError, RwLock};
+use std::sync::{Arc, LazyLock, Once, OnceLock, PoisonError, RwLock};
+use std::time::{SystemTime, UNIX_EPOCH};
 
 use ortres_shared::outbound_proxy::{
     environment_proxy, node_uses_environment_proxy, proxy_unless_this_machine,
@@ -86,6 +87,150 @@ fn are_usable(roots: &[reqwest::Certificate]) -> bool {
         .is_ok()
 }
 
+type SystemLoader = fn() -> Vec<Vec<u8>>;
+
+static SYSTEM_LOADER: OnceLock<SystemLoader> = OnceLock::new();
+
+/// Lets tests provide the operating system's certificate store instead of reading it.
+pub fn trust_system_certificates(load: SystemLoader) {
+    let _ = SYSTEM_LOADER.set(load);
+}
+
+static SYSTEM_ROOTS: LazyLock<Arc<[reqwest::Certificate]>> = LazyLock::new(|| {
+    let ders = match SYSTEM_LOADER.get() {
+        Some(load) => load(),
+        None => rustls_native_certs::load_native_certs()
+            .certs
+            .into_iter()
+            .map(|certificate| certificate.as_ref().to_vec())
+            .collect(),
+    };
+    let now = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |since| since.as_secs() as i64);
+    let parsed: Vec<_> = ders
+        .into_iter()
+        .filter(|der| !is_expired_or_unreadable(der, now))
+        .filter_map(|der| reqwest::Certificate::from_der(&der).ok())
+        .collect();
+    let roots = if are_usable(&parsed) {
+        parsed
+    } else {
+        parsed
+            .into_iter()
+            .filter(|root| are_usable(std::slice::from_ref(root)))
+            .collect()
+    };
+    roots.into()
+});
+
+/// Roots the operating system trusts, without expired or unusable entries.
+pub fn system_certificates() -> Arc<[reqwest::Certificate]> {
+    Arc::clone(&SYSTEM_ROOTS)
+}
+
+fn is_expired_or_unreadable(der: &[u8], now: i64) -> bool {
+    not_after(der).is_none_or(|expires| expires <= now)
+}
+
+type DerElement<'a> = (u8, &'a [u8], &'a [u8], &'a [u8]);
+
+fn der_element(input: &[u8]) -> Option<DerElement<'_>> {
+    let (&tag, rest) = input.split_first()?;
+    let (&first, rest) = rest.split_first()?;
+    let (length, rest) = if first < 0x80 {
+        (usize::from(first), rest)
+    } else {
+        let count = usize::from(first & 0x7f);
+        if count == 0 || count > 4 || rest.len() < count {
+            return None;
+        }
+        let (bytes, rest) = rest.split_at(count);
+        let length = bytes
+            .iter()
+            .fold(0usize, |length, byte| (length << 8) | usize::from(*byte));
+        if length < 0x80 || bytes[0] == 0 {
+            return None;
+        }
+        (length, rest)
+    };
+    let (content, after) = rest
+        .get(..length)
+        .map(|content| (content, &rest[length..]))?;
+    Some((tag, content, &input[..input.len() - after.len()], after))
+}
+
+fn der_expect(input: &[u8], tag: u8) -> Option<(&[u8], &[u8], &[u8])> {
+    let (found, content, whole, rest) = der_element(input)?;
+    (found == tag).then_some((content, whole, rest))
+}
+
+fn not_after(der: &[u8]) -> Option<i64> {
+    let (certificate, _, trailing) = der_expect(der, 0x30)?;
+    if !trailing.is_empty() {
+        return None;
+    }
+    let (mut fields, _, rest) = der_expect(certificate, 0x30)?;
+    let (_, _, rest) = der_expect(rest, 0x30)?;
+    let (_, _, rest) = der_expect(rest, 0x03)?;
+    if let Some((_, _, rest)) = der_expect(fields, 0xa0) {
+        fields = rest;
+    }
+    let (_, _, rest) = der_expect(fields, 0x02)?;
+    let (_, _, rest) = der_expect(rest, 0x30)?;
+    let (_, _, rest) = der_expect(rest, 0x30)?;
+    let (validity, _, _) = der_expect(rest, 0x30)?;
+    let (_, _, _, validity_rest) = der_element(validity)?;
+    let (_, _, _, validity_rest) = der_element(validity_rest)?;
+    let (tag, not_after, _, _) = der_element(validity_rest)?;
+    parse_time(tag, not_after)
+}
+
+fn parse_time(tag: u8, bytes: &[u8]) -> Option<i64> {
+    let text = std::str::from_utf8(bytes).ok()?;
+    let (year, rest) = match (tag, text.len()) {
+        (0x17, 13) if text.ends_with('Z') => {
+            let year: i64 = text.get(..2)?.parse().ok()?;
+            (
+                if year < 50 { 2000 + year } else { 1900 + year },
+                &text[2..12],
+            )
+        }
+        (0x18, 15) if text.ends_with('Z') => {
+            let year: i64 = text.get(..4)?.parse().ok()?;
+            (year, &text[4..14])
+        }
+        _ => return None,
+    };
+    if !rest.bytes().all(|byte| byte.is_ascii_digit()) {
+        return None;
+    }
+    let month: i64 = rest.get(..2)?.parse().ok()?;
+    let day: i64 = rest.get(2..4)?.parse().ok()?;
+    let hour: i64 = rest.get(4..6)?.parse().ok()?;
+    let minute: i64 = rest.get(6..8)?.parse().ok()?;
+    let second: i64 = rest.get(8..10)?.parse().ok()?;
+    if !(1..=12).contains(&month)
+        || !(1..=31).contains(&day)
+        || hour > 23
+        || minute > 59
+        || second > 60
+    {
+        return None;
+    }
+    Some(days_from_civil(year, month, day) * 86_400 + hour * 3_600 + minute * 60 + second)
+}
+
+fn days_from_civil(year: i64, month: i64, day: i64) -> i64 {
+    let year = year - i64::from(month <= 2);
+    let era = if year >= 0 { year } else { year - 399 } / 400;
+    let year_of_era = year - era * 400;
+    let shifted_month = month + if month > 2 { -3 } else { 9 };
+    let day_of_year = (153 * shifted_month + 2) / 5 + day - 1;
+    let day_of_era = year_of_era * 365 + year_of_era / 4 - year_of_era / 100 + day_of_year;
+    era * 146_097 + day_of_era - 719_468
+}
+
 fn with_roots(
     builder: reqwest::ClientBuilder,
     roots: &[reqwest::Certificate],
@@ -130,7 +275,7 @@ pub fn trusting(builder: reqwest::ClientBuilder) -> reqwest::ClientBuilder {
             eprintln!("Warning: {STILL_CHECKED}");
         }
     });
-    with_roots(builder, &extra().roots)
+    with_roots(with_roots(builder, &extra().roots), &system_certificates())
 }
 
 /// `proxy` is asked for every address a client connects to, also those it is redirected to.

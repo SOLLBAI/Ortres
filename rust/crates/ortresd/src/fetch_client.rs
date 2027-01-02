@@ -589,6 +589,91 @@ mod tests {
         }
     }
 
+    const SYSTEM_SERVER: &str = "ORTRES_SYSTEM_SERVER";
+    const SYSTEM_CERTS: &str = "ORTRES_SYSTEM_CERTS";
+
+    fn load_system_certs() -> Vec<Vec<u8>> {
+        use tokio_rustls::rustls::pki_types::pem::PemObject as _;
+        let paths = std::env::var(SYSTEM_CERTS).unwrap_or_default();
+        paths
+            .split(';')
+            .filter_map(|path| std::fs::read_to_string(path).ok())
+            .flat_map(|pem| {
+                CertificateDer::pem_slice_iter(pem.as_bytes())
+                    .filter_map(Result::ok)
+                    .map(|certificate| certificate.to_vec())
+                    .collect::<Vec<_>>()
+            })
+            .collect()
+    }
+
+    #[tokio::test]
+    async fn trusts_a_system_store_root_and_skips_an_expired_one() {
+        if let Ok(url) = std::env::var(SYSTEM_SERVER) {
+            ortres_provider::outbound_client::trust_system_certificates(load_system_certs);
+            assert_eq!(
+                ortres_provider::outbound_client::system_certificates().len(),
+                1
+            );
+            let answer = ortres_provider::outbound_client::client()
+                .get(&url)
+                .send()
+                .await
+                .unwrap();
+            assert_eq!(answer.status(), 200);
+            assert_eq!(get(&fetch_client(), &url).await, Ok(200));
+            return;
+        }
+
+        let authority = certificate("authority", None, true, LATER);
+        let expired = {
+            let signed = sign_with_key(
+                &SignX509CertificateInput {
+                    subject_common_name: "authority",
+                    issuer_common_name: "authority",
+                    subject_spki_der: &authority.spki,
+                    issuer_public_key_spki_der: &authority.spki,
+                    not_before: "2020-01-01T00:00:00Z".parse().unwrap(),
+                    not_after: "2021-01-01T00:00:00Z".parse().unwrap(),
+                    is_ca: true,
+                    extended_key_usages: None,
+                    sans: None,
+                },
+                &PrivateKey::from_pem(&authority.key).ok().unwrap(),
+            )
+            .unwrap();
+            signed.pem
+        };
+        let url = serve(&certificate("localhost", Some(&authority), false, LATER)).await;
+        let folder = tempfile::tempdir().unwrap();
+        let valid_file = folder.path().join("valid.pem");
+        std::fs::write(&valid_file, &authority.pem).unwrap();
+        let expired_file = folder.path().join("expired.pem");
+        std::fs::write(&expired_file, &expired).unwrap();
+        let cases = [
+            valid_file.display().to_string(),
+            format!("{};{}", expired_file.display(), valid_file.display()),
+        ];
+        for certs in cases {
+            let (_, module) = module_path!().split_once("::").unwrap();
+            let name = format!("{module}::trusts_a_system_store_root_and_skips_an_expired_one");
+            let second = tokio::process::Command::new(std::env::current_exe().unwrap())
+                .args(["--exact", &name, "--nocapture"])
+                .env(SYSTEM_SERVER, &url)
+                .env(SYSTEM_CERTS, certs)
+                .env_remove("NODE_EXTRA_CA_CERTS")
+                .output()
+                .await
+                .unwrap();
+            let output = String::from_utf8_lossy(&second.stdout);
+            assert!(
+                second.status.success() && output.contains("1 passed"),
+                "{output}{}",
+                String::from_utf8_lossy(&second.stderr)
+            );
+        }
+    }
+
     #[tokio::test]
     async fn names_node_s_code_and_refuses_what_fetch_refuses() {
         let closed = TcpListener::bind("127.0.0.1:0").await.unwrap();
