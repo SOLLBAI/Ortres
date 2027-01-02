@@ -1019,9 +1019,11 @@ pub fn settle_request(state: &mut State, input: &Settle, stamp: &mut Stamp) -> b
     told.stopped = told_of_stop.map(|agent| (agent.id.clone(), stopped_reply));
     let no_report = input.failure.is_some_and(RunFailure::is_no_report) && take_over.is_none();
     // A reply that only handed the work on is not an answer yet; the asker hears the real one.
+    // When a loop link refused a hand-off, the manager decides instead of waking the asker.
     let heard = (input.succeeded || no_report)
         && assigned.is_empty()
         && !chose_manager
+        && !handouts.wake_manager
         && (!silent || !reports.is_empty());
     told.report = reports_to.filter(|_| heard).map(|id| {
         let message = reports.last().copied().or(final_message.as_ref());
