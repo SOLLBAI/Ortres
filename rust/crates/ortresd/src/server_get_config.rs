@@ -201,6 +201,7 @@ pub async fn load(
         "secretProviderSettings": true,
         "secretReferences": true,
         "secretRequestReferences": true,
+        "pastedSecretFiles": true,
         "featureFlags": {
             "secretProviders": flags.0.secret_providers,
             "tanstackSource": flags.0.tanstack_source,

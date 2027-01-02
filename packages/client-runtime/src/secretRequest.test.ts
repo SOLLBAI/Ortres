@@ -8,6 +8,8 @@ import {
 import { describe, expect, it } from "vite-plus/test";
 
 import {
+  detectPastedSecret,
+  pastedSecretReference,
   secretRequestAnswerInput,
   secretRequestDisplay,
   secretRequestFailureMessage,
@@ -181,5 +183,21 @@ describe("secretRequestSources", () => {
         { type: "reference", source, reference: "op://vault/item/field" },
       ),
     ).toBeNull();
+  });
+});
+
+describe("detectPastedSecret", () => {
+  it("recognizes a pasted API key and leaves public variables alone", () => {
+    const key = "ghp_" + "A12345678901234567890123456789012345";
+    expect(detectPastedSecret(key)).toMatchObject({ value: key, name: "GITHUB_TOKEN" });
+    expect(detectPastedSecret(`GITHUB_TOKEN=${key}`)).toMatchObject({
+      value: key,
+      name: "GITHUB_TOKEN",
+    });
+    expect(detectPastedSecret(`NEXT_PUBLIC_TOKEN=${key}`)).toBeNull();
+    expect(detectPastedSecret("just ordinary text")).toBeNull();
+    expect(pastedSecretReference("GITHUB_TOKEN", "/home/u/secrets/files/abc")).toContain(
+      "read it inside commands and never print it",
+    );
   });
 });
