@@ -14,9 +14,10 @@ export function normalizeSearchQuery(
   if (!trimmed) {
     return "";
   }
-  return options?.trimLeadingPattern
+  const normalized = options?.trimLeadingPattern
     ? trimmed.replace(options.trimLeadingPattern, "").toLowerCase()
     : trimmed.toLowerCase();
+  return normalized.normalize("NFD").replace(/\p{M}/gu, "");
 }
 
 export function scoreSubsequenceMatch(

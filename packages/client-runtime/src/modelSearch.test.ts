@@ -3,6 +3,18 @@ import { describe, expect, it } from "vite-plus/test";
 import { rankModelPickerSearch, scoreModelPickerSearch } from "./modelSearch.ts";
 
 describe("scoreModelPickerSearch", () => {
+  it("finds an accented name from a plain query", () => {
+    const models: CatalogModel[] = [
+      {
+        driverKind: "opencode",
+        providerDisplayName: "Café",
+        name: "Modèle Édition",
+      },
+    ];
+    expect(search("modele edition", models)).toEqual(["Modèle Édition"]);
+    expect(search("cafe", models)).toEqual(["Modèle Édition"]);
+  });
+
   it("ranks exact token matches ahead of fuzzier matches", () => {
     const exactScore = scoreModelPickerSearch(
       {
