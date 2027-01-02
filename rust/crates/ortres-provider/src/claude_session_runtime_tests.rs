@@ -2296,6 +2296,125 @@ fn child_reply(tool_use_id: &str, text: &str) -> Value {
     })
 }
 
+fn task_progress(task_id: &str, tool_use_id: &str, description: &str) -> Value {
+    json!({
+        "type": "system",
+        "subtype": "task_progress",
+        "uuid": format!("progress-{task_id}-{description}"),
+        "task_id": task_id,
+        "tool_use_id": tool_use_id,
+        "description": description
+    })
+}
+
+#[test]
+fn a_nested_subagent_lists_its_progress_steps_until_it_streams_messages() {
+    let mut runtime = started(1);
+    runtime.handle_message(&agent_launch("toolu_outer"));
+    runtime.handle_message(&task_started("outer", "toolu_outer"));
+    let outer_child =
+        of_type(&event_values(&mut runtime), "subagent.updated")[0]["subagent"]["childThreadId"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+    runtime.handle_message(&task_progress(
+        "outer",
+        "toolu_outer",
+        "Running Read the brief",
+    ));
+
+    // A nested Agent call launched by the outer subagent.
+    let nested_launch = json!({
+        "type": "assistant",
+        "uuid": "launch-toolu_nested",
+        "parent_tool_use_id": "toolu_outer",
+        "message": {
+            "id": "msg-root",
+            "model": "claude-sonnet-4-6",
+            "content": [{
+                "type": "tool_use", "id": "toolu_nested", "name": "Agent",
+                "input": { "description": "Nested", "prompt": "Look deeper" }
+            }]
+        }
+    });
+    runtime.handle_message(&nested_launch);
+    let mut nested_started = task_started("nested", "toolu_nested");
+    nested_started["spawn_depth"] = json!(2);
+    runtime.handle_message(&nested_started);
+    let events = event_values(&mut runtime);
+    let nested_child =
+        of_type(&events, "subagent.updated").last().unwrap()["subagent"]["childThreadId"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+    assert_ne!(nested_child, outer_child);
+
+    runtime.handle_message(&task_progress(
+        "nested",
+        "toolu_nested",
+        "Running Read the plan",
+    ));
+    runtime.handle_message(&task_progress(
+        "nested",
+        "toolu_nested",
+        "Running Read the plan",
+    ));
+    runtime.handle_message(&task_progress(
+        "nested",
+        "toolu_nested",
+        "Running Grep for handler",
+    ));
+    let events = event_values(&mut runtime);
+    let latest = |events: &[Value]| {
+        let mut titles: Vec<(String, String)> = Vec::new();
+        for event in events {
+            let item = &event["turnItem"];
+            if event["type"] != "turn_item.updated" || item["threadId"] != nested_child.as_str() {
+                continue;
+            }
+            let Some(title) = item["title"].as_str() else {
+                continue;
+            };
+            let status = item["status"].as_str().unwrap_or_default().to_owned();
+            if let Some(existing) = titles.iter_mut().find(|(known, _)| known == title) {
+                existing.1 = status;
+            } else {
+                titles.push((title.to_owned(), status));
+            }
+        }
+        titles
+    };
+    assert_eq!(
+        latest(&events),
+        [
+            ("Running Read the plan".to_owned(), "completed".to_owned()),
+            ("Running Grep for handler".to_owned(), "running".to_owned()),
+        ]
+    );
+    // The outer (not nested) subagent does not get progress steps of its own.
+    assert!(
+        of_type(&events, "turn_item.updated")
+            .iter()
+            .all(|event| event["turnItem"]["threadId"] != outer_child.as_str())
+    );
+
+    runtime.handle_message(&child_reply("toolu_nested", "Found the handler"));
+    runtime.handle_message(&task_progress(
+        "nested",
+        "toolu_nested",
+        "Running Bash tests",
+    ));
+    let events = event_values(&mut runtime);
+    let steps = latest(&events);
+    assert_eq!(
+        steps,
+        [(
+            "Running Grep for handler".to_owned(),
+            "completed".to_owned()
+        )]
+    );
+}
+
 fn of_type<'a>(events: &'a [Value], kind: &str) -> Vec<&'a Value> {
     events
         .iter()
