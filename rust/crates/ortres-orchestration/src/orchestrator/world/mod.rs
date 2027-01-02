@@ -200,6 +200,7 @@ impl World {
             server_settings: settings.clone(),
             managed_policy,
             task_folder_store: task_folders.clone(),
+            is_managed_worktree_path: Arc::new(|_| Box::pin(async { false })),
             continuation_requests: continuations.clone(),
             output_schemas: options.output_schemas,
             change_request_hosts: options.change_request_hosts,

@@ -148,6 +148,17 @@ pub struct RollbackTaskFolder {
     pub record: Value,
 }
 
+/// The folder T3 allocated for a thread: a task folder's project checkout sits below its root.
+pub fn managed_restore_root(worktree_path: &str, task_folder: Option<&Value>) -> String {
+    let Some(folder) = task_folder else {
+        return worktree_path.to_owned();
+    };
+    if folder["projectPath"].as_str() != Some(worktree_path) {
+        return worktree_path.to_owned();
+    }
+    folder["root"].as_str().unwrap_or(worktree_path).to_owned()
+}
+
 /// One entry of `checkpoints.restore`'s `targets`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RestoreTarget {
@@ -182,6 +193,12 @@ pub trait RollbackSteps: RestoreSafetyStores + Sync {
         &self,
         worktree_path: &str,
     ) -> impl Future<Output = Result<Option<RollbackTaskFolder>, Self::Error>> + Send;
+    /// Whether [`managed_restore_root`] lives under T3's managed worktrees directory.
+    fn is_managed_restore_worktree(
+        &self,
+        worktree_path: &str,
+        task_folder: Option<&RollbackTaskFolder>,
+    ) -> impl Future<Output = Result<bool, Self::Error>> + Send;
     /// Refuses with `ProviderTurnUnavailable` when the target's provider turn is gone.
     fn rollback_target(
         &self,
@@ -312,11 +329,20 @@ async fn run<S: RollbackSteps>(
         let repository_worktree_paths = task_folder
             .as_ref()
             .map_or(&[][..], |folder| &folder.repository_worktree_paths);
+        let managed_worktree = match worktree_path {
+            Some(worktree_path) => {
+                steps
+                    .is_managed_restore_worktree(worktree_path, task_folder.as_ref())
+                    .await?
+            }
+            None => false,
+        };
         let isolated = is_checkpoint_restore_isolated(
             &input.thread_id,
             worktree_path,
             &scope.cwd,
             repository_worktree_paths,
+            managed_worktree,
             steps,
         )
         .await?;

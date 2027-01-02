@@ -34,7 +34,7 @@ use super::{
     CheckpointRollbackExecutionError, ROLLBACK_FAILED_MESSAGE, RepositoryRestore, RestoreTarget,
     RollbackCheckpoint, RollbackContext, RollbackFailureReason, RollbackInput,
     RollbackProviderThread, RollbackScope, RollbackSteps, RollbackTaskFolder, RollbackThread,
-    StepError, execute,
+    StepError, execute, managed_restore_root,
 };
 use crate::checkpoint_restore_safety::{
     CheckpointContext, ProviderSession, RestoreSafetyStores, ShellSnapshot, ThreadRecords,
@@ -524,7 +524,21 @@ impl RollbackServices {
             return Ok(false);
         };
         let worktree_path = context.thread.worktree_path.as_deref();
-        is_checkpoint_restore_isolated(&input.thread_id, worktree_path, &scope.cwd, &[], self).await
+        let managed_worktree = match worktree_path {
+            Some(worktree_path) => {
+                (self.is_managed_worktree_path)(worktree_path.to_owned()).await?
+            }
+            None => false,
+        };
+        is_checkpoint_restore_isolated(
+            &input.thread_id,
+            worktree_path,
+            &scope.cwd,
+            &[],
+            managed_worktree,
+            self,
+        )
+        .await
     }
 
     async fn recreate(
@@ -782,6 +796,15 @@ impl RollbackSteps for RollbackServices {
             .find(worktree_path.to_owned())
             .await
             .map_err(RollbackCause::Service)
+    }
+
+    async fn is_managed_restore_worktree(
+        &self,
+        worktree_path: &str,
+        task_folder: Option<&RollbackTaskFolder>,
+    ) -> Result<bool, RollbackCause> {
+        let root = managed_restore_root(worktree_path, task_folder.map(|folder| &folder.record));
+        Ok((self.is_managed_worktree_path)(root).await)
     }
 
     async fn rollback_target(

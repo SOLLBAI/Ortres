@@ -1,7 +1,7 @@
 //! `layerTest`, with a provider that never runs.
 
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-use std::sync::{Mutex, PoisonError};
+use std::sync::{Arc, Mutex, PoisonError};
 
 use futures::FutureExt;
 use futures::future::ready;
@@ -245,6 +245,7 @@ impl World {
             server_settings: nothing.clone(),
             managed_policy: None,
             task_folder_store: nothing.clone(),
+            is_managed_worktree_path: Arc::new(|_| Box::pin(async { false })),
             continuation_requests: server_provider_continuation_requests::layer(),
             output_schemas: nothing,
             change_request_hosts: Arc::new(NoHosts),
