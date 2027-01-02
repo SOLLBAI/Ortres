@@ -65,6 +65,7 @@ use crate::screens::thread::composer::state::kept_place;
 use crate::screens::thread::page::{Layout, ThreadEvent, ThreadPage, thread_of};
 use crate::screens::thread::{draft_id, voice};
 use crate::screens::usage::UsageScreen;
+use crate::theme::wordmark::Splash;
 use crate::theme::{Theme, wordmark};
 use crate::ui::{Button, ButtonSize, ButtonVariant, Empty, IconButton};
 
@@ -107,6 +108,7 @@ pub struct Shell {
     first_start: Option<Entity<sidebar::SidebarView>>,
     _appearance: Subscription,
     _own_server: Subscription,
+    splash: Option<Entity<Splash>>,
     _notifications: [Subscription; 2],
     /// Provider updates, at the foot of the sidebar.
     updates: Entity<updates::Updates>,
@@ -380,6 +382,7 @@ impl Shell {
             first_start: None,
             _appearance: appearance,
             _own_server: own_server,
+            splash: None,
             _notifications: notifications,
             updates,
             account,
@@ -1921,14 +1924,25 @@ impl Render for Shell {
         }
         self.viewport_width = window.viewport_size().width;
         let waiting = own_server::waiting(cx);
-        let starting = matches!(&waiting, Some(Waiting::Starting(_)));
+        let starting = matches!(&waiting, Some(Waiting::Starting));
+        if !starting {
+            self.splash = None;
+        }
         let recovery = waiting
             .is_none()
             .then(|| crate::screens::welcome::recovery(&theme, cx))
             .flatten();
         let shell_less = shell_less && waiting.is_none();
         let (content, sheet) = if let Some(waiting) = waiting {
-            (render_waiting(waiting, &theme, cx), None)
+            let content = match waiting {
+                Waiting::Starting => self
+                    .splash
+                    .get_or_insert_with(|| cx.new(Splash::new))
+                    .clone()
+                    .into_any_element(),
+                Waiting::Failed(reason) => render_start_failure(reason, &theme),
+            };
+            (content, None)
         } else if shell_less {
             let page = match registry::screen_for_route(&route) {
                 Some(spec) => (spec.render)(self, window, cx),
@@ -2056,37 +2070,17 @@ pub fn render_placeholder(
     shell.render_placeholder_view(window, cx)
 }
 
-/// The app's own server is not there yet, or could not start.
-fn render_waiting(waiting: Waiting, theme: &Theme, cx: &App) -> AnyElement {
-    let content = match waiting {
-        Waiting::Starting(message) => v_flex()
-            .w_full()
-            .items_center()
-            .gap_5()
-            .px_6()
-            .child(wordmark::mark().size(px(168.)))
-            .child(wordmark::wordmark(cx))
-            .child(
-                div()
-                    .w_full()
-                    .max_w(px(640.))
-                    .text_center()
-                    .text_sm()
-                    .text_color(theme.colors.muted_foreground)
-                    .child(message),
-            )
-            .into_any_element(),
-        Waiting::Failed(reason) => Empty::new("own-server")
-            .title(own_server::FAILED)
-            .description(reason)
-            .action(
-                Button::new("own-server-retry")
-                    .label(own_server::RETRY)
-                    .size(ButtonSize::Sm)
-                    .on_click(|_, _, cx| own_server::retry(cx)),
-            )
-            .into_any_element(),
-    };
+/// The app's own server could not start.
+fn render_start_failure(reason: SharedString, theme: &Theme) -> AnyElement {
+    let content = Empty::new("own-server")
+        .title(own_server::FAILED)
+        .description(reason)
+        .action(
+            Button::new("own-server-retry")
+                .label(own_server::RETRY)
+                .size(ButtonSize::Sm)
+                .on_click(|_, _, cx| own_server::retry(cx)),
+        );
     v_flex()
         .flex_1()
         .min_h_0()

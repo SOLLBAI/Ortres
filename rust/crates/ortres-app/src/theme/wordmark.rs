@@ -1,5 +1,9 @@
 //! The "ORTRES" wordmark above the box of a new thread, from `ortresWordmarkSvg`.
 
+mod splash;
+
+pub(crate) use splash::Splash;
+
 use std::sync::{Arc, LazyLock};
 
 use gpui_kit::*;
@@ -57,6 +61,10 @@ static DARK: LazyLock<Arc<Image>> = LazyLock::new(|| draw(&CHROME));
 static LIGHT: LazyLock<Arc<Image>> = LazyLock::new(|| draw(&GRAPHITE));
 
 fn draw(tone: &Tone) -> Arc<Image> {
+    draw_with_shine(tone, None)
+}
+
+fn draw_with_shine(tone: &Tone, center: Option<f32>) -> Arc<Image> {
     let gradient = |id: &str, stops: &[(&str, &str)]| {
         let stops = stops
             .iter()
@@ -69,8 +77,19 @@ fn draw(tone: &Tone) -> Arc<Image> {
     let (silver, accent) = (gradient("s", tone.silver), gradient("a", tone.accent));
     let (bevel, slit, glow) = (tone.bevel, tone.slit, tone.glow);
     let (width, height) = SIZE;
+    let (shine_gradient, shine) = center.map_or_else(
+        || (String::new(), String::new()),
+        |x| {
+            let start = x - 125.;
+            let end = x + 125.;
+            (
+                format!(r##"<linearGradient id="shine" x1="{start}" y1="0" x2="{end}" y2="0" gradientUnits="userSpaceOnUse"><stop offset="0" stop-color="#bf9bff" stop-opacity="0"/><stop offset=".28" stop-color="#bf9bff" stop-opacity=".36"/><stop offset=".5" stop-color="#fff" stop-opacity=".95"/><stop offset=".72" stop-color="#bf9bff" stop-opacity=".36"/><stop offset="1" stop-color="#bf9bff" stop-opacity="0"/></linearGradient>"##),
+                format!(r#"<path d="{SILVER} {ACCENT}" stroke="url(#shine)" stroke-width="20"/>"#),
+            )
+        },
+    );
     let svg = format!(
-        r##"<svg xmlns="http://www.w3.org/2000/svg" width="{width}" height="{height}" viewBox="-24 -24 {width} {height}"><defs>{silver}{accent}<clipPath id="c"><rect x="-10" y="0" width="1000" height="100"/></clipPath><clipPath id="b"><rect x="-10" y="-1.5" width="1000" height="103"/></clipPath><filter id="g" x="-10%" y="-60%" width="120%" height="220%"><feGaussianBlur stdDeviation="9"/></filter></defs><g filter="url(#g)"><path d="{SILVER} {ACCENT}" fill="none" stroke="#8b5cf6" stroke-opacity="{glow}" stroke-width="26" clip-path="url(#c)"/></g><path d="{SILVER} {ACCENT}" fill="none" clip-path="url(#b)" stroke="{bevel}" stroke-width="23"/><g clip-path="url(#c)" fill="none"><path d="{SILVER}" stroke="url(#s)" stroke-width="20"/><path d="{ACCENT}" stroke="url(#a)" stroke-width="20"/><path d="M415 24V100" stroke="{slit}" stroke-width="2.2"/></g></svg>"##
+        r##"<svg xmlns="http://www.w3.org/2000/svg" width="{width}" height="{height}" viewBox="-24 -24 {width} {height}"><defs>{silver}{accent}{shine_gradient}<clipPath id="c"><rect x="-10" y="0" width="1000" height="100"/></clipPath><clipPath id="b"><rect x="-10" y="-1.5" width="1000" height="103"/></clipPath><filter id="g" x="-10%" y="-60%" width="120%" height="220%"><feGaussianBlur stdDeviation="9"/></filter></defs><g filter="url(#g)"><path d="{SILVER} {ACCENT}" fill="none" stroke="#8b5cf6" stroke-opacity="{glow}" stroke-width="26" clip-path="url(#c)"/></g><path d="{SILVER} {ACCENT}" fill="none" clip-path="url(#b)" stroke="{bevel}" stroke-width="23"/><g clip-path="url(#c)" fill="none"><path d="{SILVER}" stroke="url(#s)" stroke-width="20"/><path d="{ACCENT}" stroke="url(#a)" stroke-width="20"/>{shine}<path d="M415 24V100" stroke="{slit}" stroke-width="2.2"/></g></svg>"##
     );
     Arc::new(Image::from_bytes(ImageFormat::Svg, svg.into_bytes()))
 }
@@ -83,10 +102,14 @@ static LIGHT_FLAT: LazyLock<Arc<Image>> = LazyLock::new(|| {
     })
 });
 
+const MARK_SVG: &str = include_str!("../../assets/ortres-mark.svg");
+
 /// The mark of the sidebar's head, from `assets/brand/ortres-mark.svg`.
 static MARK: LazyLock<Arc<Image>> = LazyLock::new(|| {
-    let svg = include_bytes!("../../assets/ortres-mark.svg");
-    Arc::new(Image::from_bytes(ImageFormat::Svg, svg.to_vec()))
+    Arc::new(Image::from_bytes(
+        ImageFormat::Svg,
+        MARK_SVG.as_bytes().to_vec(),
+    ))
 });
 
 pub fn mark() -> Img {
@@ -107,7 +130,11 @@ pub fn wordmark(cx: &App) -> Img {
         Appearance::Light => &LIGHT,
         Appearance::Dark => &DARK,
     };
-    img(Arc::clone(image))
+    wordmark_size(img(Arc::clone(image)))
+}
+
+fn wordmark_size(image: Img) -> Img {
+    image
         .w(relative(0.88))
         .max_w(px(640.))
         .aspect_ratio(SIZE.0 / SIZE.1)
