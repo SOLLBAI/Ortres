@@ -290,6 +290,117 @@ fn a_comment_on_a_line_goes_to_the_message_box(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn selecting_diff_rows_copies_code_without_markers(cx: &mut TestAppContext) {
+    cx.update(|cx| {
+        gpui_kit::init(cx);
+        apply_to_gpui_kit(&Theme::light(), cx);
+    });
+    let patch = "diff --git a/a.rs b/a.rs\n--- a/a.rs\n+++ b/a.rs\n@@ -1,3 +1,4 @@\n one\n-two\n+two changed\n+three\n four\n";
+    let document = Arc::new(diff::patch::Document::read(vec![
+        diff::patch::tests::section(patch),
+    ]));
+    let options = diff::view::DiffOptions {
+        split: false,
+        wrap: true,
+        hide_tests: false,
+        collapsed: false,
+    };
+    let window = cx.add_window(|_, cx| diff::view::DiffView::new(options, cx));
+    let view = window.root(cx).unwrap();
+    view.update(cx, |view, cx| view.set_document(document, cx));
+    let draw = |cx: &mut TestAppContext| {
+        cx.run_until_parked();
+        cx.update_window(window.into(), |_, window, cx| window.render_frame(cx))
+            .unwrap();
+    };
+    draw(cx);
+    let bounds = |row, cx: &TestAppContext| {
+        view.read_with(cx, |view, _| {
+            view.row_bounds(row).expect("the row is drawn")
+        })
+    };
+    let first = bounds(1, cx);
+    let last = bounds(4, cx);
+    let from = first.center();
+    let to = last.center();
+    let mut at = gpui_kit::VisualTestContext::from_window(window.into(), cx);
+    at.simulate_mouse_down(from, gpui_kit::MouseButton::Left, gpui_kit::Modifiers::default());
+    at.simulate_mouse_move(to, gpui_kit::MouseButton::Left, gpui_kit::Modifiers::default());
+    at.simulate_mouse_up(to, gpui_kit::MouseButton::Left, gpui_kit::Modifiers::default());
+    draw(cx);
+    let copy = if cfg!(target_os = "macos") {
+        "cmd-c"
+    } else {
+        "ctrl-c"
+    };
+    cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string(String::new()));
+    cx.simulate_keystrokes(window.into(), copy);
+    let selected = cx.read_from_clipboard().and_then(|item| item.text());
+    assert_eq!(selected.as_deref(), Some("one\ntwo\ntwo changed\nthree"));
+}
+
+#[gpui_kit::test]
+fn selecting_diff_rows_keeps_them_after_scrolling_away(cx: &mut TestAppContext) {
+    cx.update(|cx| {
+        gpui_kit::init(cx);
+        apply_to_gpui_kit(&Theme::light(), cx);
+    });
+    let added: String = (0..200).map(|line| format!("+line {line}\n")).collect();
+    let patch = format!(
+        "diff --git a/a.rs b/a.rs\n--- a/a.rs\n+++ b/a.rs\n@@ -0,0 +1,200 @@\n{added}"
+    );
+    let document = Arc::new(diff::patch::Document::read(vec![
+        diff::patch::tests::section(&patch),
+    ]));
+    let options = diff::view::DiffOptions {
+        split: false,
+        wrap: true,
+        hide_tests: false,
+        collapsed: false,
+    };
+    let window = cx.add_window(|_, cx| diff::view::DiffView::new(options, cx));
+    let view = window.root(cx).unwrap();
+    view.update(cx, |view, cx| view.set_document(document, cx));
+    let draw = |cx: &mut TestAppContext| {
+        cx.run_until_parked();
+        cx.update_window(window.into(), |_, window, cx| window.render_frame(cx))
+            .unwrap();
+    };
+    draw(cx);
+    let bounds = |row, cx: &TestAppContext| {
+        view.read_with(cx, |view, _| {
+            view.row_bounds(row).expect("the row is drawn")
+        })
+    };
+    let first = bounds(1, cx);
+    let last = bounds(3, cx);
+    let from = first.center();
+    let to = last.center();
+    let mut at = gpui_kit::VisualTestContext::from_window(window.into(), cx);
+    at.simulate_mouse_down(from, gpui_kit::MouseButton::Left, gpui_kit::Modifiers::default());
+    at.simulate_mouse_move(to, gpui_kit::MouseButton::Left, gpui_kit::Modifiers::default());
+    at.simulate_mouse_up(to, gpui_kit::MouseButton::Left, gpui_kit::Modifiers::default());
+    view.update(cx, |view, cx| view.scroll_to_row(150, cx));
+    draw(cx);
+    assert!(
+        view.read_with(cx, |view, _| view.row_bounds(1).is_none()),
+        "the selected rows scrolled away"
+    );
+    let copy = if cfg!(target_os = "macos") {
+        "cmd-c"
+    } else {
+        "ctrl-c"
+    };
+    cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string(String::new()));
+    cx.simulate_keystrokes(window.into(), copy);
+    let selected = cx.read_from_clipboard().and_then(|item| item.text());
+    assert_eq!(
+        selected.as_deref(),
+        Some("line 0\nline 1\nline 2")
+    );
+}
+
+#[gpui_kit::test]
 fn a_long_diff_keeps_its_place_when_it_is_read_again(cx: &mut TestAppContext) {
     cx.update(|cx| {
         gpui_kit::init(cx);
