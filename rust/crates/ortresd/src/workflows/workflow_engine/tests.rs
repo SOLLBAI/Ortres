@@ -828,6 +828,34 @@ async fn a_schedule_starts_one_run_when_it_is_due() {
 }
 
 #[tokio::test]
+async fn an_unrepresentable_schedule_does_not_stop_a_paused_run_resuming() {
+    let rig = Rig::new();
+    let tries = counter();
+    let mut paused = one_step("paused", failing(&tries, 1));
+    paused.resume_after = vec![Duration::from_secs(300)];
+    let mut oversized = definition("oversized", |_: RunContext| async {
+        Ok::<Value, Cause>(Value::Null)
+    });
+    oversized.triggers = vec![Trigger::Schedule {
+        trigger: ScheduleTrigger {
+            kind: "schedule".to_owned(),
+            id: format!("every:{}", i64::MAX),
+            schedule: ScheduledTaskSchedule::Interval { every_ms: i64::MAX },
+        },
+        fires: None,
+    }];
+    let (_engine, service) = rig.build(vec![Arc::new(oversized), Arc::new(paused)]).await;
+    let id = started(&service, "paused", "k").await;
+    reached(&service, &id, "paused").await;
+    spin().await;
+
+    rig.advance(Duration::from_secs(300));
+    service.sweep().await.unwrap();
+    reached(&service, &id, "completed").await;
+    assert_eq!(count(&tries), 2);
+}
+
+#[tokio::test]
 async fn watch_and_counts_give_a_snapshot_first_and_then_the_change() {
     let rig = Rig::new();
     let (_engine, service) = rig.build(vec![waiting("w", None, "ask", None)]).await;

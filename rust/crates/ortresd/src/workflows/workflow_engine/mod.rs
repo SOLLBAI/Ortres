@@ -236,6 +236,8 @@ struct Core {
     /// Said once per engine.
     turned_down: Mutex<HashSet<String>>,
     no_checks_since: Mutex<HashMap<String, i64>>,
+    /// Scheduled triggers whose next time cannot be written, warned about once.
+    unrepresentable_schedules: Mutex<HashSet<String>>,
 }
 
 impl std::ops::Deref for Core {
@@ -510,6 +512,7 @@ async fn make(options: EngineOptions, registered: Vec<Registered>) -> Done<Arc<C
         looked_at: Mutex::default(),
         turned_down: Mutex::default(),
         no_checks_since: Mutex::default(),
+        unrepresentable_schedules: Mutex::default(),
     });
     for run_id in strays {
         core.store
