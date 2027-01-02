@@ -171,6 +171,7 @@
     "thread.created.record": ["orchestration:operate"],
     "thread.delete": ["orchestration:operate"],
     "thread.fork": ["orchestration:operate"],
+    "thread.group.set": ["orchestration:operate"],
     "thread.guest-message.dismiss": ["orchestration:operate"],
     "thread.guest-share.close": ["orchestration:operate"],
     "thread.interaction-mode.set": ["orchestration:operate"],

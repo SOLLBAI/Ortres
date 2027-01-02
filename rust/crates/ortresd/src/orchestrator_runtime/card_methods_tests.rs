@@ -23,6 +23,7 @@ fn payloads() -> Vec<(&'static str, Value)> {
             ANSWER_SECRET,
             json!({ "threadId": "t", "turnItemId": "i", "answer": { "type": "decline" } }),
         ),
+        (STORE_PASTED, json!({ "threadId": "t", "value": "key" })),
         (
             ACCEPT_URL_AUTH,
             json!({ "instanceId": "agent", "elicitationId": "e" }),

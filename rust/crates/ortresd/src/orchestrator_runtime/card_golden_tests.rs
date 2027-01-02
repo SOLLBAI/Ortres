@@ -408,7 +408,8 @@ async fn answers_like_node_in_every_recorded_world() {
         .map(|line| serde_json::from_str(line).unwrap())
         .collect();
     assert_eq!(cases.len(), node.len());
-    for tag in METHODS {
+    // Node never had the pasted keys, so nothing of it is recorded for them.
+    for tag in METHODS.into_iter().filter(|tag| *tag != STORE_PASTED) {
         assert!(cases.iter().any(|case| case["method"] == tag), "{tag}");
     }
     let mut ours = Vec::new();
