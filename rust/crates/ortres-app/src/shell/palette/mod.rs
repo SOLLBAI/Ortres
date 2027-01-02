@@ -3,6 +3,7 @@
 
 pub mod found;
 pub mod items;
+mod recent;
 pub mod strings;
 
 use std::sync::Arc;
@@ -175,6 +176,7 @@ pub struct Palette {
     /// The last query the server searched the messages for, with what it found.
     messages: Option<(String, Vec<Value>)>,
     search: MessageSearch,
+    recent: recent::RecentSearches,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -226,6 +228,7 @@ impl Palette {
             list: ListState::new(0, ListAlignment::Top, px(200.)),
             messages: None,
             search: MessageSearch::default(),
+            recent: recent::RecentSearches::read(cx),
             _subscriptions: vec![typed],
         }
     }
@@ -395,6 +398,12 @@ impl Palette {
     fn build(&self, typed: &str) -> Vec<Group> {
         self.with_source(|source| {
             let mut groups = items::groups(source, self.page, typed, self.unfolded);
+            if self.page == Page::Root
+                && typed.trim().is_empty()
+                && !self.recent.entries().is_empty()
+            {
+                groups.insert(0, items::recent_searches(self.recent.entries()));
+            }
             if let Some((query, matches)) = &self.messages
                 && self.page == Page::Root
                 && *query == message_query(typed)
@@ -716,6 +725,21 @@ impl Palette {
                 let event = ThreadEvent::OpenPanel(PanelTab::Changes);
                 crate::shell::tell_thread(event, window, cx);
             }
+            Run::RecentSearch(query) => {
+                self.input.update(cx, |input, cx| {
+                    input.set_value(query, window, cx);
+                    input.focus(window, cx);
+                });
+                self.highlighted = 0;
+                self.rebuild(cx);
+                self.search_messages(cx);
+            }
+            Run::ClearRecentSearches => {
+                self.recent.clear();
+                self.recent.save(cx);
+                self.highlighted = 0;
+                self.rebuild(cx);
+            }
             Run::Search(mode) => {
                 let typed = self.input.read(cx).value().to_string();
                 cx.set_global(Left(typed));
@@ -738,9 +762,17 @@ impl Palette {
     }
 
     /// Tells the server that a search led to the thread, so that it ranks first for the same words.
-    fn tell_pick(&self, thread: &str, updated_at: Option<String>, cx: &mut Context<Self>) {
-        let typed = self.input.read(cx).value();
+    fn tell_pick(&mut self, thread: &str, updated_at: Option<String>, cx: &mut Context<Self>) {
+        let typed = self.input.read(cx).value().to_owned();
         let query = picked_query(&typed);
+        if self.page == Page::Root
+            && !query.is_empty()
+            && !typed.trim_start().starts_with('>')
+            && thread_of(&self.route) != Some(thread)
+            && self.recent.remember(&query)
+        {
+            self.recent.save(cx);
+        }
         let Some(updated_at) = updated_at else {
             return;
         };
