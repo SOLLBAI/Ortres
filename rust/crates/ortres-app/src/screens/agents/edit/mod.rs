@@ -15,12 +15,15 @@ use serde_json::{Value, json};
 use self::strings as s;
 use super::fields::controls::{Choice, caption, columns, field, note, problem};
 use super::fields::{AgentFields, Kind, frame, labelled, strings as f};
-use super::kit::{self, AvatarSize, avatar, pressable};
+use super::kit::{self, pressable};
 use super::strings::with;
-use super::workspace::document::{self, some_text, text};
+use super::team_edit::picker::{MemberPicker, has_free_agent, two_ways};
+use super::workspace::document::{self, manager_id, some_text, text};
 use super::workspace::form::{self, Issue};
 use super::workspace::providers::find;
-use super::workspace::team_form::{agent_names, is_name_deleted, is_taken, taken_words};
+use super::workspace::team_form::{
+    agent_names, build_members, is_name_deleted, is_taken, taken_words,
+};
 use super::workspace::{Conversation, Workspace, catalog, edits};
 use crate::shell::Shell;
 use crate::theme::Theme;
@@ -142,6 +145,10 @@ pub struct CreateAgent {
     description: Entity<gpui_kit::component::input::TextareaState>,
     template: Choice,
     template_applied: bool,
+    /// Picks agents that exist, in the window that adds to a team.
+    picker: Entity<MemberPicker>,
+    /// Whether that window makes an agent. Unset until one of its two ways is pressed.
+    makes_new: Option<bool>,
     step: Step,
     /// Set after Next or a chip pointed at what is missing.
     tried_next: bool,
@@ -167,6 +174,8 @@ impl CreateAgent {
         let template = Choice::new(false, window, cx, |this: &mut Self, id, _, cx| {
             this.apply_template(id, cx);
         });
+        let picker = cx.new(|cx| MemberPicker::new(workspace.clone(), window, cx).existing_only());
+        cx.observe(&picker, |_, _, cx| cx.notify()).detach();
         Self {
             workspace,
             request,
@@ -174,6 +183,8 @@ impl CreateAgent {
             description: crate::ui::input::textarea_state(window, cx, s::DESCRIBE_ROLE_EXAMPLE),
             template,
             template_applied: false,
+            picker,
+            makes_new: None,
             step: Step::Basics,
             tried_next: false,
             name_touched: false,
@@ -185,6 +196,7 @@ impl CreateAgent {
     }
 
     pub fn show(&mut self, step: Step) {
+        self.makes_new = Some(true);
         self.step = step;
     }
 
@@ -209,10 +221,11 @@ impl CreateAgent {
             form::merge(&mut draft, &form::template_fields(template));
             self.template_applied = true;
         }
-        let parent = self.request.parent.as_deref().or_else(|| {
-            let team = self.team(workspace.doc())?;
-            some_text(team, "deputyId").or_else(|| some_text(team, "leaderId"))
-        });
+        let parent = self
+            .request
+            .parent
+            .as_deref()
+            .or_else(|| manager_id(self.team(workspace.doc())?));
         draft["parentId"] = json!(parent);
         let fields = cx.new(|cx| AgentFields::new(self.workspace.clone(), None, draft, cx));
         cx.observe(&fields, |_, _, cx| cx.notify()).detach();
@@ -407,6 +420,76 @@ impl CreateAgent {
         crate::shell::navigate(Conversation::Agent(id).path(), cx);
     }
 
+    /// Puts the picked agents in the team.
+    fn add_picked(&mut self, cx: &mut Context<Self>) {
+        let workspace = self.workspace.read(cx);
+        if !workspace.can_edit() {
+            return;
+        }
+        let doc = workspace.doc();
+        let Some(team) = self.team(doc) else { return };
+        let mode = some_text(team, "defaultExecutionMode").map(str::to_owned);
+        let mut members = build_members(
+            doc,
+            text(team, "id"),
+            manager_id(team).unwrap_or_default(),
+            self.picker.read(cx).members(),
+        );
+        // A team with an access level set gives it to members added later.
+        if let Some(mode) = mode {
+            for member in &mut members {
+                member["executionMode"] = json!(mode);
+                member["followsTeamAccess"] = json!(true);
+            }
+        }
+        self.workspace.update(cx, |workspace, cx| {
+            workspace.edit(
+                move |doc| {
+                    for member in &members {
+                        edits::add_agent(doc, member);
+                    }
+                },
+                cx,
+            );
+        });
+        crate::shell::close_modal(cx);
+    }
+
+    /// The agents that are in no team, and the button that adds the picked ones.
+    fn existing(&self, theme: &Theme, window: &Window, cx: &Context<Self>) -> Div {
+        let picked = self.picker.read(cx).members().len();
+        let can_edit = self.workspace.read(cx).can_edit();
+        div()
+            .size_full()
+            .min_h_0()
+            .flex()
+            .flex_col()
+            .child(frame::body("add-existing", self.picker.clone(), window))
+            .child(
+                frame::footer(theme)
+                    .justify_end()
+                    .child(
+                        Button::new("add-cancel")
+                            .label(s::CANCEL)
+                            .variant(ButtonVariant::GhostMuted)
+                            .size(ButtonSize::Sm)
+                            .on_click(|_, _, cx| crate::shell::close_modal(cx)),
+                    )
+                    .child(
+                        Button::new("add-members")
+                            .label(if picked > 1 {
+                                with(s::ADD_AGENTS, "count", &picked.to_string())
+                            } else {
+                                s::ADD_AGENT.to_owned()
+                            })
+                            .icon(IconName::Plus)
+                            .size(ButtonSize::Sm)
+                            .disabled(picked == 0 || !can_edit)
+                            .on_click(cx.listener(|this, _, _, cx| this.add_picked(cx))),
+                    ),
+            )
+    }
+
     fn rail(&self, issues: &[Issue], theme: &Theme, cx: &Context<Self>) -> Vec<AnyElement> {
         let icon = div()
             .mt(px(2.))
@@ -545,16 +628,7 @@ impl CreateAgent {
                 .accessibility_label(s::START_FROM_TEMPLATE);
             field(s::START_FROM_TEMPLATE, None, control, &theme)
         });
-        let (name, role, description, picker, colors) = fields.update(cx, |fields, cx| {
-            let values = fields.values();
-            let face = avatar(
-                some_text(values, "name").unwrap_or("Agent"),
-                text(values, "color"),
-                some_text(values, "avatar"),
-                AvatarSize::Md,
-                false,
-                &theme,
-            );
+        let (face, name, role, description, colors) = fields.update(cx, |fields, cx| {
             let input = fields.line(
                 "name",
                 f::NAME,
@@ -563,14 +637,9 @@ impl CreateAgent {
                 window,
                 cx,
             );
-            let name = div()
-                .flex()
-                .items_center()
-                .gap_2()
-                .child(face)
-                .child(div().flex_1().min_w_0().child(input));
             (
-                field(f::NAME, None, name, &theme)
+                fields.face("Agent", cx),
+                field(f::NAME, None, input, &theme)
                     .children(name_error.map(|words| problem(words, &theme))),
                 labelled(
                     f::JOB_TITLE,
@@ -598,7 +667,6 @@ impl CreateAgent {
                     ),
                     cx,
                 ),
-                labelled(f::AVATAR, None, fields.avatar("Agent", cx), cx),
                 labelled(
                     f::AGENT_COLOR,
                     None,
@@ -609,13 +677,26 @@ impl CreateAgent {
                 ),
             )
         });
+        let identity = div()
+            .flex()
+            .items_start()
+            .gap_5()
+            .child(div().flex_none().mt_1().child(face))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .flex()
+                    .flex_col()
+                    .gap_3()
+                    .child(columns(narrow, [name.into_any_element(), role]))
+                    .child(colors),
+            );
         stack()
+            .child(identity)
+            .child(description)
             .child(describe)
             .children(template)
-            .child(columns(narrow, [name.into_any_element(), role]))
-            .child(description)
-            .child(picker)
-            .child(colors)
     }
 
     fn model(
@@ -777,6 +858,31 @@ impl CreateAgent {
             )
     }
 
+    /// The steps of a new agent: their list, the open one and its buttons. `head` lies over it.
+    fn steps(
+        &mut self,
+        fields: &Entity<AgentFields>,
+        head: Option<Div>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Div {
+        let theme = Theme::installed(cx).clone();
+        let issues = self.issues(fields, cx);
+        let step = match self.step {
+            Step::Basics => self.basics(fields, &issues, window, cx),
+            Step::Model => self.model(fields, &issues, window, cx),
+            Step::Skills => self.skills(fields, window, cx),
+            Step::Behaviour => self.behaviour(fields, window, cx),
+            Step::Placement => self.placement(fields, window, cx),
+        };
+        let content = div()
+            .children(head)
+            .child(frame::body("agent-form", step, window))
+            .children(self.footer(&issues, &theme, cx));
+        let rail = self.rail(&issues, &theme, cx);
+        frame::frame(rail, content, window, &theme)
+    }
+
     fn footer(&self, issues: &[Issue], theme: &Theme, cx: &Context<Self>) -> Vec<AnyElement> {
         let at = self.step.at();
         let last = at + 1 == Step::ALL.len();
@@ -922,26 +1028,65 @@ impl Render for CreateAgent {
         }
         let fields = self.fields(cx);
         self.adopt_provider(&fields, cx);
-        let issues = self.issues(&fields, cx);
-        let step = match self.step {
-            Step::Basics => self.basics(&fields, &issues, window, cx),
-            Step::Model => self.model(&fields, &issues, window, cx),
-            Step::Skills => self.skills(&fields, window, cx),
-            Step::Behaviour => self.behaviour(&fields, window, cx),
-            Step::Placement => self.placement(&fields, window, cx),
-        };
         let read_only = !self.workspace.read(cx).can_operate();
-        let content = div()
-            .child(frame::header(
+        let doc = self.workspace.read(cx).doc();
+        let team = self.team(doc).map(|team| text(team, "name").to_owned());
+        let makes_new = self.makes_new.unwrap_or_else(|| !has_free_agent(doc));
+        let Some(team) = team else {
+            let header = frame::header(
                 s::CREATE_AN_AGENT,
                 Some(self.step.hint().into()),
                 Some(close),
                 &theme,
+            );
+            let head = div()
+                .flex_none()
+                .child(header)
+                .when(read_only, |this| this.child(kit::read_only(&theme)));
+            return self.steps(&fields, Some(head), window, cx);
+        };
+        let this = cx.weak_entity();
+        let ways = two_ways(
+            [s::ADD_EXISTING, s::ADD_NEW],
+            makes_new,
+            &theme,
+            move |makes_new, cx| {
+                let _ = this.update(cx, |this, cx| {
+                    this.makes_new = Some(makes_new);
+                    cx.notify();
+                });
+            },
+        );
+        let way = if makes_new {
+            self.steps(&fields, None, window, cx)
+        } else {
+            self.existing(&theme, window, cx)
+        };
+        div()
+            .size_full()
+            .min_h_0()
+            .flex()
+            .flex_col()
+            .bg(theme.colors.background)
+            .text_color(theme.colors.foreground)
+            .child(frame::header(
+                with(s::ADD_TO_TEAM, "team", &team),
+                None,
+                Some(close),
+                &theme,
             ))
             .when(read_only, |this| this.child(kit::read_only(&theme)))
-            .child(frame::body("agent-form", step, window))
-            .children(self.footer(&issues, &theme, cx));
-        let rail = self.rail(&issues, &theme, cx);
-        frame::frame(rail, content, window, &theme)
+            .child(
+                div()
+                    .flex_none()
+                    .flex()
+                    .justify_center()
+                    .border_b_1()
+                    .border_color(theme.colors.border)
+                    .px_4()
+                    .py_2()
+                    .child(ways.w_full().max_w(px(420.))),
+            )
+            .child(div().flex_1().min_h_0().flex().child(way))
     }
 }

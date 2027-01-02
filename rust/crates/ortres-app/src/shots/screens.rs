@@ -1065,14 +1065,14 @@ pub fn agents_rule_line(_: &Theme, window: &mut Window, cx: &mut App) -> AnyView
 }
 
 pub fn agents_add_member(_: &Theme, window: &mut Window, cx: &mut App) -> AnyView {
-    agents_opened(
-        "team-shop",
-        |page, window, cx| {
-            page.show_panel(window, cx, |panel, window, cx| panel.open_add(window, cx))
-        },
-        window,
-        cx,
-    )
+    use screens::agents::edit::{CreateAgent, Request};
+    let workspace = agents_workspace(cx);
+    let request = Request {
+        group: Some("team-shop".into()),
+        ..Request::default()
+    };
+    cx.new(|cx| CreateAgent::new(workspace, request, window, cx))
+        .into()
 }
 
 pub fn agents_edit_team(_: &Theme, window: &mut Window, cx: &mut App) -> AnyView {

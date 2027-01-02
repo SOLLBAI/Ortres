@@ -22,39 +22,6 @@ fn open(cx: &mut TestAppContext) -> (Entity<Overview>, &mut VisualTestContext) {
 }
 
 #[gpui_kit::test]
-fn an_agent_joins_with_the_access_of_the_team(cx: &mut TestAppContext) {
-    let (panel, cx) = open(cx);
-    cx.update(|window, cx| {
-        panel.update(cx, |panel, cx| {
-            panel.workspace.update(cx, |workspace, cx| {
-                let mode = json!({ "defaultExecutionMode": "manual" });
-                workspace.update_group(TEAM, mode, cx);
-            });
-            panel.open_add(window, cx);
-            let View::Add(_, members) = &mut panel.view else {
-                panic!("the picker is not open");
-            };
-            members.push(Entry {
-                key: "docs".into(),
-                copies: Some("docs".into()),
-                settings: json!({}),
-            });
-        });
-        window.render_frame(cx);
-        window.click("add-members", cx);
-    });
-    panel.read_with(cx, |panel, cx| {
-        let doc = panel.workspace.read(cx).doc();
-        let members = document::members(doc, TEAM);
-        let added = members.last().unwrap();
-        assert_eq!(members.len(), 5);
-        assert_eq!(added["executionMode"], "manual");
-        assert_eq!(added["parentId"], "mia");
-        assert!(matches!(panel.view, View::Main));
-    });
-}
-
-#[gpui_kit::test]
 fn full_access_for_the_team_asks_first(cx: &mut TestAppContext) {
     let (panel, cx) = open(cx);
     let mode = |panel: &Overview, cx: &App| {

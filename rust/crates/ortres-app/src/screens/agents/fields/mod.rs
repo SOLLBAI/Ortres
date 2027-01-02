@@ -222,6 +222,12 @@ impl AgentFields {
         self.avatar.clone().into_any_element()
     }
 
+    /// The avatar as one large picture that opens its choices when it is pressed.
+    pub fn face(&mut self, unnamed: &str, cx: &mut Context<Self>) -> AnyElement {
+        self.avatar.update(cx, |picker, _| picker.as_face());
+        self.avatar(unnamed, cx)
+    }
+
     pub fn colors(
         &self,
         id: &'static str,

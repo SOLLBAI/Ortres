@@ -25,6 +25,8 @@ use crate::ui::{Button, ButtonSize, ButtonVariant, SelectOption};
 
 const ROW: Pixels = px(44.);
 const MOST_ROWS: usize = 5;
+/// In a window of its own the list has room for more.
+const MOST_ROWS_ALONE: usize = 10;
 
 /// The members after a change.
 pub struct Picked(pub Vec<Entry>);
@@ -51,6 +53,11 @@ fn standalone(doc: &Value) -> impl Iterator<Item = &Value> {
     document::list(doc, "agents")
         .iter()
         .filter(|agent| some_text(agent, "groupId").is_none())
+}
+
+/// Whether an agent is there that can join a team.
+pub fn has_free_agent(doc: &Value) -> bool {
+    standalone(doc).next().is_some()
 }
 
 fn matches(agent: &Value, query: &str) -> bool {
@@ -115,6 +122,10 @@ impl MemberPicker {
         self
     }
 
+    pub fn members(&self) -> &[Entry] {
+        &self.members
+    }
+
     pub fn follow(&mut self, members: &[Entry]) {
         if self.members != members {
             self.members = members.to_vec();
@@ -173,40 +184,18 @@ impl MemberPicker {
     }
 
     fn source(&self, theme: &Theme, cx: &Context<Self>) -> Div {
-        let tabs = [(false, s::ADD_EXISTING), (true, s::ADD_NEW)].map(|(adds_new, label)| {
-            let active = self.adds_new == adds_new;
-            let words = theme.colors.foreground;
-            pressable(label, theme)
-                .aria_selected(active)
-                .flex_1()
-                .text_center()
-                .rounded(theme.sizes.radius_md)
-                .px_2()
-                .py(px(5.))
-                .text_size(theme.typography.text_3xs)
-                .font_weight(FontWeight::MEDIUM)
-                .map(|this| {
-                    if active {
-                        this.bg(theme.colors.background).shadow_sm()
-                    } else {
-                        this.text_color(theme.colors.muted_foreground)
-                            .hover(move |style| style.text_color(words))
-                    }
-                })
-                .on_click(cx.listener(move |this, _, _, cx| {
+        let this = cx.weak_entity();
+        two_ways(
+            [s::ADD_EXISTING, s::ADD_NEW],
+            self.adds_new,
+            theme,
+            move |adds_new, cx| {
+                let _ = this.update(cx, |this, cx| {
                     this.adds_new = adds_new;
                     cx.notify();
-                }))
-                .child(label)
-        });
-        div()
-            .flex()
-            .items_center()
-            .gap_1()
-            .rounded(theme.sizes.radius_lg)
-            .bg(theme.colors.muted.opacity(0.7))
-            .p(px(2.))
-            .children(tabs)
+                });
+            },
+        )
     }
 
     fn row_height(&self) -> Pixels {
@@ -300,7 +289,12 @@ impl MemberPicker {
         } else {
             shown.is_empty().then_some(s::NO_MATCH)
         };
-        let height = self.row_height() * shown.len().min(MOST_ROWS) as f32;
+        let most = if self.existing_only {
+            MOST_ROWS_ALONE
+        } else {
+            MOST_ROWS
+        };
+        let height = self.row_height() * shown.len().min(most) as f32;
         let search = self.search.field("pick-search", s::SEARCH_AGENTS);
         let search = if self.existing_only {
             search
@@ -415,6 +409,49 @@ impl MemberPicker {
                     ),
             )
     }
+}
+
+/// The two ways to add a member, side by side. `second` marks the one on the right as shown.
+pub fn two_ways(
+    labels: [&'static str; 2],
+    second: bool,
+    theme: &Theme,
+    on_pick: impl Fn(bool, &mut App) + 'static,
+) -> Div {
+    let [first_label, second_label] = labels;
+    let on_pick = std::rc::Rc::new(on_pick);
+    let tabs = [(false, first_label), (true, second_label)].map(|(at, label)| {
+        let active = second == at;
+        let words = theme.colors.foreground;
+        let on_pick = on_pick.clone();
+        pressable(label, theme)
+            .aria_selected(active)
+            .flex_1()
+            .text_center()
+            .rounded(theme.sizes.radius_md)
+            .px_2()
+            .py(px(5.))
+            .text_size(theme.typography.text_3xs)
+            .font_weight(FontWeight::MEDIUM)
+            .map(|this| {
+                if active {
+                    this.bg(theme.colors.background).shadow_sm()
+                } else {
+                    this.text_color(theme.colors.muted_foreground)
+                        .hover(move |style| style.text_color(words))
+                }
+            })
+            .on_click(move |_, _, cx| on_pick(at, cx))
+            .child(label)
+    });
+    div()
+        .flex()
+        .items_center()
+        .gap_1()
+        .rounded(theme.sizes.radius_lg)
+        .bg(theme.colors.muted.opacity(0.7))
+        .p(px(2.))
+        .children(tabs)
 }
 
 fn empty_words(words: &'static str, theme: &Theme) -> Div {
