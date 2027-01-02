@@ -678,7 +678,10 @@ impl OpenCodeSession {
                 Ok(())
             }
             "retry" => {
-                if let Some(turn) = lock(&state.state).active_turn.clone() {
+                // On its own line: in the `if let` the lock lasts for the whole block, which
+                // takes it again.
+                let turn = lock(&state.state).active_turn.clone();
+                if let Some(turn) = turn {
                     self.update_provider_thread(&state, json!({ "status": "active" }));
                     self.update_retry(&state, &turn, &properties["status"]);
                 }
