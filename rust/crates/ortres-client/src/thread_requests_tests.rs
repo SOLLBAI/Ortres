@@ -232,7 +232,7 @@ fn advances_past_an_unselected_optional_single_choice() {
         required: Some(false),
         ..choice("extras", &["true", "false"]).question
     };
-    let mixed = [extras, choice("scope", &["Orchestration-first"])];
+    let mixed = [extras, choice("scope", &["Orchestration-first"]).question];
     let empty = HashMap::new();
     let first = question_progress(&mixed, &empty, 0);
     assert!(first.can_advance() && !first.is_complete && first.resolved.is_none());
