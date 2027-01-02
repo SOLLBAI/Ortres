@@ -760,9 +760,12 @@ impl Chat {
                 .loading(self.busy)
                 .on_click(cx.listener(|this, _, window, cx| this.send(window, cx)))
         };
-        self.input.update(cx, |input, cx| {
-            input.set_placeholder(if can_edit { label } else { s::READ_ONLY }, window, cx);
-        });
+        let placeholder = SharedString::from(if can_edit { label } else { s::READ_ONLY });
+        if self.input.read(cx).placeholder() != &placeholder {
+            self.input.update(cx, |input, cx| {
+                input.set_placeholder(placeholder, window, cx);
+            });
+        }
         let has_focus = self.input.focus_handle(cx).is_focused(window);
         div()
             .flex()
