@@ -99,12 +99,24 @@ pub async fn cleanup(
             path.map(str::to_owned)
                 .ok_or_else(|| failed(format!("Node gave no {key}")))
         };
+        let logs_dir = path("logsDir")?;
+        let provider_event_log_path = paths["providerEventLogPath"]
+            .as_str()
+            .filter(|path| !path.is_empty())
+            .map(str::to_owned)
+            .unwrap_or_else(|| {
+                crate::worktrees_directory::join(
+                    &crate::worktrees_directory::join(&logs_dir, "provider"),
+                    "events.log",
+                )
+            });
         let config = CleanupConfig {
             base_dir: path("baseDir")?,
             state_dir: path("stateDir")?,
             worktrees_dir: path("worktreesDir")?,
             browser_artifacts_dir: path("browserArtifactsDir")?,
-            logs_dir: path("logsDir")?,
+            logs_dir,
+            provider_event_log_path,
             home_directory: path("homeDirectory")?,
         };
         let definitions = built_in_source_control_definitions().map_err(|_| failed("Git host"))?;
