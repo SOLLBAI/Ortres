@@ -864,6 +864,20 @@ export function useAgentsWorkspace(input: {
     [inSaveLane, input.environmentId, input.projectId],
   );
 
+  /** Takes the lease to settle a turn that ended, with the cards its tools made on the server. */
+  const claimEndedRequest = useCallback(
+    async (requestId: string): Promise<boolean> => {
+      if (!(await claimGroupRequest(requestId))) return false;
+      const request = stateRef.current.groupRequests?.find((entry) => entry.id === requestId);
+      const group = stateRef.current.groups.find((entry) => entry.id === request?.groupId);
+      if (group !== undefined && group.deputyId === request?.agentId) {
+        await refreshFromServer(undefined, new Set([group.id]));
+      }
+      return true;
+    },
+    [claimGroupRequest, refreshFromServer],
+  );
+
   const rememberRemovedTasks = useCallback(
     (before: AgentsWorkspaceState, after: Pick<AgentsWorkspaceState, "tasks">) => {
       const left = new Set(after.tasks.map((task) => task.id));
@@ -3768,6 +3782,7 @@ export function useAgentsWorkspace(input: {
     addConversationMessage,
     sendGroupRequest,
     claimGroupRequest,
+    claimEndedRequest,
     sendAgentMessage,
     retryFailedRequest,
     queueGroupMessage,

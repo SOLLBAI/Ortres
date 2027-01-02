@@ -35,6 +35,8 @@ export type QueueOp =
       readonly task: string;
       /** The number the server told the manager this new card gets. */
       readonly card?: number;
+      /** The server put it on the board when the tool was called. */
+      readonly made?: true;
       readonly to?: ReadonlyArray<string>;
       readonly exclude?: ReadonlyArray<string>;
       readonly after?: ReadonlyArray<string>;
@@ -99,6 +101,9 @@ function firstNewCard(output: unknown): number | undefined {
   return found === undefined ? undefined : Number(found);
 }
 
+/** In the answer of a queue tool whose change the server made already (`BOARD_UPDATED`). */
+const BOARD_UPDATED = "The board is updated now.";
+
 /** The queue changes a run made, in order; a call the server refused is skipped. */
 export function runQueueOps(view: SessionTurnView, runId: string): ReadonlyArray<QueueOp> {
   return (view.turnItems ?? []).flatMap((item): ReadonlyArray<QueueOp> => {
@@ -121,6 +126,7 @@ export function runQueueOps(view: SessionTurnView, runId: string): ReadonlyArray
         ? (input.tasks as Array<Record<string, unknown>>)
         : [];
       const first = firstNewCard(item.output);
+      const made = (JSON.stringify(item.output) ?? "").includes(BOARD_UPDATED);
       return tasks.flatMap((entry, index): ReadonlyArray<QueueOp> => {
         const key = text(entry.key);
         const task = text(entry.task);
@@ -131,6 +137,7 @@ export function runQueueOps(view: SessionTurnView, runId: string): ReadonlyArray
             key,
             task,
             ...(first === undefined ? {} : { card: first + index }),
+            ...(made ? { made } : {}),
             ...given({
               to: names(entry.to),
               exclude: names(entry.exclude),
@@ -405,7 +412,7 @@ export function applyQueueOps(
       continue;
     }
     if (op.kind === "add") {
-      if (tooDeep) continue;
+      if (tooDeep || op.made === true) continue;
       // A task that only cancels work is not new work: stop the run with team_cancel, or remove
       // the waiting entry with team_queue_remove, instead of queueing the instruction itself.
       if (isCancelOnlyTask(op.task)) {

@@ -1,6 +1,6 @@
 //! The team tools' services as this process has them.
 
-use std::sync::{Arc, LazyLock};
+use std::sync::Arc;
 use std::time::Duration;
 
 use futures::FutureExt as _;
@@ -11,7 +11,7 @@ use ortres_store::thread_records::records::ThreadRecords;
 use ortres_store::thread_records::{ProjectionRecordField, ProjectionRecordFilter};
 use serde_json::{Value, json};
 
-use super::handlers::{PromisedTeamCards, Stop, TeamHost};
+use super::handlers::{Stop, TeamHost};
 use crate::issue::issue_service::host_accounts::IssueRef;
 use crate::mcp::thread_access::{ThreadAccessReads, unavailable};
 use crate::mcp::tool_handler::McpHost;
@@ -22,8 +22,6 @@ use crate::task_row::{TaskListInput, read_list};
 use crate::team_workspace_service::{self, WorkspaceWrite};
 
 const ISSUE_TITLE_TIMEOUT: Duration = Duration::from_secs(10);
-
-static PROMISED: LazyLock<PromisedTeamCards> = LazyLock::new(PromisedTeamCards::default);
 
 pub struct ServerTeamHost {
     threads: Arc<RunningThreads>,
@@ -177,10 +175,6 @@ impl TeamHost for ServerTeamHost {
                 .flatten()
         }
         .boxed()
-    }
-
-    fn promised(&self) -> &PromisedTeamCards {
-        &PROMISED
     }
 
     fn now(&self) -> String {

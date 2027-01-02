@@ -23,9 +23,10 @@ struct Harness {
     state: Mutex<String>,
     caller: Mutex<String>,
     live: HashSet<&'static str>,
-    promised: PromisedTeamCards,
     no_issues: bool,
     without_node: bool,
+    /// How many saves are refused because another client saved first.
+    saved_meanwhile: Mutex<u32>,
 }
 
 fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
@@ -69,7 +70,10 @@ impl ThreadAccessReads for Harness {
 impl TeamHost for Harness {
     fn get_workspace<'a>(&'a self, _project_id: &'a str) -> BoxFuture<'a, Result<Value, Stop>> {
         let state = lock(&self.state).clone();
-        std::future::ready(Ok(json!({ "state": state, "updatedAt": AT }))).boxed()
+        std::future::ready(Ok(
+            json!({ "state": state, "revision": lock(&self.saved_meanwhile).to_string() }),
+        ))
+        .boxed()
     }
 
     fn save_workspace<'a>(
@@ -78,6 +82,11 @@ impl TeamHost for Harness {
         state: String,
         _revision: Option<String>,
     ) -> BoxFuture<'a, Result<(), Stop>> {
+        let mut others = lock(&self.saved_meanwhile);
+        if *others > 0 {
+            *others -= 1;
+            return std::future::ready(Err(Stop::Fail(unavailable()))).boxed();
+        }
         *lock(&self.state) = state;
         std::future::ready(Ok(())).boxed()
     }
@@ -101,10 +110,6 @@ impl TeamHost for Harness {
     ) -> BoxFuture<'a, Option<String>> {
         let title = (key == "303").then(|| "Shared agent library ignores --base-dir".to_owned());
         std::future::ready(title).boxed()
-    }
-
-    fn promised(&self) -> &PromisedTeamCards {
-        &self.promised
     }
 
     fn now(&self) -> String {
@@ -193,9 +198,9 @@ fn harness_live(initial: &Value, live: &[&'static str]) -> Harness {
         state: Mutex::new(initial.to_string()),
         caller: Mutex::default(),
         live: live.iter().copied().collect(),
-        promised: PromisedTeamCards::default(),
         no_issues: false,
         without_node: false,
+        saved_meanwhile: Mutex::default(),
     }
 }
 
@@ -423,7 +428,7 @@ async fn the_manager_removes_any_card_nobody_is_working_on() {
 }
 
 #[tokio::test]
-async fn without_node_a_card_nobody_promised_is_refused() {
+async fn without_node_a_card_that_is_not_on_the_board_is_refused() {
     let mut harness = harness(&doc());
     harness.without_node = true;
     harness.no_issues = true;
@@ -672,7 +677,12 @@ async fn a_new_cards_number_is_known_at_once_and_works_in_the_same_turn() {
         .iter()
         .map(|entry| &entry["card"])
         .collect();
-    assert_eq!(cards, [70, 71]);
+    assert_eq!(cards.len(), 4, "{cards:?}");
+    let waiting: Vec<u64> = cards_in_to_do(&harness)
+        .iter()
+        .map(|(card, _)| *card)
+        .collect();
+    assert_eq!(waiting, [73, 70, 72]);
 }
 
 #[tokio::test]
@@ -728,7 +738,77 @@ async fn the_manager_can_still_queue_tasks() {
             json!({ "tasks": [{ "key": "next", "task": "Do the work." }] }),
         )
         .await;
-    has(&result, "go in To do");
+    has(&result, "in To do now");
+    has(&result, BOARD_UPDATED);
+}
+
+fn cards_in_to_do(harness: &Harness) -> Vec<(u64, String)> {
+    let doc = harness.read();
+    let waiting = |task: &&Value| task["queue"].is_object() && task["status"] == "queued";
+    let tasks = doc["tasks"].as_array().expect("tasks").iter();
+    tasks
+        .filter(waiting)
+        .map(|task| {
+            let title = task["title"].as_str().expect("title").to_owned();
+            (task["card"].as_u64().expect("card"), title)
+        })
+        .collect()
+}
+
+#[tokio::test]
+async fn the_board_changes_while_the_managers_turn_still_runs() {
+    let mut initial = doc();
+    initial["groupRequests"] = json!([{
+        "id": "req-1",
+        "groupId": "team-1",
+        "agentId": "m",
+        "status": "running",
+        "createdAt": AT,
+    }]);
+    let harness = harness(&initial);
+    let add = json!({ "tasks": [
+        { "key": "a", "task": "Fix issue #12", "to": ["@Worker"] },
+        { "key": "b", "task": "Fix issue #13" },
+        { "key": "c", "task": "Fix issue #14" },
+    ] });
+    let added = harness.call("team_queue_add", add).await;
+    assert!(message(&added).starts_with("Cards #1 to #3."), "{added}");
+    let board = cards_in_to_do(&harness);
+    let titles = ["Fix issue #12", "Fix issue #13", "Fix issue #14"];
+    assert_eq!(
+        board,
+        (1..).zip(titles.map(str::to_owned)).collect::<Vec<_>>()
+    );
+    assert_eq!(harness.read()["tasks"][0]["queue"]["pool"], json!(["w"]));
+
+    let edit = json!({ "key": "card #2", "task": "Fix issue #13 first" });
+    succeeded(&harness.call("team_queue_edit", edit).await);
+    let moved = json!({ "cards": [2] });
+    succeeded(&harness.call("team_queue_move", moved).await);
+    let removed = json!({ "keys": ["a"] });
+    succeeded(&harness.call("team_queue_remove", removed).await);
+    assert_eq!(
+        cards_in_to_do(&harness),
+        [
+            (2, "Fix issue #13 first".to_owned()),
+            (3, "Fix issue #14".to_owned())
+        ]
+    );
+    let unknown = json!({ "key": "nothing", "urgent": true });
+    refused(
+        &harness.call("team_queue_edit", unknown).await,
+        "invalid_request",
+    );
+}
+
+#[tokio::test]
+async fn a_board_someone_else_saved_meanwhile_is_read_again() {
+    let mut harness = harness(&doc());
+    harness.saved_meanwhile = Mutex::new(2);
+    let add = json!({ "tasks": [{ "key": "a", "task": "Do it" }] });
+    succeeded(&harness.call("team_queue_add", add).await);
+    assert_eq!(cards_in_to_do(&harness).len(), 1);
+    assert_eq!(*lock(&harness.saved_meanwhile), 0);
 }
 
 #[tokio::test]
