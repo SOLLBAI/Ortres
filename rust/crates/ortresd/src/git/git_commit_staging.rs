@@ -172,6 +172,33 @@ impl CommitGit<'_> {
         Stop::from(plain_error(operation, "git commit", self.cwd, detail))
     }
 
+    /// A patch that only feeds a model: try `--minimal` briefly, then the faster default algorithm.
+    async fn context_patch(
+        &self,
+        operation: &str,
+        tail: &[&str],
+        env: &[(String, String)],
+        max_output: usize,
+    ) -> Result<GitResult, Stop> {
+        let run_patch = |algorithm: &str, timeout: Option<std::time::Duration>| {
+            let mut run = GitRun::new(operation, self.cwd, context_patch_args(algorithm, tail));
+            run.env = env.to_vec();
+            run.max_output = max_output;
+            run.append_truncation_marker = true;
+            if let Some(timeout) = timeout {
+                run.timeout = Some(timeout);
+            }
+            run
+        };
+        let minimal = run_patch("--minimal", Some(std::time::Duration::from_millis(2_000)));
+        match self.run(minimal).await {
+            Err(stop @ Stop::Failed(_)) if is_git_timeout(&stop) => {
+                self.run(run_patch("--diff-algorithm=myers", None)).await
+            }
+            result => result,
+        }
+    }
+
     fn not_prepared(&self) -> Stop {
         let detail = "Failed to prepare the temporary commit index.";
         Stop::from(plain_error(PREPARE, "git", self.cwd, detail))
@@ -482,22 +509,8 @@ impl CommitGit<'_> {
         }
         let mut patch = String::new();
         if with_patch {
-            let shown = [
-                "diff",
-                "--no-color",
-                "--no-ext-diff",
-                "--no-textconv",
-                "--cached",
-                "--patch",
-                "--minimal",
-            ];
-            let args = [&WHOLE_REPOSITORY[..], &shown].concat();
             let operation = "GitVcsDriver.prepareCommitContext.stagedPatch";
-            let mut run = self.command(operation, &args);
-            run.env = env;
-            run.max_output = MAX_PATCH;
-            run.append_truncation_marker = true;
-            let shown = self.run(run).await?;
+            let shown = self.context_patch(operation, &[], &env, MAX_PATCH).await?;
             patch = shown.stdout;
             if shown.stdout_truncated {
                 patch.push_str(TRUNCATED);
@@ -505,6 +518,30 @@ impl CommitGit<'_> {
         }
         Ok(Some(CommitContext { summary, patch }))
     }
+}
+
+fn context_patch_args(algorithm: &str, tail: &[&str]) -> Vec<String> {
+    let mut args = strings(&WHOLE_REPOSITORY);
+    for arg in [
+        "diff",
+        "--no-color",
+        "--no-ext-diff",
+        "--no-textconv",
+        "--cached",
+        "--patch",
+        algorithm,
+    ] {
+        args.push(arg.to_owned());
+    }
+    args.extend(tail.iter().map(|arg| (*arg).to_owned()));
+    args
+}
+
+fn is_git_timeout(stop: &Stop) -> bool {
+    matches!(
+        stop,
+        Stop::Failed(error) if error.error["detail"].as_str() == Some("Git command timed out.")
+    )
 }
 
 #[cfg(test)]
