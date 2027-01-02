@@ -1093,6 +1093,7 @@ async fn replayed_tools_follow_the_live_rules() {
         "id": "call_question",
         "name": "question",
         "executed": true,
+        "time": { "created": 2, "ran": 2, "completed": 2 },
         "state": {
             "status": "completed",
             "input": { "questions": [{ "question": "Pick one" }] },
@@ -1105,6 +1106,7 @@ async fn replayed_tools_follow_the_live_rules() {
         "id": "call_shell",
         "name": "shell",
         "executed": true,
+        "time": { "created": 2, "ran": 2, "completed": 2 },
         "state": {
             "status": "completed",
             "input": { "command": "sleep 600" },
@@ -1117,10 +1119,10 @@ async fn replayed_tools_follow_the_live_rules() {
         "id": "call_aborted",
         "name": "edit",
         "executed": true,
+        "time": { "created": 2, "ran": 2, "completed": 2 },
         "state": {
             "status": "error",
             "input": { "path": "notes.txt" },
-            "content": [],
             "metadata": {},
             "error": { "type": "aborted", "message": "The tool was cancelled." },
         },
@@ -1142,7 +1144,7 @@ async fn replayed_tools_follow_the_live_rules() {
     ]);
     let entries = all([
         prompt_recorded(),
-        recovered(Vec::new(), &[SESSION], history),
+        recovered(Vec::new(), &[], history),
         vec![
             out("shell.output", json!({ "id": "sh_replayed" })),
             reply(

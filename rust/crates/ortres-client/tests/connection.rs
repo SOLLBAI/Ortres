@@ -33,7 +33,7 @@ async fn trades_the_token_for_a_ticket_and_connects() {
             .target
             .starts_with("/ws?wsTicket=ticket-1&orchestrationProtocol=2&")
     );
-    assert!(socket.target.ends_with("&frameParts=1"));
+    assert!(socket.target.ends_with("&frameParts=1&compressFrames=1"));
     assert!(!socket.target.contains(TOKEN));
     socket
         .configure(json!({"serverTime": "2030-01-01T00:00:00.000Z"}))

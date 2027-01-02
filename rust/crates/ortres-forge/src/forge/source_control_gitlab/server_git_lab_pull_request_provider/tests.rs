@@ -360,7 +360,8 @@ async fn activity(provider: &GitLabPullRequestProvider) -> Value {
 #[tokio::test]
 async fn keeps_reads_and_writes_on_the_selected_host() {
     for (action, reads) in [
-        (PullRequestAction::Merge, 14),
+        // A merge reads again whether the project has merge trains on.
+        (PullRequestAction::Merge, 15),
         (PullRequestAction::DisableAutoMerge, 13),
     ] {
         let glab = Glab::new();

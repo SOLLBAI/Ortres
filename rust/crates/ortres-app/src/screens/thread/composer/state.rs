@@ -592,10 +592,11 @@ pub fn can_restore_discarded(
 ) -> bool {
     let key = discarded.key();
     composer_at(window.window_id(), &key, cx)
-        .is_some_and(|composer| !has_new_content(&composer.read(cx), cx))
+        .is_some_and(|composer| !has_new_content(composer.read(cx), cx))
 }
 
 /// Puts a discarded draft back into its box.
+#[allow(clippy::result_large_err)]
 pub fn apply_discarded(
     discarded: DiscardedDraft,
     window: &mut Window,
@@ -605,7 +606,7 @@ pub fn apply_discarded(
     let Some(composer) = composer_at(window.window_handle().window_id(), &key, cx) else {
         return Err(discarded);
     };
-    if has_new_content(&composer.read(cx), cx) {
+    if has_new_content(composer.read(cx), cx) {
         return Err(discarded);
     }
     let mut pending = Some(discarded);

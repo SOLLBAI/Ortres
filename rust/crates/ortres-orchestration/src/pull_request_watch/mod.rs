@@ -239,7 +239,7 @@ fn is_vercel_deployment(cell: &str) -> bool {
         return false;
     }
     let rest = &rest[status_end + 2 + url_end + 1..];
-    let Some(rest) = rest.strip_prefix(" ![") else {
+    let Some(rest) = rest.strip_prefix(" [") else {
         return false;
     };
     let Some(second_end) = rest.find("](") else {
@@ -702,12 +702,8 @@ impl Checks {
         } else if is_gated {
             gate_names
         } else {
-            let mut merged = told;
-            for name in gate_names {
-                if !merged.contains(&name) {
-                    merged.push(name);
-                }
-            }
+            let mut merged = told.clone();
+            merged.extend(gate_names.into_iter().filter(|name| !told.contains(name)));
             merged
         };
     }

@@ -6,7 +6,7 @@ use std::sync::Arc;
 use gpui_kit::component::scroll::ScrollableElement as _;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
-use ortres_client::command_output::normalize_terminal_output;
+use ortres_client::command_output::{normalize_terminal_output, terminal_output_plain_text};
 use ortres_shared::relay_jwt::base64url_decode;
 use serde_json::Value;
 
@@ -87,7 +87,8 @@ fn image(data: &Value) -> Option<Arc<Image>> {
 
 fn output(value: &Value) -> Option<Output> {
     // Saved streams and tracebacks carry terminal control codes; normalize them like live output.
-    let normalized = |text: &str| normalize_terminal_output(text, LONGEST_TEXT).0;
+    let normalized =
+        |text: &str| terminal_output_plain_text(&normalize_terminal_output(text, LONGEST_TEXT).0);
     if value["output_type"] == "error" {
         let traceback = value["traceback"].as_array().map(|lines| {
             let lines: Vec<&str> = lines.iter().filter_map(Value::as_str).collect();

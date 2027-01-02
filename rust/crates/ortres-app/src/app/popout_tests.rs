@@ -28,7 +28,7 @@ fn a_popped_thread_opens_in_its_own_window_and_returns_after_restart(cx: &mut Te
 
     let opening = cx.update(crate::open_app_window);
     cx.run_until_parked();
-    let (main, _) = ready(opening).expect("the main window opens");
+    let (main, shell) = ready(opening).expect("the main window opens");
     cx.update(|cx| open("/env-1/thread-1".into(), cx));
     cx.run_until_parked();
     assert_eq!(cx.update(|cx| cx.windows().len()), 2);
@@ -47,6 +47,10 @@ fn a_popped_thread_opens_in_its_own_window_and_returns_after_restart(cx: &mut Te
     cx.run_until_parked();
     assert_eq!(cx.update(|cx| cx.windows().len()), 1);
     assert!(read_routes(&path).is_empty());
+    cx.update(|cx| crate::shell::navigate("/settings/general", cx));
+    cx.run_until_parked();
+    let shown = cx.read(|cx| shell.read(cx).route().pathname().to_owned());
+    assert_eq!(shown, "/settings/general");
 
     write_routes(&path, &["/env-2/thread-2".into()]);
     cx.update(|cx| {

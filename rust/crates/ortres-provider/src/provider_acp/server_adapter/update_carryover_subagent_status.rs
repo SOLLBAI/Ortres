@@ -2683,20 +2683,16 @@ mod tests {
             .map(|event| event["runtimeRequest"]["id"].clone())
             .collect();
         assert_eq!(ids.len(), 3);
-        let nonce = wired
-            .test
-            .session
-            .with_state(|state| state.elicitation_session_nonce);
         let first = ids[0].as_str().unwrap();
         let base: u64 = first.rsplit(':').next().unwrap().parse().unwrap();
-        assert_eq!(first, format!("request:root:s{nonce}:elicitation:{base}"));
+        assert_eq!(first, format!("request:native-turn:elicitation:{base}"));
         assert_eq!(
             ids[1],
-            format!("request:request:7:s{nonce}:elicitation:{}", base + 1)
+            format!("request:native-turn:elicitation:{}", base + 1)
         );
         assert_eq!(
             ids[2],
-            format!("request:request:x:s{nonce}:elicitation:{}", base + 2)
+            format!("request:native-turn:elicitation:{}", base + 2)
         );
     }
 
@@ -2705,6 +2701,8 @@ mod tests {
         let schema = json!({ "type": "object", "properties": { "ok": { "type": "boolean" } } });
         let mut first = wired(policy("full-access")).await;
         let mut second = wired(policy("full-access")).await;
+        let turn = second.test.session.active_turn().unwrap();
+        lock(&turn).native_turn_id = "native-turn-2".to_owned();
         let old = elicit(&first, form(schema.clone())).await;
         let old_id = first
             .test

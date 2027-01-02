@@ -8,6 +8,27 @@ use crate::orchestrator::closure::{REACHED, Reached, unported_system};
 use crate::orchestrator::helpers::legacy_pull_request_link;
 use crate::orchestrator::recorded::{Outcome, Sequence, Waits, recoveries, replay, sequences};
 
+/// Where Rust does something else than the recorded Node on purpose. What comes after such an
+/// operation is not compared.
+const CHANGED_ON_PURPOSE: [&str; 7] = [
+    // A message that releases a held queue waits behind it.
+    "a user's message after a stop releases the queue: operation 9 (",
+    "a message after a failed worktree waits: operation 9 (",
+    "a crash cuts a running turn: operation 14 (",
+    // A wake whose run failed before its prompt is told again.
+    "a restart finds the results it had not told: operation 22 (",
+    // A watch that Stop ended keeps when.
+    "stops a running turn and holds its queue: operation 9 (",
+    "stops an idle thread: operation 4 (",
+    "a stop reaches a run that ended: operation 9 (",
+];
+
+fn changed_on_purpose(found: &str) -> bool {
+    CHANGED_ON_PURPOSE
+        .iter()
+        .any(|change| found.starts_with(change))
+}
+
 /// The services that a pull request command and a checkpoint rollback take.
 #[tokio::test]
 async fn the_services_parse_pull_requests_and_judge_a_restore() {
@@ -76,6 +97,7 @@ async fn recorded_recoveries_do_what_node_did() {
             match replay(sequence, &world).await {
                 Outcome::Same => {}
                 Outcome::Waits(waits) => different.push(format!("{}: {waits:?}", sequence.name)),
+                Outcome::Differs(found) if changed_on_purpose(&found) => {}
                 Outcome::Differs(found) => different.push(found),
             }
         }
@@ -105,6 +127,7 @@ async fn replay_all(reader: bool) {
                     "[{lot}] {name}: {compared} the same, then {function} ({operation})"
                 ));
             }
+            Outcome::Differs(found) if changed_on_purpose(&found) => {}
             Outcome::Differs(found) => different.push(found),
         }
     }

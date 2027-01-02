@@ -117,7 +117,7 @@ async fn stop_with_hundreds_of_finished_tasks_reads_only_active_children() {
             json!([]),
         ));
     }
-    threads[0] = thread(PARENT, json!([]), json!(tasks));
+    threads.push(thread(PARENT, json!([]), json!(tasks)));
     let world = world(threads, FakeOrchestrator::default());
     world.threads.stop_delegated_tasks(stop()).await.unwrap();
     assert_eq!(stopped_threads(&world), ["active"]);

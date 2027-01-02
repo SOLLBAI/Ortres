@@ -20,13 +20,13 @@ impl Global for Windows {}
 /// Decides what a closed window means. Call before the first window opens.
 pub fn keep(cx: &mut App) {
     cx.set_quit_mode(QuitMode::Explicit);
-    cx.on_window_closed(|cx, window| closed(cx, window))
-        .detach();
+    cx.on_window_closed(closed).detach();
 }
 
 /// Without an icon nothing could bring the window back, so closing it quits.
 fn closed(cx: &mut App, window: WindowId) {
     super::popout::closed(window, cx);
+    shell::sidebar::forget(window, cx);
     thread::voice::window_closed(cx);
     if !cx.windows().is_empty() {
         return;
@@ -75,7 +75,6 @@ fn wake(cx: &mut App) {
 pub(crate) fn release(cx: &mut App) {
     thread::composer::state::release(cx);
     add_project::clones::release(cx);
-    shell::sidebar::release(cx);
     settings::themes::release(cx);
 }
 

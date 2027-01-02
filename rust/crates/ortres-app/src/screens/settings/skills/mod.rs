@@ -295,15 +295,15 @@ impl SkillsScreen {
         let (name, command, url, project_path, transport, scope) = match server {
             Some(server) => {
                 let origin = text(server, "origin");
-                let project = (origin == Some("project"))
-                    .then(|| {
-                        let path = word(server, "path");
-                        path.strip_suffix("/.mcp.json")
-                            .or_else(|| path.strip_suffix("\\.mcp.json"))
-                            .unwrap_or(path)
-                            .to_owned()
-                    })
-                    .unwrap_or_default();
+                let project = if origin == Some("project") {
+                    let path = word(server, "path");
+                    path.strip_suffix("/.mcp.json")
+                        .or_else(|| path.strip_suffix("\\.mcp.json"))
+                        .unwrap_or(path)
+                        .to_owned()
+                } else {
+                    String::new()
+                };
                 (
                     word(server, "name").to_owned(),
                     word(server, "command").to_owned(),
@@ -331,13 +331,13 @@ impl SkillsScreen {
             ),
         };
         let name_input = input_state(window, cx, copy::NAME);
-        let _ = name_input.update(cx, |state, cx| state.set_value(name, window, cx));
+        name_input.update(cx, |state, cx| state.set_value(name, window, cx));
         let command_input = input_state(window, cx, copy::COMMAND);
-        let _ = command_input.update(cx, |state, cx| state.set_value(command, window, cx));
+        command_input.update(cx, |state, cx| state.set_value(command, window, cx));
         let url_input = input_state(window, cx, copy::URL);
-        let _ = url_input.update(cx, |state, cx| state.set_value(url, window, cx));
+        url_input.update(cx, |state, cx| state.set_value(url, window, cx));
         let project_input = input_state(window, cx, copy::PROJECT_FOLDER);
-        let _ = project_input.update(cx, |state, cx| state.set_value(project_path, window, cx));
+        project_input.update(cx, |state, cx| state.set_value(project_path, window, cx));
         self.editor = Some(McpForm {
             editing: server.map(|server| word(server, "name").to_owned()),
             name: name_input,

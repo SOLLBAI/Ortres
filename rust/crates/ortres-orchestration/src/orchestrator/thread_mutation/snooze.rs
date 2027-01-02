@@ -144,13 +144,15 @@ impl Orchestrator {
         } else {
             spread(&thread["limitRecovery"], json!({"snooze": false}))
         };
-        let changes = json!({
+        let mut changes = json!({
             "snoozedUntil": snoozed_until,
-            "snoozedIndefinitely": indefinite,
             "limitRecovery": limit_recovery,
             "snoozedAt": now,
             "updatedAt": now,
         });
+        if indefinite || thread.get("snoozedIndefinitely").is_some() {
+            changes["snoozedIndefinitely"] = json!(indefinite);
+        }
         // Snoozing again acknowledges the latest wake even at the same time.
         let updated = spread(thread, changes);
         self.emit_updated_thread(

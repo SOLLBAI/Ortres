@@ -2232,6 +2232,6 @@ async fn poll_subprocesses(host: Weak<TerminalHost>) {
 }
 
 #[cfg(test)]
-#[allow(clippy::unwrap_used, clippy::too_many_lines)]
+#[allow(clippy::expect_used, clippy::unwrap_used, clippy::too_many_lines)]
 #[path = "host_tests.rs"]
 mod tests;
