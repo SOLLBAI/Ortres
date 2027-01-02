@@ -1141,3 +1141,57 @@ it("opening Settings without a page event closes the composer model picker and p
   await expect.element(page.getByRole("dialog", { name: "Settings" })).toBeVisible();
   await expect.element(permissions).not.toBeInTheDocument();
 });
+it("keeps an unused side chat with an unsent draft when closing its tab", async () => {
+  await page.viewport(1400, 900);
+  const parent = threadWithHistory("draft-parent", 1);
+  const sideChat = {
+    ...threadWithHistory("draft-side", 1),
+    sideChatOf: parent.id,
+    olderSettled: true as const,
+  };
+  using _environment = installFakeEnvironment([parent, sideChat], { acceptCommands: true });
+  __setClientSettingsForTests({
+    ...DEFAULT_CLIENT_SETTINGS,
+    onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
+  });
+  const parentRef = scopeThreadRef(ENVIRONMENT_ID, parent.id);
+  const sideChatRef = scopeThreadRef(ENVIRONMENT_ID, sideChat.id);
+  useRightPanelStore.getState().openThread(parentRef, sideChat.id);
+  const router = getRouter(
+    createMemoryHistory({ initialEntries: [`/${ENVIRONMENT_ID}/${parent.id}`] }),
+  );
+  await router.load();
+  await using screen = await render(<AppRoot router={router} />, {
+    // AppRoot brings its own router.
+    router: false,
+  });
+  const pane = screen.getByTestId("side-thread-pane");
+  await userEvent.click(pane.getByTestId("composer-editor"));
+  await insertText("unfinished notes");
+  await vi.waitFor(() =>
+    expect(useComposerDraftStore.getState().getComposerDraft(sideChatRef)?.prompt).toBe(
+      "unfinished notes",
+    ),
+  );
+  await userEvent.click(
+    screen.getByRole("button", { name: `Close ${sideChat.title}`, exact: true }),
+  );
+  await expect.element(pane).not.toBeInTheDocument();
+  expect(dispatchedCommands().map((command) => command.type)).not.toContain("thread.delete");
+  await userEvent.keyboard("{ControlOrMeta>}{Shift>}t{/Shift}{/ControlOrMeta}");
+  await expect
+    .element(page.getByTestId("side-thread-pane").getByTestId("composer-editor"))
+    .toHaveTextContent("unfinished notes");
+
+  await userEvent.click(page.getByTestId("side-thread-pane").getByTestId("composer-editor"));
+  await userEvent.keyboard("{ControlOrMeta>}a{/ControlOrMeta}{Backspace}");
+  await vi.waitFor(() =>
+    expect(useComposerDraftStore.getState().getComposerDraft(sideChatRef)?.prompt ?? "").toBe(""),
+  );
+  await userEvent.click(
+    screen.getByRole("button", { name: `Close ${sideChat.title}`, exact: true }),
+  );
+  await vi.waitFor(() =>
+    expect(dispatchedCommands().map((command) => command.type)).toContain("thread.delete"),
+  );
+});
