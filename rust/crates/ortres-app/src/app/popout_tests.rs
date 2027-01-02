@@ -25,6 +25,7 @@ fn a_popped_thread_opens_in_its_own_window_and_returns_after_restart(cx: &mut Te
     let _ = std::fs::remove_dir_all(&folder);
     std::fs::create_dir_all(&folder).unwrap();
     cx.update(|cx| keep_in(path.clone(), cx));
+    cx.update(crate::app::window::keep);
 
     let opening = cx.update(crate::open_app_window);
     cx.run_until_parked();
