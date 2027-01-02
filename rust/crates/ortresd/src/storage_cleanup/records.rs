@@ -99,7 +99,28 @@ pub async fn clean_deleted_thread_harness_state(
     Ok(())
 }
 
-const PURGEABLE: &str = "
+const PURGEABLE_TABLES: [&str; 13] = [
+    "orchestration_v2_projection_messages",
+    "orchestration_v2_projection_turn_items",
+    "orchestration_v2_turn_item_positions",
+    "orchestration_v2_projection_turn_item_counts",
+    "orchestration_v2_projection_nodes",
+    "orchestration_v2_projection_plans",
+    "orchestration_v2_projection_runtime_requests",
+    "orchestration_v2_projection_context_handoffs",
+    "orchestration_v2_projection_runs",
+    "orchestration_v2_projection_run_attempts",
+    "orchestration_v2_projection_subagents",
+    "mcp_app_model_context",
+    "projection_thread_messages",
+];
+
+fn purgeable(placeholder: Option<&str>) -> String {
+    let filter = placeholder
+        .map(|placeholder| format!(" AND t.thread_id = {placeholder}"))
+        .unwrap_or_default();
+    format!(
+        "
         WITH RECURSIVE retained(thread_id) AS (
           SELECT thread_id FROM orchestration_v2_projection_threads WHERE deleted_at IS NULL
           UNION
@@ -114,8 +135,10 @@ const PURGEABLE: &str = "
           AND NOT EXISTS (
             SELECT 1 FROM orchestration_v2_effect_outbox e
             WHERE e.thread_id = t.thread_id AND e.status IN ('pending', 'running')
-          )
-      ";
+          ){filter}
+      "
+    )
+}
 
 /// `cleanThreadRecords`, for the process that owns the threads.
 pub async fn clean_thread_records(
@@ -130,39 +153,44 @@ pub async fn clean_thread_records(
 
 /// `purgeDeletedThreadContent`.
 pub async fn purge_deleted_thread_content(sql: &SqlClient) -> Result<(), CleanupError> {
+    purge_deleted_thread_content_where(sql, None).await
+}
+
+/// `purgeDeletedThread`: purges a deleted thread that no live fork still shows.
+pub async fn purge_deleted_thread_content_for(
+    sql: &SqlClient,
+    thread_id: &str,
+) -> Result<(), CleanupError> {
+    purge_deleted_thread_content_where(sql, Some(thread_id)).await
+}
+
+async fn purge_deleted_thread_content_where(
+    sql: &SqlClient,
+    thread_id: Option<&str>,
+) -> Result<(), CleanupError> {
     // Each statement is safe to repeat; the title changes last, so a failed sweep retries.
-    for delete in [
-        "DELETE FROM orchestration_v2_projection_messages WHERE thread_id IN (",
-        "DELETE FROM orchestration_v2_projection_turn_items WHERE thread_id IN (",
-        "DELETE FROM orchestration_v2_turn_item_positions WHERE thread_id IN (",
-        "DELETE FROM orchestration_v2_projection_turn_item_counts WHERE thread_id IN (",
-        "DELETE FROM orchestration_v2_projection_nodes WHERE thread_id IN (",
-        "DELETE FROM orchestration_v2_projection_plans WHERE thread_id IN (",
-        "DELETE FROM orchestration_v2_projection_runtime_requests WHERE thread_id IN (",
-        "DELETE FROM orchestration_v2_projection_context_handoffs WHERE thread_id IN (",
-    ] {
-        let statement = format!("{delete}{PURGEABLE})");
-        sql.run(|connection| connection.execute(&statement, []))
-            .await
-            .map_err(failed)?;
+    let purgeable_sql = purgeable(thread_id.map(|_| "?1"));
+    for table in PURGEABLE_TABLES {
+        let statement = format!("DELETE FROM {table} WHERE thread_id IN ({purgeable_sql})");
+        sql.run(|connection| match thread_id {
+            Some(id) => connection.execute(&statement, [id]),
+            None => connection.execute(&statement, []),
+        })
+        .await
+        .map_err(failed)?;
     }
+    let purgeable_sql = purgeable(thread_id.map(|_| "?2"));
     let statement = format!(
         "
         UPDATE orchestration_v2_projection_threads
-        SET title = ?,
-          payload_json = json_set(payload_json, '$.title', ?)
-        WHERE thread_id IN ({PURGEABLE}) AND title IS NOT ?
+        SET title = ?1,
+          payload_json = json_set(payload_json, '$.title', ?1)
+        WHERE thread_id IN ({purgeable_sql}) AND title IS NOT ?1
       "
     );
-    sql.run(|connection| {
-        connection.execute(
-            &statement,
-            params![
-                DELETED_THREAD_TITLE,
-                DELETED_THREAD_TITLE,
-                DELETED_THREAD_TITLE
-            ],
-        )
+    sql.run(|connection| match thread_id {
+        Some(id) => connection.execute(&statement, params![DELETED_THREAD_TITLE, id]),
+        None => connection.execute(&statement, params![DELETED_THREAD_TITLE]),
     })
     .await
     .map_err(failed)?;
