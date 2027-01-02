@@ -949,6 +949,9 @@ exec git "$@"
                     "config",
                     "read-tree",
                     "ls-files",
+                    // The ignored staged files, and the untracked ones over the size limit.
+                    "ls-files",
+                    "ls-files",
                     "add",
                     "write-tree",
                     "commit-tree",
@@ -957,6 +960,8 @@ exec git "$@"
                 false => &[
                     "rev-parse",
                     "config",
+                    "ls-files",
+                    "ls-files",
                     "add",
                     "write-tree",
                     "commit-tree",
@@ -995,6 +1000,8 @@ exec git "$@"
                 "config",
                 "rev-parse",
                 "read-tree",
+                "ls-files",
+                "ls-files",
                 "ls-files",
                 "add",
                 "write-tree",
@@ -1126,7 +1133,8 @@ fi"#
 
         let count = |name: &str| script.lines(name).len();
         assert_eq!(count("attempts"), if expire_recovery { 1 } else { 2 });
-        assert_eq!(count("discoveries"), usize::from(nested_recovery));
+        // Every capture lists the untracked files once for their sizes.
+        assert_eq!(count("discoveries"), 1 + usize::from(nested_recovery));
         assert_eq!(script.indexes().len(), 1);
         let refs = repository.git(&["for-each-ref", "refs/t3"]);
         assert_eq!(refs.is_empty(), expire_recovery);
