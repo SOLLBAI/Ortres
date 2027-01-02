@@ -2,7 +2,7 @@
 
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use ortres_shared::js_text::{js_trim, js_trim_end};
+use ortres_shared::js_text::js_trim_end;
 use serde_json::Value;
 
 use crate::adapter_event::{
@@ -150,6 +150,7 @@ pub fn open_code_retry_failure(
         None
     };
     let failure = make_provider_failure(&ProviderFailureInput {
+        cause: None,
         message: message.as_deref(),
         code: reason,
         class: Some(if usage_limit {
