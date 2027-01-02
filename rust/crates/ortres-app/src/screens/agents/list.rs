@@ -643,6 +643,7 @@ impl AgentsPage {
             .context_menu(move |popup, _, _| fill_menu(popup, &menu, &page));
         let mut buttons = div()
             .absolute()
+            .occlude()
             .right(px(6.))
             .top(px(14.))
             .flex()

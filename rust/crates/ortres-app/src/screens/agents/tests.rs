@@ -37,6 +37,43 @@ fn a_team_opens_with_the_keyboard_and_closes_its_panel_with_escape(cx: &mut Test
     page.read_with(cx, |page, _| assert!(page.overview.is_none()));
 }
 
+#[gpui_kit::test]
+fn toggling_another_teams_sessions_keeps_the_selected_team(cx: &mut TestAppContext) {
+    let (page, cx) = open(cx, team());
+    let workspace = page.read_with(cx, |page, _| page.workspace.clone());
+    workspace.update(cx, |workspace, cx| {
+        workspace.edit(
+            |doc| {
+                let mut other = document::group(doc, "team-shop").unwrap().clone();
+                other["id"] = serde_json::json!("team-other");
+                other["name"] = serde_json::json!("Other team");
+                let mut member = document::members(doc, "team-shop")[0].clone();
+                member["id"] = serde_json::json!("other-member");
+                member["groupId"] = serde_json::json!("team-other");
+                doc["groups"].as_array_mut().unwrap().push(other);
+                doc["agents"].as_array_mut().unwrap().push(member);
+            },
+            cx,
+        );
+    });
+    cx.run_until_parked();
+    for _ in 0..2 {
+        cx.update(|window, cx| {
+            window.render_frame(cx);
+            window.click("sessions-team:team-other", cx);
+            window.render_frame(cx);
+        });
+        page.read_with(cx, |page, _| assert_eq!(page.selection, team()));
+    }
+    cx.update(|window, cx| window.click("team:team-other", cx));
+    page.read_with(cx, |page, _| {
+        assert_eq!(
+            page.selection,
+            Some(Conversation::Team("team-other".into()))
+        );
+    });
+}
+
 /// Stands for the shell, which chooses what its route asks for while it draws.
 struct Routed {
     page: Entity<AgentsPage>,
