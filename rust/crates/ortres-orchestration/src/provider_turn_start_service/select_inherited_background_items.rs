@@ -30,9 +30,10 @@ use crate::provider_session_manager::errors::interrupt_cause;
 use crate::provider_session_manager::{OpenProviderSessionInput, ProviderSessionManagerV2Error};
 use crate::restart_background_note::{
     self, Attempt, BackgroundWorkLossCause, PendingRestartInput, PendingStoppedDelegatedTasksInput,
-    is_restart_note_continuation, pending_restart_cancelled_background_work,
-    pending_stopped_delegated_tasks, restart_cancelled_background_work_note,
-    stopped_delegated_tasks_note,
+    PendingStoppedPullRequestWatchesInput, is_restart_note_continuation,
+    pending_restart_cancelled_background_work, pending_stopped_delegated_tasks,
+    pending_stopped_pull_request_watches, restart_cancelled_background_work_note,
+    stopped_delegated_tasks_note, stopped_pull_request_watches_note,
 };
 use crate::run_execution_service::{
     RunBaseline, RunBaselineInput, RunExecutionCause, SelectInheritedBackgroundTurnItemsInput,
@@ -517,6 +518,23 @@ impl Starting {
                 compaction_message_ids: &compaction_message_ids,
             })
         };
+        let stopped_watches = if compaction_message_ids.contains(&run.user_message_id) {
+            Vec::new()
+        } else {
+            let pull_requests: Vec<restart_background_note::PullRequestLink> =
+                list(&records.thread, "pullRequests")
+                    .into_iter()
+                    .map(decode)
+                    .collect::<Result<Vec<_>, _>>()?;
+            pending_stopped_pull_request_watches(&PendingStoppedPullRequestWatchesInput {
+                provider_thread_id: run.provider_thread_id.as_deref(),
+                runs: &runs,
+                provider_turns: &provider_turns,
+                attempts: &attempts,
+                pull_requests: &pull_requests,
+                compaction_message_ids: &compaction_message_ids,
+            })
+        };
         let mut notes = Vec::new();
         if !restart_cancelled_work.is_empty() {
             let cause = BackgroundWorkLossCause::ServerRestart;
@@ -527,6 +545,9 @@ impl Starting {
         }
         if !stopped_tasks.is_empty() {
             notes.push(stopped_delegated_tasks_note(&stopped_tasks));
+        }
+        if !stopped_watches.is_empty() {
+            notes.push(stopped_pull_request_watches_note(&stopped_watches));
         }
         let note_continuation =
             is_restart_note_continuation(&run, &runs, &provider_turns, &attempts);
