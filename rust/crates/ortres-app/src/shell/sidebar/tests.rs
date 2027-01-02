@@ -467,6 +467,12 @@ fn a_raised_hand_wakes_a_snoozed_thread() {
         |at: &str| json!({ "pendingRuntimeRequest": { "kind": "user_input", "createdAt": at } });
     assert!(sleeping(question("2026-12-21T00:00:00.000Z")));
     assert!(!sleeping(question("2026-12-22T01:00:00.000Z")));
+    let indefinite = thread(
+        "t",
+        "p",
+        json!({ "snoozedIndefinitely": true, "snoozedAt": "2026-12-22T00:00:00.000Z" }),
+    );
+    assert!(model::snoozed_until(&indefinite, None, NOW).is_some());
 }
 
 #[test]
@@ -612,13 +618,17 @@ fn snooze_presets_follow_the_web_menu() {
             pair("This evening", "18:00"),
             pair("Tomorrow", "09:00"),
             pair("Next week", "Mon 09:00"),
+            pair("Until I wake it", ""),
         ]
     );
     let saved = json!({ "settings": { "snoozePresets": [
         { "kind": "after", "minutes": 90 },
         { "kind": "at", "day": "today", "time": "09:00" },
     ] } });
-    assert_eq!(menu(Some(&saved)), [pair("In 90 minutes", "13:30")]);
+    assert_eq!(
+        menu(Some(&saved)),
+        [pair("In 90 minutes", "13:30"), pair("Until I wake it", "")]
+    );
 }
 
 #[test]

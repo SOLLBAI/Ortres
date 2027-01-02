@@ -4,6 +4,25 @@ use ortres_store::payload_scalars::format_iso_millis;
 use super::shared::{UpdatedThread, refuse_archived};
 use crate::orchestrator::prelude::*;
 
+/// The far-future wake stored for an indefinite snooze, so older clients still see it snoozed.
+pub(crate) const INDEFINITE_SNOOZE_UNTIL: &str = "9999-12-31T23:59:59.000Z";
+
+fn is_indefinite_snooze(command: &Value) -> bool {
+    if command["snoozedIndefinitely"] == true {
+        return true;
+    }
+    let Some(asked) = text(command, "snoozedUntil") else {
+        return false;
+    };
+    match (
+        date_time_make(asked),
+        date_time_make(INDEFINITE_SNOOZE_UNTIL),
+    ) {
+        (Some(until), Some(indefinite)) => until == indefinite,
+        _ => false,
+    }
+}
+
 impl Orchestrator {
     /// The wake time of a `thread.snooze`, after every refusal of one.
     async fn snooze_wake_time(&self, command: &Value, now: &str) -> Dispatched<String> {
@@ -19,7 +38,12 @@ impl Orchestrator {
                 },
             )
             .await?;
-        let asked = required(command, "snoozedUntil");
+        let indefinite = is_indefinite_snooze(command);
+        let asked = if indefinite {
+            INDEFINITE_SNOOZE_UNTIL
+        } else {
+            required(command, "snoozedUntil")
+        };
         let now_millis = date_time_make(now);
         // As numbers: the text of a year past 9999 sorts before this one's.
         let Some(snoozed_until) = date_time_make(asked).filter(|until| Some(*until) > now_millis)
@@ -113,6 +137,7 @@ impl Orchestrator {
     ) -> Dispatched {
         refuse_archived(command, thread)?;
         let now = self.now();
+        let indefinite = is_indefinite_snooze(command);
         let snoozed_until = self.snooze_wake_time(command, &now).await?;
         let limit_recovery = if thread["limitRecovery"].is_null() {
             Value::Null
@@ -121,6 +146,7 @@ impl Orchestrator {
         };
         let changes = json!({
             "snoozedUntil": snoozed_until,
+            "snoozedIndefinitely": indefinite,
             "limitRecovery": limit_recovery,
             "snoozedAt": now,
             "updatedAt": now,

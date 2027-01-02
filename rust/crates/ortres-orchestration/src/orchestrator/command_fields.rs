@@ -37,7 +37,7 @@ fn declared_fields(command_type: &str) -> Option<&'static [&'static str]> {
         "thread.settle" => &["threadId", "expectedLatestRunId", "settledAt"],
         "thread.auto-settle" => &["threadId", "snapshotAt", "settledAt"],
         "thread.unsettle" => &["threadId", "reason", "restoreUnsettledAt"],
-        "thread.snooze" => &["threadId", "snoozedUntil"],
+        "thread.snooze" => &["threadId", "snoozedUntil", "snoozedIndefinitely"],
         "thread.unsnooze" => &["threadId", "reason"],
         "thread.auto-settle.set" => &["threadId", "enabled"],
         "thread.pin" | "thread.pin.reorder" | "thread.active.reorder" => &["threadId", "orderKey"],

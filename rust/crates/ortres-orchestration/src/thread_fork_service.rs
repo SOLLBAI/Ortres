@@ -225,6 +225,7 @@ impl ThreadForkServiceV2Shape for ThreadForkServiceV2 {
         insert(&mut target, "settledAt", Value::Null);
         insert(&mut target, "snoozedUntil", Value::Null);
         insert(&mut target, "snoozedAt", Value::Null);
+        target.remove("snoozedIndefinitely");
         insert(&mut target, "lastSnoozeWakeAt", Value::Null);
         insert(&mut target, "pinnedAt", Value::Null);
         insert(&mut target, "pinOrderKey", Value::Null);

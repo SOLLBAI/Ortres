@@ -49,6 +49,9 @@ fn updated_metadata(command: &Value, thread: &Value, now: &str) -> Value {
         {
             let until = text(next, "resetAt").and_then(encoded_time);
             fields.insert("snoozedUntil".to_owned(), json!(until));
+            if snoozed_indefinitely(thread) {
+                fields.insert("snoozedIndefinitely".to_owned(), Value::Bool(false));
+            }
             // Recovery updates acknowledge the same stopped run; their timestamps must not
             // trigger fresh failure wakes.
             fields.insert("snoozedAt".to_owned(), json!(now));
@@ -58,6 +61,9 @@ fn updated_metadata(command: &Value, thread: &Value, now: &str) -> Value {
         {
             fields.insert("snoozedUntil".to_owned(), Value::Null);
             fields.insert("snoozedAt".to_owned(), Value::Null);
+            if snoozed_indefinitely(thread) {
+                fields.insert("snoozedIndefinitely".to_owned(), Value::Bool(false));
+            }
             fields.insert("lastSnoozeWakeAt".to_owned(), json!(now));
         }
     }

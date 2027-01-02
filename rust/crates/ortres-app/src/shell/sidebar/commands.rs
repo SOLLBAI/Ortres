@@ -20,6 +20,7 @@ pub enum Op {
     },
     Snooze {
         until: String,
+        indefinite: bool,
     },
     Unsnooze,
     MarkUnread,
@@ -62,7 +63,12 @@ impl Op {
             Self::AutoSettle { enabled } => payload["enabled"] = (*enabled).into(),
             Self::Rename { title } => payload["title"] = title.as_str().into(),
             Self::RegenerateTitle => payload["regenerateTitle"] = true.into(),
-            Self::Snooze { until } => payload["snoozedUntil"] = until.as_str().into(),
+            Self::Snooze { until, indefinite } => {
+                payload["snoozedUntil"] = until.as_str().into();
+                if *indefinite {
+                    payload["snoozedIndefinitely"] = true.into();
+                }
+            }
             Self::Visit { at } => payload["visitedAt"] = at.as_str().into(),
             Self::Unsettle | Self::Unsnooze => payload["reason"] = "user".into(),
             _ => {}

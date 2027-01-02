@@ -221,7 +221,8 @@ pub fn is_auto_settlement_candidate(thread: &Value, now_ms: i64) -> bool {
 
 /// Match client effectiveSnoozed so agents and sidebar agree.
 pub fn is_snoozed(thread: &Value, now_ms: i64) -> bool {
-    if to_millis(thread, "snoozedUntil").is_none_or(|until_ms| until_ms <= now_ms) {
+    let indefinite = thread["snoozedIndefinitely"] == true;
+    if !indefinite && to_millis(thread, "snoozedUntil").is_none_or(|until_ms| until_ms <= now_ms) {
         return false;
     }
     // Same as the client: a waiting guest message wakes the thread, and the snooze stays stored.
