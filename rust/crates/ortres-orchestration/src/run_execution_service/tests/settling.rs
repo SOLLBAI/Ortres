@@ -432,6 +432,122 @@ async fn does_not_interrupt_an_ended_provider_when_its_terminal_write_fails() {
     assert_eq!(world.observed(), SETTLED);
 }
 
+fn transient_write_error() -> EventSinkWriteError {
+    EventSinkWriteError {
+        event_count: 1,
+        command_id: None,
+        cause: Some(json!({
+            "message": "database or disk is full",
+            "errcode": 13,
+            "errstr": "database or disk is full",
+        })),
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn retries_a_terminal_write_that_fails_once_with_a_storage_error() {
+    let ids = scenario_ids("terminal-write-retry");
+    let attempts = Arc::new(Mutex::new(0));
+    let writing = Arc::clone(&attempts);
+    let mocks = Mocks {
+        ingest: hook(move |input: ProviderEventIngestInput| {
+            let fails = input.event["type"] == "turn.terminal" && {
+                let mut attempts = writing.lock().unwrap();
+                *attempts += 1;
+                *attempts == 1
+            };
+            async move {
+                if fails {
+                    return Err(disk_full());
+                }
+                Ok(0)
+            }
+        }),
+        ..Mocks::default()
+    };
+    let world = terminate(
+        "terminal-write-retry",
+        mocks,
+        events([ids.terminal("completed")]),
+    )
+    .await;
+    assert_eq!(*attempts.lock().unwrap(), 2);
+    assert_eq!(
+        world.observed(),
+        ["run:completed", "pull-requests-refreshed"]
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn retries_a_finalization_write_that_fails_once_with_a_storage_error() {
+    let ids = scenario_ids("finalization-write-retry");
+    let writes = Arc::new(Mutex::new(0));
+    let mocks = Mocks {
+        before_guarded_write: hook(move |_| {
+            let mut writes = writes.lock().unwrap();
+            *writes += 1;
+            let fails = *writes == 1;
+            async move {
+                if fails {
+                    return Err(transient_write_error());
+                }
+                Ok(true)
+            }
+        }),
+        ..Mocks::default()
+    };
+    let world = terminate(
+        "finalization-write-retry",
+        mocks,
+        events([ids.terminal("completed")]),
+    )
+    .await;
+    assert_eq!(world.recorded().guarded_writes.len(), 2);
+    assert_eq!(world.elapsed(), 1000);
+    assert_eq!(
+        world.observed(),
+        ["run:completed", "pull-requests-refreshed"]
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_permanent_terminal_write_error_fails_the_run_with_its_reason() {
+    let ids = scenario_ids("finalization-write-permanent");
+    let writes = Arc::new(Mutex::new(0));
+    let mocks = Mocks {
+        before_guarded_write: hook(move |_| {
+            let mut writes = writes.lock().unwrap();
+            *writes += 1;
+            let fails = *writes == 1;
+            async move {
+                if fails {
+                    return Err(EventSinkWriteError {
+                        event_count: 1,
+                        command_id: None,
+                        cause: Some(json!({
+                            "message": "database disk image is malformed",
+                            "errcode": 11,
+                            "errstr": "database disk image is malformed",
+                        })),
+                    });
+                }
+                Ok(true)
+            }
+        }),
+        ..Mocks::default()
+    };
+    let world = terminate(
+        "finalization-write-permanent",
+        mocks,
+        events([ids.terminal("completed")]),
+    )
+    .await;
+    assert_eq!(world.recorded().guarded_writes.len(), 2);
+    assert_eq!(world.observed(), SETTLED);
+    let message = world.failure_message();
+    assert!(message.contains("appears damaged"), "{message}");
+}
+
 fn start_failed(input: ProviderAdapterV2TurnInput) -> ProviderAdapterV2Error {
     ProviderAdapterV2Error::TurnStart {
         driver: DRIVER.to_owned(),

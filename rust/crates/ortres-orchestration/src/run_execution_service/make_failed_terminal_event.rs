@@ -13,6 +13,7 @@ use ortres_provider::provider_core::server_id_allocator::derive;
 use ortres_provider::provider_core::server_provider_adapter::ProviderAdapterV2EventStream;
 use ortres_provider::provider_failure_text::{ProviderFailureInput, make_provider_failure};
 use ortres_shared::project_settings::resolve_project_settings;
+use ortres_store::payload_scalars::format_iso_millis;
 use serde_json::Value;
 use tokio::sync::{OnceCell, mpsc};
 
@@ -388,6 +389,49 @@ impl RootRunIngestion {
         self.state.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
+    async fn write_root_terminal(
+        &self,
+        provider_thread: &Value,
+        open_subagents: &OpenRunOwnedSubagentProjection,
+        terminal: &ProviderTerminalEvent,
+        settled: &ProviderTerminalEvent,
+        abandoned_provider_turn: Option<&Value>,
+        handed_off: bool,
+        completed_at: &str,
+    ) -> Result<bool, RunExecutionCause> {
+        let input = &self.root.input;
+        let restored_handoffs = if prompt_dropped(settled) {
+            self.root.load_dropped_inline_handoffs().await
+        } else {
+            Vec::new()
+        };
+        // Stop may commit between the ownership read and this terminal write. Gate the events and
+        // checkpoint together.
+        let write_if_run_current =
+            (input.should_finalize_run.as_ref()).map(|_| WriteIfRunCurrent {
+                active_attempt_id: &self.root.identity.attempt_id,
+                expected_status: "running",
+                unless_interrupt_requested: handed_off,
+            });
+        self.root
+            .write_final_run_events(FinalRunEventsInput {
+                should_finalize_run: input.should_finalize_run.as_ref(),
+                has_unpaired_run_interrupt_request: input
+                    .has_unpaired_run_interrupt_request
+                    .as_ref(),
+                load_run_interrupt_reason: input.load_run_interrupt_reason.as_ref(),
+                open_run_owned_subagents: Some(open_subagents),
+                open_run_owned_subagents_terminal: Some(terminal),
+                abandoned_provider_turn,
+                restored_handoffs: &restored_handoffs,
+                failure_item_persisted: terminal_status(settled) == "failed",
+                completed_at: Some(completed_at),
+                write_if_run_current,
+                ..FinalRunEventsInput::new(provider_thread, settled)
+            })
+            .await
+    }
+
     /// Settles the run as the provider's `terminal` says, once.
     pub(super) async fn finalize_root_run(
         &self,
@@ -404,62 +448,54 @@ impl RootRunIngestion {
                 state.open_run_owned_subagents.clone(),
             )
         };
-        let write_terminal = async |settled: &ProviderTerminalEvent, handed_off: bool| {
-            let input = &self.root.input;
-            let restored_handoffs = if prompt_dropped(settled) {
-                self.root.load_dropped_inline_handoffs().await
-            } else {
-                Vec::new()
-            };
-            // Stop may commit between the ownership read and this terminal write. Gate the events
-            // and checkpoint together.
-            let write_if_run_current =
-                (input.should_finalize_run.as_ref()).map(|_| WriteIfRunCurrent {
-                    active_attempt_id: &self.root.identity.attempt_id,
-                    expected_status: "running",
-                    unless_interrupt_requested: handed_off,
-                });
-            self.root
-                .write_final_run_events(FinalRunEventsInput {
-                    should_finalize_run: input.should_finalize_run.as_ref(),
-                    has_unpaired_run_interrupt_request: input
-                        .has_unpaired_run_interrupt_request
-                        .as_ref(),
-                    load_run_interrupt_reason: input.load_run_interrupt_reason.as_ref(),
-                    open_run_owned_subagents: Some(&open_subagents),
-                    open_run_owned_subagents_terminal: Some(terminal),
-                    abandoned_provider_turn,
-                    restored_handoffs: &restored_handoffs,
-                    failure_item_persisted: terminal_status(settled) == "failed",
-                    write_if_run_current,
-                    ..FinalRunEventsInput::new(&provider_thread, settled)
-                })
-                .await
-                .map_err(|cause| self.root.ingest_error(cause))
-        };
-        // A workspace handoff detaches the session and stops the turn that asked for it: the run
-        // completes, while its native subagents still settle as interrupted. The completed write
-        // refuses in the same transaction as a stored Stop request, so a racing Stop stays
-        // authoritative.
-        let completed = match terminal {
-            TurnTerminal::Settled(settled)
-                if settled.status == SettledTurnStatus::Interrupted
-                    && self.root.workspace_handed_off().await =>
-            {
-                write_terminal(
-                    &TurnTerminal::Settled(TurnTerminalSettled {
+        let completed_at = format_iso_millis((self.root.services.now)());
+        let settle = || async {
+            // A workspace handoff detaches the session and stops the turn that asked for it: the
+            // run completes, while its native subagents still settle as interrupted. The completed
+            // write refuses in the same transaction as a stored Stop request, so a racing Stop
+            // stays authoritative.
+            let completed = match terminal {
+                TurnTerminal::Settled(settled)
+                    if settled.status == SettledTurnStatus::Interrupted
+                        && self.root.workspace_handed_off().await =>
+                {
+                    let handed_off = TurnTerminal::Settled(TurnTerminalSettled {
                         status: SettledTurnStatus::Completed,
                         ..settled.clone()
-                    }),
-                    true,
+                    });
+                    self.write_root_terminal(
+                        &provider_thread,
+                        &open_subagents,
+                        terminal,
+                        &handed_off,
+                        abandoned_provider_turn,
+                        true,
+                        &completed_at,
+                    )
+                    .await?
+                }
+                _ => false,
+            };
+            if !completed {
+                self.write_root_terminal(
+                    &provider_thread,
+                    &open_subagents,
+                    terminal,
+                    terminal,
+                    abandoned_provider_turn,
+                    false,
+                    &completed_at,
                 )
-                .await?
+                .await?;
             }
-            _ => false,
+            Ok::<(), RunExecutionCause>(())
         };
-        if !completed {
-            write_terminal(terminal, false).await?;
-        }
+        self.retry_storage_unavailable(
+            "orchestration V2 root run finalization write failed",
+            settle,
+        )
+        .await
+        .map_err(|cause| self.root.ingest_error(cause))?;
         let mut state = self.state();
         if is_run_owned_subagent_terminal_status(terminal_status(terminal))
             && !child_turns_continue(terminal)
