@@ -866,8 +866,9 @@ pub fn evaluate_pull_request_watch(
 
     let Remarks {
         actionable,
+        through,
+        ids,
         reported_pre_merge_failures,
-        ..
     } = read_remarks(watch, detail, remarks.unwrap_or_default());
     if !actionable.is_empty() {
         changes.push(PullRequestWatchChange::Remarks {
@@ -921,8 +922,8 @@ pub fn evaluate_pull_request_watch(
         "owedChecks": told.owed,
         "awaitingApproval": told.awaiting_approval,
         "approvalAnnounced": told.approval_announced,
-        "remarksThrough": remarks.through,
-        "remarkIds": remarks.ids,
+        "remarksThrough": through,
+        "remarkIds": ids,
         "conflicting": conflicting,
         "mergeQueueRemovalId": merge_queue_removal_id,
         "wakes": wakes,
