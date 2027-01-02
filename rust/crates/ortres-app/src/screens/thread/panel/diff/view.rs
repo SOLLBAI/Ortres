@@ -119,6 +119,16 @@ struct Draft {
     _submit: Subscription,
 }
 
+/// Code selected by dragging across diff rows, in row order. Rows scrolled away stay selected.
+#[derive(Clone, Copy)]
+struct CodeSelection {
+    anchor_row: usize,
+    anchor_before: bool,
+    focus_row: usize,
+    focus_before: bool,
+    dragging: bool,
+}
+
 pub struct DiffView {
     document: Arc<Document>,
     options: DiffOptions,
@@ -131,6 +141,7 @@ pub struct DiffView {
     /// The row that the keys are on, and where the marked lines began.
     at: Option<usize>,
     mark: Option<usize>,
+    selection: Option<CodeSelection>,
     draft: Option<Draft>,
     on_comment: Option<OnComment>,
     post: Option<Post>,
@@ -168,6 +179,7 @@ impl DiffView {
             focus: cx.focus_handle(),
             at: None,
             mark: None,
+            selection: None,
             draft: None,
             on_comment: None,
             post: None,
@@ -425,6 +437,7 @@ impl DiffView {
         self.draft = None;
         self.at = None;
         self.mark = None;
+        self.selection = None;
         self.offset = 0.;
         self.lay_out(cx);
         self.list.scroll_to(ListOffset::default());
@@ -465,6 +478,20 @@ impl DiffView {
     #[cfg(test)]
     pub fn top_row(&self) -> usize {
         self.list.logical_scroll_top().item_ix
+    }
+
+    #[cfg(test)]
+    pub fn row_bounds(&self, row: usize) -> Option<Bounds<Pixels>> {
+        self.list.bounds_for_item(row)
+    }
+
+    #[cfg(test)]
+    pub fn scroll_to_row(&mut self, row: usize, cx: &mut Context<Self>) {
+        self.list.scroll_to(ListOffset {
+            item_ix: row,
+            offset_in_item: px(0.),
+        });
+        cx.notify();
     }
 
     /// Whether a comment is being written, which another diff would throw away.
@@ -539,6 +566,7 @@ impl DiffView {
         );
         self.list
             .reset_with_uniform_height(self.rows.len(), px(LINE_HEIGHT));
+        self.selection = None;
         let place = |row: Option<Row>| {
             let row = row?;
             self.rows
@@ -687,6 +715,16 @@ impl DiffView {
     fn on_key(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         let keystroke = &event.keystroke;
         let modifiers = keystroke.modifiers;
+        if self.focus.is_focused(window)
+            && keystroke.key.eq_ignore_ascii_case("c")
+            && (modifiers.platform || modifiers.control)
+        {
+            if let Some(text) = self.selection_text() {
+                cx.write_to_clipboard(ClipboardItem::new_string(text));
+                cx.stop_propagation();
+            }
+            return;
+        }
         if !self.focus.is_focused(window)
             || modifiers.control
             || modifiers.alt
@@ -711,8 +749,9 @@ impl DiffView {
             },
             "left" => self.scroll_sideways(-HORIZONTAL_STEP, cx),
             "right" => self.scroll_sideways(HORIZONTAL_STEP, cx),
-            "escape" if self.mark.is_some() => {
+            "escape" if self.mark.is_some() || self.selection.is_some() => {
                 self.mark = None;
+                self.selection = None;
                 cx.notify();
             }
             _ => return,
@@ -841,9 +880,10 @@ impl DiffView {
                         }))
                         .into_any_element();
                 }
+                let selected = self.is_code_selected(index);
                 self.code_row(index, marked, look)
                     .child(self.gutter(index, line, shown, false, look, cx))
-                    .child(self.code(held, shown, look, cx))
+                    .child(self.code(held, shown, look, cx, index, false, selected))
                     .into_any_element()
             }
             Row::Pair { file, old, new } => {
@@ -855,8 +895,9 @@ impl DiffView {
                         return half.bg(look.theme.colors.foreground.opacity(0.1));
                     };
                     let id = index * 2 + usize::from(!before);
+                    let selected = self.is_code_selected(index);
                     half.child(self.gutter(id, line, shown, before, look, cx))
-                        .child(self.code(held, shown, look, cx))
+                        .child(self.code(held, shown, look, cx, index, before, selected))
                 };
                 self.code_row(index, marked, look)
                     .child(
@@ -998,7 +1039,16 @@ impl DiffView {
             .into_any_element()
     }
 
-    fn code(&self, file: &File, line: &Line, look: &Look, cx: &App) -> AnyElement {
+    fn code(
+        &self,
+        file: &File,
+        line: &Line,
+        look: &Look,
+        cx: &mut Context<Self>,
+        row: usize,
+        before: bool,
+        selected: bool,
+    ) -> AnyElement {
         let text = shown_text(self.document.text(file, line));
         // The web colours a diff with the theme of its code blocks.
         let dark = look.theme.appearance == Appearance::Dark;
@@ -1013,8 +1063,47 @@ impl DiffView {
             .min_w_0()
             .overflow_hidden()
             .px_2()
-            .bg(tint(line.kind, false, &look.theme))
+            .bg(if selected {
+                look.theme.colors.foreground.opacity(0.16)
+            } else {
+                tint(line.kind, false, &look.theme)
+            })
             .text_color(look.theme.colors.code_foreground)
+            .on_mouse_down(cx.listener(move |this, event: &MouseDownEvent, window, cx| {
+                if event.button != MouseButton::Left {
+                    return;
+                }
+                window.focus(&this.focus, cx);
+                this.selection = Some(CodeSelection {
+                    anchor_row: row,
+                    anchor_before: before,
+                    focus_row: row,
+                    focus_before: before,
+                    dragging: true,
+                });
+                cx.notify();
+            }))
+            .on_mouse_move(cx.listener(move |this, event: &MouseMoveEvent, _, cx| {
+                if event.pressed_button != Some(MouseButton::Left) {
+                    return;
+                }
+                if let Some(selection) = &mut this.selection
+                    && selection.dragging
+                    && (selection.focus_row != row || selection.focus_before != before)
+                {
+                    selection.focus_row = row;
+                    selection.focus_before = before;
+                    cx.notify();
+                }
+            }))
+            .on_mouse_up(
+                MouseButton::Left,
+                cx.listener(|this, _: &MouseUpEvent, _, _| {
+                    if let Some(selection) = &mut this.selection {
+                        selection.dragging = false;
+                    }
+                }),
+            )
             .child(if self.options.wrap {
                 div().w_full().child(text)
             } else {
@@ -1025,6 +1114,60 @@ impl DiffView {
                     .child(text)
             })
             .into_any_element()
+    }
+
+    fn is_code_selected(&self, row: usize) -> bool {
+        let Some(selection) = self.selection else {
+            return false;
+        };
+        let (from, to) = (selection.anchor_row.min(selection.focus_row), selection.anchor_row.max(selection.focus_row));
+        (from..=to).contains(&row)
+    }
+
+    /// The selected code lines without gutters or diff markers, in row order.
+    fn selection_text(&self) -> Option<String> {
+        let selection = self.selection?;
+        let from = selection.anchor_row.min(selection.focus_row);
+        let to = selection.anchor_row.max(selection.focus_row);
+        let mut lines = Vec::new();
+        for index in from..=to {
+            match self.rows.get(index).copied() {
+                Some(Row::Line { file, line }) => {
+                    let Some((held, shown)) = self.line(file, line) else {
+                        continue;
+                    };
+                    if matches!(shown.kind, LineKind::Hunk | LineKind::Note) {
+                        continue;
+                    }
+                    lines.push(line_text(self.document.text(held, shown)));
+                }
+                Some(Row::Pair { file, old, new }) => {
+                    let before = if selection.anchor_row <= selection.focus_row {
+                        selection.anchor_before
+                    } else {
+                        selection.focus_before
+                    };
+                    let chosen = match (old, new) {
+                        (Some(old), Some(new)) => Some(if before { old } else { new }),
+                        (Some(old), None) => Some(old),
+                        (None, Some(new)) => Some(new),
+                        (None, None) => None,
+                    };
+                    let Some(line) = chosen else {
+                        continue;
+                    };
+                    let Some((held, shown)) = self.line(file, line) else {
+                        continue;
+                    };
+                    if matches!(shown.kind, LineKind::Hunk | LineKind::Note) {
+                        continue;
+                    }
+                    lines.push(line_text(self.document.text(held, shown)));
+                }
+                _ => {}
+            }
+        }
+        (!lines.is_empty()).then(|| lines.join("\n"))
     }
 
     fn file_row(
@@ -1316,6 +1459,10 @@ pub fn stat(added: u64, removed: u64, font: SharedString, theme: &Theme) -> Div 
 }
 
 /// The line with its tabs as spaces, cut when it is very long.
+fn line_text(text: &str) -> String {
+    text.trim_end_matches(['\r', '\n']).to_owned()
+}
+
 fn shown_text(text: &str) -> SharedString {
     let mut shown = String::with_capacity(text.len().min(LONGEST_LINE) + 4);
     for (index, character) in text.chars().enumerate() {
