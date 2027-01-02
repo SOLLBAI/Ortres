@@ -106,6 +106,34 @@ fn reads_and_refuses_command_lines_as_node_does() {
 }
 
 #[tokio::test]
+async fn theme_set_names_the_clear_command_for_the_same_home() {
+    let machine = Machine::new().await;
+    let base = machine.home.base_dir.to_string_lossy().into_owned();
+    let args = ["theme", "set", "  ", "--base-dir", &base];
+    let Failure(error) = answer(&invocation(&args), &machine.host).unwrap_err();
+    let clear =
+        super::super::service::command(&invocation(&args), &machine.host, "theme clear", &[]);
+    assert!(clear.contains("--base-dir"));
+    assert!(
+        error.contains(&format!("run `{clear}` to remove the theme")),
+        "{error}"
+    );
+
+    let Failure(error) = answer(&invocation(&["theme", "set", "  "]), &machine.host).unwrap_err();
+    let clear = super::super::service::command(
+        &invocation(&["theme", "set", "  "]),
+        &machine.host,
+        "theme clear",
+        &[],
+    );
+    assert!(!clear.contains("--base-dir"));
+    assert!(
+        error.contains(&format!("run `{clear}` to remove the theme")),
+        "{error}"
+    );
+}
+
+#[tokio::test]
 async fn sets_shows_and_clears_a_theme_as_node_does() {
     repeats("ids").await;
 }

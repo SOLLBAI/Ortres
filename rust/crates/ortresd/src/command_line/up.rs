@@ -6,7 +6,9 @@ use futures::FutureExt as _;
 use futures::future::LocalBoxFuture;
 
 use super::Failure;
-use super::connect::{Connect, HEADLESS, LinkOptions, LiveUnlink, Outside, connected_as};
+use super::connect::{
+    Connect, DisconnectHints, HEADLESS, LinkOptions, LiveUnlink, Outside, connected_as,
+};
 use super::home::{Home, Host, refuse_managed_policy, version};
 use super::parse::{Invocation, boolean};
 use super::served_home;
@@ -198,6 +200,13 @@ impl Up<'_> {
         command(self.invocation, self.host, name, more)
     }
 
+    fn disconnect_hints(&self) -> DisconnectHints {
+        DisconnectHints {
+            unlink: self.command("connect unlink", &[]),
+            login: self.command("connect login", &[]),
+        }
+    }
+
     fn write_lan(&self, lan: bool) -> Result<(), Failure> {
         let lan = if lan { "true" } else { "false" };
         write_service_env(self.home, &[("ORTRES_LAN", Some(lan))])
@@ -217,7 +226,10 @@ impl Up<'_> {
             let put_back = self.connect.link.set_desired(DesiredLink::PublishOnly);
             return put_back.map_err(|error| Failure(error.to_string()));
         }
-        self.connect.disconnect(false, terminal).await.map(drop)
+        self.connect
+            .disconnect(false, &self.disconnect_hints(), terminal)
+            .await
+            .map(drop)
     }
 
     /// After a step that may have started the service with the new settings. Returns `failure`, which
@@ -322,7 +334,9 @@ impl Up<'_> {
         // Nothing to run in the background, but what was left on is still turned off.
         if !service.installed && !routes.connect && !routes.lan {
             if current.connect || setup.is_connect_revoked {
-                self.connect.disconnect(false, terminal).await?;
+                self.connect
+                    .disconnect(false, &self.disconnect_hints(), terminal)
+                    .await?;
             }
             if current.lan {
                 self.write_lan(false)?;
@@ -399,7 +413,9 @@ impl Up<'_> {
         let unlinks = !routes.connect && (current.connect || setup.is_connect_revoked);
         let is_tunnel_left = unlinks
             && matches!(
-                self.connect.disconnect(false, terminal).await?,
+                self.connect
+                    .disconnect(false, &self.disconnect_hints(), terminal)
+                    .await?,
                 LiveUnlink::Failed(_)
             );
         let base_dir = self.home.base_dir.to_string_lossy();

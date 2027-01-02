@@ -208,9 +208,10 @@ fn set(
     let expand = |path: &str| expand_home_path(path, &host.home_directory);
     let mut target = expand(js_trim(given));
     if target.is_empty() {
-        return Err(Failure::from(
-            "Provide a theme id or file, or run `t3 theme clear` to remove the theme.".to_owned(),
-        ));
+        let clear = super::service::command(invocation, host, "theme clear", &[]);
+        return Err(Failure::from(format!(
+            "Provide a theme id or file, or run `{clear}` to remove the theme."
+        )));
     }
     let paths = Paths::find(host, invocation.flag("base-dir"))?;
 
