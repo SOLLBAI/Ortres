@@ -269,8 +269,26 @@ const DEFAULT_KEYBINDINGS: &[(&str, &str, Option<&str>)] = &[
     ("l", "usage.limits", Some("usagePageOpen")),
     ("mod+shift+1", "usage.period.day", Some("usagePageOpen")),
     ("mod+shift+2", "usage.period.week", Some("usagePageOpen")),
-    ("mod+shift+3", "usage.period.month", Some("usagePageOpen")),
-    ("mod+shift+4", "usage.period.quarter", Some("usagePageOpen")),
+    (
+        "mod+shift+3",
+        "usage.period.month",
+        Some("usagePageOpen && !isMac"),
+    ),
+    (
+        "mod+shift+4",
+        "usage.period.quarter",
+        Some("usagePageOpen && !isMac"),
+    ),
+    (
+        "mod+alt+3",
+        "usage.period.month",
+        Some("usagePageOpen && isMac"),
+    ),
+    (
+        "mod+alt+4",
+        "usage.period.quarter",
+        Some("usagePageOpen && isMac"),
+    ),
 ];
 
 /// `DEFAULT_KEYBINDINGS` as rules.
@@ -358,8 +376,8 @@ mod tests {
 
     #[test]
     fn compiles_all_default_keybindings() {
-        assert_eq!(default_rules().len(), 90);
-        assert_eq!(default_resolved().len(), 90);
+        assert_eq!(default_rules().len(), 92);
+        assert_eq!(default_resolved().len(), 92);
         assert_eq!(
             serde_json::to_string(&default_resolved()[0].to_json()).expect("serializes"),
             "{\"command\":\"sidebar.toggle\",\"shortcut\":{\"key\":\"b\",\"metaKey\":false,\"ctrlKey\":false,\"shiftKey\":false,\"altKey\":false,\"modKey\":true}}"
@@ -367,7 +385,7 @@ mod tests {
         assert_eq!(
             serde_json::to_string(&default_resolved().last().expect("last").to_json())
                 .expect("serializes"),
-            "{\"command\":\"usage.period.quarter\",\"shortcut\":{\"key\":\"4\",\"metaKey\":false,\"ctrlKey\":false,\"shiftKey\":true,\"altKey\":false,\"modKey\":true},\"whenAst\":{\"type\":\"identifier\",\"name\":\"usagePageOpen\"}}"
+            "{\"command\":\"usage.period.quarter\",\"shortcut\":{\"key\":\"4\",\"metaKey\":false,\"ctrlKey\":false,\"shiftKey\":false,\"altKey\":true,\"modKey\":true},\"whenAst\":{\"type\":\"and\",\"left\":{\"type\":\"identifier\",\"name\":\"usagePageOpen\"},\"right\":{\"type\":\"identifier\",\"name\":\"isMac\"}}}"
         );
     }
 
@@ -433,7 +451,7 @@ mod tests {
 
         let custom = compile_config(&[rule("mod+shift+y", "sidebar.toggle", None)]);
         let merged = merge_with_defaults(&custom);
-        assert_eq!(merged.len(), 90);
+        assert_eq!(merged.len(), 92);
         assert_eq!(
             merged
                 .iter()
@@ -449,7 +467,7 @@ mod tests {
 
         let custom = compile_config(&[rule("mod+shift+y", "workspace.focusNext", None)]);
         let merged = merge_with_defaults(&custom);
-        assert_eq!(merged.len(), 89);
+        assert_eq!(merged.len(), 91);
         assert_eq!(
             merged.first().map(|rule| rule.command.as_str()),
             Some("sidebar.toggle")

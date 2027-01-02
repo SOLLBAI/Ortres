@@ -140,6 +140,47 @@ impl App {
     }
 }
 
+/// A keystroke from GPUI's macOS backend has key `"3"` and no `key_char` for Cmd+Option+3,
+/// because `parse_keystroke` uses the command layout; this walks the real shell key handler.
+#[gpui_kit::test]
+async fn usage_period_shortcuts_follow_macos_key_events(cx: &mut TestAppContext) {
+    let app = App::open(true, cx).await;
+    app.shell.update(cx, |shell, _| shell.is_mac = true);
+    app.go("/usage", cx);
+    let own = app
+        .shell
+        .read_with(cx, |shell, _| shell.focus_handle.clone());
+    cx.update_window(app.window, |_, window, cx| window.focus(&own, cx))
+        .unwrap();
+    app.pass(2, cx);
+    let window_days = |cx: &mut TestAppContext| {
+        app.shell.update(cx, |shell, cx| {
+            let page = shell
+                .front()
+                .expect("a page")
+                .downcast::<crate::screens::usage::UsageScreen>()
+                .expect("usage page");
+            page.read(cx).model().window_days()
+        })
+    };
+    cx.simulate_keystrokes(app.window, "cmd-shift-1");
+    app.pass(1, cx);
+    assert_eq!(window_days(cx), 1);
+    // Cmd+Shift+3 is macOS's screenshot shortcut and must not change the period.
+    cx.simulate_keystrokes(app.window, "cmd-shift-3");
+    app.pass(1, cx);
+    assert_eq!(window_days(cx), 1);
+    cx.simulate_keystrokes(app.window, "cmd-alt-3");
+    app.pass(1, cx);
+    assert_eq!(window_days(cx), 30);
+    cx.simulate_keystrokes(app.window, "cmd-alt-4");
+    app.pass(1, cx);
+    assert_eq!(window_days(cx), 90);
+    cx.simulate_keystrokes(app.window, "cmd-shift-2");
+    app.pass(1, cx);
+    assert_eq!(window_days(cx), 7);
+}
+
 #[gpui_kit::test]
 async fn a_sheet_and_the_page_under_it_do_not_ask_in_turns(cx: &mut TestAppContext) {
     const USAGE: &str = "server.getUsageSummary";

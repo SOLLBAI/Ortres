@@ -34,19 +34,45 @@ use crate::watch_directory_replacements::AbortOnDrop;
 /// one it came to stand beside.
 struct LateDefault {
     id: &'static str,
-    alongside: &'static str,
+    alongside_key: &'static str,
+    alongside_when: &'static str,
     key: &'static str,
     command: &'static str,
     when: &'static str,
+    replace_alongside_when: Option<&'static str>,
 }
 
-static LATE_DEFAULTS: [LateDefault; 1] = [LateDefault {
-    id: "composer.sendBackground:mod+enter",
-    alongside: "mod+alt+enter",
-    key: "mod+enter",
-    command: "composer.sendBackground",
-    when: "composerFocus && draftThreadRoute",
-}];
+static LATE_DEFAULTS: [LateDefault; 3] = [
+    LateDefault {
+        id: "composer.sendBackground:mod+enter",
+        alongside_key: "mod+alt+enter",
+        alongside_when: "composerFocus && draftThreadRoute",
+        key: "mod+enter",
+        command: "composer.sendBackground",
+        when: "composerFocus && draftThreadRoute",
+        replace_alongside_when: None,
+    },
+    // Saved configs keep the old Cmd+Shift+3/4 defaults, which macOS takes for screenshots; they
+    // would also outrank the new Mac rule as the shortcut the Usage page shows.
+    LateDefault {
+        id: "usage.period.month:mod+alt+3",
+        alongside_key: "mod+shift+3",
+        alongside_when: "usagePageOpen",
+        key: "mod+alt+3",
+        command: "usage.period.month",
+        when: "usagePageOpen && isMac",
+        replace_alongside_when: Some("usagePageOpen && !isMac"),
+    },
+    LateDefault {
+        id: "usage.period.quarter:mod+alt+4",
+        alongside_key: "mod+shift+4",
+        alongside_when: "usagePageOpen",
+        key: "mod+alt+4",
+        command: "usage.period.quarter",
+        when: "usagePageOpen && isMac",
+        replace_alongside_when: Some("usagePageOpen && !isMac"),
+    },
+];
 
 impl LateDefault {
     fn rule(&self, key: &str, when: &str) -> KeybindingRule {
@@ -55,6 +81,19 @@ impl LateDefault {
             command: self.command.to_owned(),
             when: Some(when.to_owned()),
         }
+    }
+
+    fn alongside(&self) -> KeybindingRule {
+        self.rule(self.alongside_key, self.alongside_when)
+    }
+
+    fn new_rule(&self) -> KeybindingRule {
+        self.rule(self.key, self.when)
+    }
+
+    fn replacement(&self) -> Option<KeybindingRule> {
+        self.replace_alongside_when
+            .map(|when| self.rule(self.alongside_key, when))
     }
 }
 
@@ -136,12 +175,10 @@ fn missing_defaults(
     let late = pending
         .iter()
         .filter(|late| {
-            let rule = late.rule(late.key, late.when);
-            holds(&late.rule(late.alongside, late.when))
-                && !taken(&rule)
-                && !holds(&late.rule(late.key, "false"))
+            let rule = late.new_rule();
+            holds(&late.alongside()) && !taken(&rule) && !holds(&late.rule(late.key, "false"))
         })
-        .map(|late| late.rule(late.key, late.when))
+        .map(|late| late.new_rule())
         .collect();
     (missing, late)
 }
@@ -204,8 +241,32 @@ impl Owner {
             skipped = missing.split_off(room.clamp(defaults, missing.len()));
             missing.truncate(room);
             if !missing.is_empty() {
+                let appended_late: Vec<&LateDefault> = pending
+                    .iter()
+                    .copied()
+                    .filter(|late| missing.iter().any(|rule| rule == &late.new_rule()))
+                    .collect();
+                let updated_custom: Vec<KeybindingRule> = custom
+                    .into_iter()
+                    .map(|entry| {
+                        appended_late
+                            .iter()
+                            .find_map(|late| {
+                                let replacement = late.replacement()?;
+                                (identity(&entry) == identity(&late.alongside()))
+                                    .then_some(replacement)
+                            })
+                            .unwrap_or(entry)
+                    })
+                    .collect();
                 // Before the rules of the user, so that those win where conditions overlap.
-                self.write(missing.iter().chain(&custom).map(rule_json).collect())?;
+                self.write(
+                    missing
+                        .iter()
+                        .chain(&updated_custom)
+                        .map(rule_json)
+                        .collect(),
+                )?;
             }
         } else {
             self.write(default_rules().iter().map(rule_json).collect())?;
@@ -213,7 +274,7 @@ impl Owner {
 
         let settled = pending
             .iter()
-            .filter(|late| !skipped.contains(&late.rule(late.key, late.when)))
+            .filter(|late| !skipped.contains(&late.new_rule()))
             .map(|late| late.id);
         let before = applied.len();
         applied.extend(settled);

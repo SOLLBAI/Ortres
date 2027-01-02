@@ -55,7 +55,7 @@ impl Default for ShortcutContext {
 }
 
 impl ShortcutContext {
-    fn value(self, name: &str) -> bool {
+    fn value(self, name: &str, is_mac: bool) -> bool {
         match name {
             "terminalFocus" => self.terminal_focus,
             "previewFocus" => self.preview_focus,
@@ -68,6 +68,7 @@ impl ShortcutContext {
             "turnRunning" => self.turn_running,
             "isDesktop" => self.is_desktop,
             "isWeb" => !self.is_desktop,
+            "isMac" => is_mac,
             _ => false,
         }
     }
@@ -236,8 +237,8 @@ struct Rule {
 }
 
 impl Rule {
-    fn holds(&self, context: ShortcutContext) -> bool {
-        let value = |name: &str| context.value(name);
+    fn holds(&self, context: ShortcutContext, is_mac: bool) -> bool {
+        let value = |name: &str| context.value(name, is_mac);
         self.when.as_ref().is_none_or(|when| when.holds(&value))
     }
 }
@@ -286,7 +287,7 @@ impl Keymap {
         self.rules
             .iter()
             .rev()
-            .find(|rule| rule.holds(context) && rule.chord.matches(key, modifiers, is_mac))
+            .find(|rule| rule.holds(context, is_mac) && rule.chord.matches(key, modifiers, is_mac))
             .map(|rule| rule.command.as_str())
     }
 
@@ -296,7 +297,7 @@ impl Keymap {
         self.rules
             .iter()
             .rev()
-            .filter(|rule| rule.holds(context))
+            .filter(|rule| rule.holds(context, is_mac))
             .filter(|rule| claimed.insert(rule.chord.pressed(is_mac)))
             .find(|rule| rule.command == command)
             .map(|rule| rule.chord.display(is_mac))
@@ -522,6 +523,52 @@ mod tests {
         assert_eq!(
             keymap.command_for("k", CTRL, normal, false),
             Some("commandPalette.toggle")
+        );
+    }
+
+    #[test]
+    fn usage_period_shortcuts_avoid_macos_screenshots_and_cover_all_periods() {
+        let keymap = Keymap::defaults();
+        let usage = ShortcutContext {
+            usage_page_open: true,
+            ..ShortcutContext::default()
+        };
+        let mac_shift = state(false, false, true, true);
+        let mac_alt = state(false, true, false, true);
+        // macOS reserves Cmd+Shift+3 and Cmd+Shift+4 for screenshots.
+        assert_eq!(keymap.command_for("3", mac_shift, usage, true), None);
+        assert_eq!(keymap.command_for("4", mac_shift, usage, true), None);
+        assert_eq!(
+            keymap.command_for("1", mac_shift, usage, true),
+            Some("usage.period.day")
+        );
+        assert_eq!(
+            keymap.command_for("2", mac_shift, usage, true),
+            Some("usage.period.week")
+        );
+        assert_eq!(
+            keymap.command_for("3", mac_alt, usage, true),
+            Some("usage.period.month")
+        );
+        assert_eq!(
+            keymap.command_for("4", mac_alt, usage, true),
+            Some("usage.period.quarter")
+        );
+        assert_eq!(
+            keymap.command_for("3", state(true, false, true, false), usage, false),
+            Some("usage.period.month")
+        );
+        assert_eq!(
+            keymap.command_for("4", state(true, false, true, false), usage, false),
+            Some("usage.period.quarter")
+        );
+        assert_eq!(
+            keymap.label("usage.period.month", usage, true).as_deref(),
+            Some("⌥⌘3")
+        );
+        assert_eq!(
+            keymap.label("usage.period.quarter", usage, true).as_deref(),
+            Some("⌥⌘4")
         );
     }
 
