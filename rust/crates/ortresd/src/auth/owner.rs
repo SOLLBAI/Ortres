@@ -231,7 +231,7 @@ pub fn answering(path: &str) -> Answering {
     }
 }
 
-/// The real opener, for [`OPENER`]. No server with a managed policy gets here, so none is read.
+/// The real opener, for [`OPENER`]. A policy that limits clients keeps the server from starting, so none is read.
 pub fn open(granted: Granted) -> BoxFuture<'static, Result<AuthRoutes, String>> {
     async move {
         let Granted { database, server } = granted;

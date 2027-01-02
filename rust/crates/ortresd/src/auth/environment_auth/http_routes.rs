@@ -47,6 +47,7 @@ use crate::cloud::connect_credentials::{ConnectCredentials, ConnectRefusal, Rela
 use crate::cloud::connect_owner::{ConnectOwner, ConnectRequest, Refused};
 use crate::http_cors::{BROWSER_API_CORS_ALLOWED_HEADERS, BROWSER_API_CORS_ALLOWED_METHODS};
 use crate::request_url::request_url;
+use crate::server_settings::under_policy;
 
 /// `API_MAX_BODY_BYTES` in http.ts.
 const MAX_BODY_BYTES: usize = 1024 * 1024;
@@ -102,6 +103,11 @@ pub fn switches_in(settings_path: PathBuf) -> SwitchSource {
 
 /// A missing file holds no settings.
 fn read_settings(path: &Path) -> Option<Map<String, Value>> {
+    // The file does not hold what a managed policy locks; the settings' owner does.
+    if let Some(owner) = under_policy() {
+        let settings = owner(path)?;
+        return settings.as_object().cloned();
+    }
     match std::fs::read(path) {
         Ok(raw) => serde_json::from_slice(&raw).ok(),
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => Some(Map::new()),

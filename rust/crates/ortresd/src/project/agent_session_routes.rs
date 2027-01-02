@@ -134,8 +134,7 @@ impl Sessions {
             event_sink: Arc::clone(&stores.event_sink) as _,
             sql: stores.sql.clone(),
             settings: Arc::new(NodeSettings(Arc::clone(&self.node))),
-            // Node keeps the threads under a policy (OrtresdOrchestration.ts).
-            ceiling: None,
+            ceiling: crate::policy::managed_policy::dispatch_ceiling(),
         };
         import_agent_sessions(&importer, &input).await
     }

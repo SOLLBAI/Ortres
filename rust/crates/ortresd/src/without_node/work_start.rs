@@ -41,9 +41,12 @@ pub async fn start(
     agent_session_routes::find_homes_in(Arc::new(HistorySettings(settings.clone())));
     let (tables, node) = (&prepared.tables, prepared.vcs.node());
     let state_dir = options.base_dir.join("userdata");
-    // A managed policy keeps this mode from starting.
     let local = Arc::new(run::local_threads);
-    let policy = json!({});
+    let managed = settings.managed_policy();
+    let policy = managed.as_ref().map_or_else(
+        || json!({}),
+        |policy| json!({ "document": policy.document, "summary": policy.summary }),
+    );
     let tasks = SCHEDULED_TASKS.activate(tables, Arc::clone(node), local, &policy);
     started("the scheduled tasks", tasks.await)?;
 

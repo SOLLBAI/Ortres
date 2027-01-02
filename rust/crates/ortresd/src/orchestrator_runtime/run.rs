@@ -21,6 +21,7 @@ use ortres_orchestration::run_output_schemas::JsonOutputSchemas;
 use ortres_orchestration::runtime_layer::{
     HostPorts, MakeProviderAuth, OrchestrationRuntime, RunningWorkers, RuntimeStores, layer,
 };
+use ortres_orchestration::runtime_policy::ManagedRuntimeCeiling;
 use ortres_orchestration::sql_client::SqlClient;
 use ortres_orchestration::thread_launch_service::ThreadLaunchInput;
 use ortres_orchestration::thread_management_service::ThreadManagementSendInput;
@@ -70,6 +71,7 @@ use crate::orchestrator_host_ports::reads::{
 use crate::orchestrator_host_ports::settings::NodeSettings;
 use crate::orchestrator_host_ports::workspace::{WorkspaceInputs, workspace_ports};
 use crate::owned_tables::{OwnedTables, now_millis};
+use crate::policy::managed_policy;
 use crate::preview::own_server_browser;
 use crate::preview::port_scanner::discovery::PortDiscovery;
 use crate::preview_agent_activity;
@@ -280,6 +282,15 @@ pub fn run_threads() -> RunThreads {
     Arc::new(|granted| start(granted).boxed())
 }
 
+fn managed_runtime_ceiling() -> Option<ManagedRuntimeCeiling> {
+    let policy = managed_policy::in_force()?;
+    let organization = policy.summary.as_ref()?["organization"].as_str()?;
+    Some(ManagedRuntimeCeiling {
+        organization: organization.to_owned(),
+        max_runtime_mode: managed_policy::max_runtime_mode(policy),
+    })
+}
+
 async fn start(granted: Granted) -> Result<(), String> {
     let server: Server = serde_json::from_value(granted.server)
         .map_err(|error| format!("Node's description of its server cannot be read: {error}"))?;
@@ -450,8 +461,7 @@ async fn start(granted: Granted) -> Result<(), String> {
         inference_servers: Arc::new(ModelServers),
         routes_alike,
         server_settings: Arc::new(NodeServerSettings(Arc::clone(&node))),
-        // Node keeps the threads under a policy (OrtresdOrchestration.ts).
-        managed_policy: None,
+        managed_policy: managed_runtime_ceiling(),
         runtime_policy_sources: Arc::new(PolicySources {
             sql: sql.clone(),
             instances,
@@ -530,8 +540,7 @@ async fn start(granted: Granted) -> Result<(), String> {
         git: worktree_tools.git,
         setup_scripts: workspace.setup_script_runner.clone(),
         task_folders: worktree_tools.task_folders,
-        // Under a policy Node runs the threads.
-        max_runtime_mode: None,
+        max_runtime_mode: managed_policy::dispatch_ceiling(),
     }));
     let running = Arc::new(RunningThreads {
         runtime,

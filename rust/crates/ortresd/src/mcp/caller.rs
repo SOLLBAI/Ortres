@@ -12,6 +12,7 @@ use serde_json::{Map, Value, json};
 
 use super::http_server::write;
 use super::mcp_invocation_context::McpInvocationScope;
+use super::mcp_invocation_context::with_runtime_mode_ceiling;
 use crate::auth::environment_auth::bootstrap_exchange_result::parse_bearer_token;
 use crate::auth::environment_auth::http_routes::McpRefusal;
 use crate::auth::node_request::node_request;
@@ -32,10 +33,12 @@ pub enum Caller {
 impl Caller {
     /// `None` leaves the request to Node, which also words the refusal.
     pub async fn scope(&self, node: &NodeCalls, parts: &Parts) -> Option<McpInvocationScope> {
-        match self {
+        let scope = match self {
             Self::Asked(peer) => ask(node, &parts.method, &parts.headers, *peer).await,
             Self::Known(scope) => Some((**scope).clone()),
-        }
+        };
+        scope
+            .map(|scope| with_runtime_mode_ceiling(scope, crate::policy::managed_policy::ceiling()))
     }
 
     /// Settles the caller at once, so that the refusal is worded here.

@@ -154,6 +154,7 @@ impl Home {
             self.folder.path().join("settings.json"),
             self.folder.path().join("secrets"),
             managed_policy,
+            None,
             vault(),
         )
     }
@@ -190,6 +191,30 @@ fn is_local(payload: Value) -> bool {
         }),
         &session,
     )
+}
+
+#[tokio::test]
+async fn lists_no_models_under_a_list_of_allowed_providers() {
+    let folder = tempfile::tempdir().expect("folder");
+    let settings = folder.path().join("settings.json");
+    std::fs::write(&settings, NOTHING_SAVED).expect("settings");
+    let policy = json!({ "limits": { "providers": { "allowedDrivers": ["codex"] } } });
+    let service = ServerListTextGeneratorModels::new(
+        settings,
+        folder.path().join("secrets"),
+        false,
+        Some(&policy),
+        vault(),
+    );
+    let (address, seen) = fake_api().await;
+    let payload = json!({ "id": "draft", "config": {
+        "kind": "openaiCompatible",
+        "baseUrl": format!("http://{address}/v1"),
+        "apiKey": "golden-key",
+    } });
+    let refused = exit(service.handle(&payload).await).to_string();
+    assert!(refused.contains("turns off text generators"), "{refused}");
+    assert!(seen.lock().expect("seen").is_empty());
 }
 
 #[tokio::test]

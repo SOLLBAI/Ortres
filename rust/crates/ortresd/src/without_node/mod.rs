@@ -597,7 +597,11 @@ async fn own_settings(
     (Arc<DesktopHostChannel>, ShellEnvironment, [AbortOnDrop; 3]),
 )> {
     let state_dir = options.base_dir.join("userdata");
-    let settings = SettingsService::open(&state_dir, state_dir.join("statev2.sqlite"))?;
+    let settings = SettingsService::open_with_policy(
+        &state_dir,
+        state_dir.join("statev2.sqlite"),
+        managed_policy::in_force().cloned(),
+    )?;
     let keybindings = Keybindings::of(state_dir.join("keybindings.json"));
     let (watch, keybindings_watch) = (settings.start().await?, keybindings.start().await?);
     settings::clients::own(&settings);
@@ -840,7 +844,7 @@ async fn prepare_home(
         bail!("the host is empty; 0.0.0.0 stands for every interface");
     }
     let platform = host_process::platform();
-    refuse_managed_policy(platform).await?;
+    managed_policy::put_in_force(policy_to_serve(&policy_deps(), platform).await?);
 
     let base_dir = &options.base_dir;
     let state_dir = base_dir.join("userdata");
@@ -1013,12 +1017,30 @@ pub(crate) async fn installed_policy(
     managed_policy::make(&policy_deps(), platform, "latest", |_| None).await
 }
 
-/// Node enforces a policy; what is served here would not follow one.
+/// The policy to serve under. One that cannot be read, or that has a limit nothing here
+/// enforces, keeps the server from starting.
+async fn policy_to_serve(
+    deps: &PlatformPolicyDeps,
+    platform: &str,
+) -> anyhow::Result<ManagedPolicy> {
+    let policy = managed_policy::make(deps, platform, "latest", |_| None).await?;
+    let unenforced = managed_policy::unenforced_limits(&policy);
+    if !unenforced.is_empty() {
+        bail!(
+            "the managed policy in {} sets {}, which this version does not enforce",
+            policy.path,
+            unenforced.join(", ")
+        );
+    }
+    Ok(policy)
+}
+
+/// The commands that write a home themselves do not follow a policy yet.
 pub(crate) async fn refuse_managed_policy(platform: &str) -> anyhow::Result<()> {
     let policy = installed_policy(platform).await?;
     if policy.summary.is_some() {
         bail!(
-            "a managed policy applies here ({}), which only the Node server enforces",
+            "a managed policy applies here ({}), which this command does not follow yet",
             policy.path
         );
     }
@@ -1237,5 +1259,82 @@ mod tests {
         drop(held.take());
         prepare_home(&options, &mut held, &mut None).await.unwrap();
         assert_eq!(std::fs::read(&seed).unwrap(), first);
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::expect_used, clippy::unwrap_used)]
+mod managed_policy_tests {
+    use ortres_shared::managed_policy_file::run::RegistryKey;
+    use serde_json::{Value, json};
+
+    use super::*;
+
+    /// The real reader, given a temporary file in place of this machine's policy.
+    fn installed(file: &Path) -> PlatformPolicyDeps {
+        let (exists, read) = (file.to_owned(), file.to_owned());
+        PlatformPolicyDeps {
+            spawn: Arc::new(|_, _| Box::pin(async { Err("no commands".to_owned()) })),
+            read_machine_key: Arc::new(|_| Box::pin(async { Ok(None::<RegistryKey>) })),
+            file_exists: Arc::new(move |_| Ok(exists.exists())),
+            read_file: Arc::new(move |_| std::fs::read(&read).map_err(|error| error.to_string())),
+        }
+    }
+
+    async fn start_under(policy: &Value) -> anyhow::Result<ManagedPolicy> {
+        let folder = tempfile::tempdir().unwrap();
+        let file = folder.path().join("policy.json");
+        std::fs::write(&file, policy.to_string()).unwrap();
+        policy_to_serve(&installed(&file), "linux").await
+    }
+
+    #[tokio::test]
+    async fn serves_under_a_policy_it_enforces() {
+        let policy = start_under(&json!({
+            "schemaVersion": 1,
+            "organization": "Example Corp",
+            "settings": { "enableAgentBrowserAccess": { "value": false, "locked": true } },
+            "limits": {
+                "maxRuntimeMode": "auto",
+                "worktreeLayoutCommands": false,
+                "providers": { "allowedDrivers": ["codex"] },
+                "webhookTasks": true,
+            },
+        }))
+        .await
+        .expect("a policy");
+        assert_eq!(
+            policy.summary.as_ref().unwrap()["organization"],
+            "Example Corp"
+        );
+        assert_eq!(
+            managed_policy::max_runtime_mode::<crate::managed_settings::RuntimeMode>(&policy),
+            Some(crate::managed_settings::RuntimeMode::Auto)
+        );
+    }
+
+    #[tokio::test]
+    async fn does_not_start_with_a_limit_it_does_not_enforce() {
+        let refused = start_under(&json!({
+            "schemaVersion": 1,
+            "organization": "Example Corp",
+            "limits": { "connect": false, "clients": ["desktop"] },
+        }))
+        .await
+        .expect_err("a refusal")
+        .to_string();
+        assert!(
+            refused.contains("limits.connect") && refused.contains("limits.clients"),
+            "{refused}"
+        );
+    }
+
+    #[tokio::test]
+    async fn does_not_start_with_a_policy_it_cannot_read() {
+        let refused = start_under(&json!({ "organization": 1 }))
+            .await
+            .expect_err("a refusal");
+        let path = ortres_shared::managed_policy_file::run::managed_policy_path("linux");
+        assert!(refused.to_string().contains(&path), "{refused}");
     }
 }
