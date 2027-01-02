@@ -67,6 +67,13 @@ impl Exposure {
         }
     }
 
+    /// What to go back to when a server does not start with this choice in place of `previous`.
+    /// Never to one that lets in somebody this choice shuts out.
+    pub fn fallback(self, previous: Self) -> Option<Self> {
+        let opens_more = previous.network && !self.network || previous.serve && !self.serve;
+        (!opens_more).then_some(previous)
+    }
+
     /// Other devices save the address, so it should stay the same over starts.
     pub fn wants_fixed_port(self) -> bool {
         self.network || self.serve
@@ -109,6 +116,22 @@ mod tests {
             let read: Value = serde_json::from_str(&text).unwrap();
             assert_eq!(Exposure::saved(&read), exposure);
         }
+    }
+
+    #[test]
+    fn a_failed_start_never_lets_more_in_than_was_asked() {
+        let of = |network, serve| Exposure {
+            network,
+            serve,
+            ..Exposure::default()
+        };
+        let (local, lan, tailscale) = (of(false, false), of(true, false), of(false, true));
+        assert_eq!(lan.fallback(local), Some(local));
+        assert_eq!(of(true, true).fallback(lan), Some(lan));
+        assert_eq!(local.fallback(lan), None);
+        assert_eq!(local.fallback(tailscale), None);
+        assert_eq!(lan.fallback(of(true, true)), None);
+        assert_eq!(lan.fallback(tailscale), None);
     }
 
     #[test]

@@ -83,6 +83,8 @@ pub const NOT_DISABLED_SERVE: &str = "Could not disable Tailscale HTTPS";
 pub const ENABLE_SERVE_LABEL: &str = "Enable Tailscale HTTPS";
 pub const USE_SERVE: &str =
     "Use Tailscale Serve to expose this backend through a MagicDNS HTTPS URL.";
+pub const SERVE_UNREACHABLE: &str =
+    "On, but not reachable yet. Check that Tailscale is running and that its HTTPS port is free.";
 pub const TURN_ON_NETWORK: &str = "Turn on Network access to detect Tailscale.";
 pub const START_TAILSCALE: &str = "Start Tailscale to set up HTTPS access through MagicDNS.";
 pub const SET_UP_SERVE_TITLE: &str = "Set up Tailscale HTTPS?";

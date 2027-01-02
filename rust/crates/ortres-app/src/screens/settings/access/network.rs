@@ -181,23 +181,23 @@ impl AccessScreen {
             .endpoints
             .iter()
             .find(|it| it.kind == endpoints::Kind::TailscaleHttps);
+        let serve = reach.exposure.serve;
         let description = match https {
             Some(https) if https.available => https.url.clone(),
+            _ if serve => copy::SERVE_UNREACHABLE.to_owned(),
             Some(_) => copy::USE_SERVE.to_owned(),
-            None if !reach.exposure.network && !reach.exposure.serve => {
-                copy::TURN_ON_NETWORK.to_owned()
-            }
+            None if !reach.exposure.network => copy::TURN_ON_NETWORK.to_owned(),
             None => copy::START_TAILSCALE.to_owned(),
         };
         let mut row = SettingsRow::new("access-serve", copy::TAILSCALE_HTTPS);
         row = row.description(description);
-        if let Some(https) = https {
-            let available = https.available;
-            let denial = reach.denial.clone().filter(|_| !available);
+        // Without an address it can still be turned off.
+        if https.is_some() || serve {
+            let denial = reach.denial.clone().filter(|_| !serve);
             let port = reach.exposure.serve_port;
             row = row.managed(denial.is_some(), denial.clone()).control(
                 Switch::new("access-serve-switch")
-                    .checked(available)
+                    .checked(serve)
                     .disabled(denial.is_some())
                     .aria_label(copy::ENABLE_SERVE_LABEL)
                     .on_change(cx.listener(move |this, on: &bool, window, cx| {

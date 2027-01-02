@@ -227,7 +227,7 @@ pub fn clear_refusal(cx: &mut App) {
 }
 
 /// Keeps the choice and starts the server again with it, which interrupts what runs. A server
-/// that does not start with it goes back to what it had.
+/// that does not start with it goes back to what it had, unless that lets more in.
 pub fn set_exposure(
     exposure: Exposure,
     change: Change,
@@ -238,11 +238,11 @@ pub fn set_exposure(
         return Ok(());
     }
     cx.update_global::<OwnServer, _>(|own, _| {
-        let previous = own.exposure;
+        let fallback = exposure.fallback(own.exposure);
         own.exposure = exposure;
-        own.pending = Some((Some(change), previous));
+        own.pending = fallback.map(|previous| (Some(change), previous));
         own.refusal = None;
-        relaunch(own, Some(previous));
+        relaunch(own, fallback);
     });
     cx.refresh_windows();
     Ok(())
