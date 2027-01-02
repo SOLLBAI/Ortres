@@ -796,11 +796,22 @@ async fn answer(
             let Some(identity) = connect.link(options, terminal).await? else {
                 return Ok(());
             };
-            let next = if is_publish_only {
-                "Start T3 to publish agent activity (no managed tunnel).".to_owned()
+            let purpose = if is_publish_only {
+                "publish agent activity (no managed tunnel)"
+            } else {
+                "make this machine reachable"
+            };
+            let running = read_live_server_runtime_state(&connect.home.runtime_state()).is_some();
+            let next = if running {
+                let restart = command("service restart");
+                format!(
+                    "A T3 Code server is already running. Restart it to {purpose}: run `{restart}` for the background service, or stop the server and start it again."
+                )
+            } else if is_publish_only {
+                format!("Start T3 to {purpose}.")
             } else {
                 let serve = command("serve");
-                format!("Start the server with `{serve}` to make this machine reachable.")
+                format!("Start the server with `{serve}` to {purpose}.")
             };
             let who = connected_as(identity.as_deref());
             terminal.say(&format!("✓ Authorized{who}\n\nNext\n  {next}"));

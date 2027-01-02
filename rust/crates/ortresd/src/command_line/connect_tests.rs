@@ -185,6 +185,19 @@ async fn signs_in_once_and_links() {
 }
 
 #[tokio::test]
+async fn a_link_while_a_server_runs_asks_for_a_restart() {
+    let machine = Machine::new().await;
+    machine.record_server("http://127.0.0.1:3773");
+    let (outside, _) = outside(signs_in(), Tool::Installed);
+    let args = ["connect", "link"];
+    let (result, said) = told(&machine, &outside, &args, None).await;
+    assert_eq!(result, Ok(()));
+    assert!(said.contains("already running"), "{said}");
+    assert!(said.contains("service restart"), "{said}");
+    assert!(!said.contains("Start the server with"), "{said}");
+}
+
+#[tokio::test]
 async fn asks_nothing_of_anybody_without_the_relay_client() {
     for (tool, answers, said_last) in [
         (
