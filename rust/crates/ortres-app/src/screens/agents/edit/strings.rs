@@ -3,6 +3,11 @@
 pub const NEW_AGENT: &str = "New agent";
 pub const NEW_AGENT_HINT: &str = "One specialist, set up step by step.";
 pub const CREATE_AN_AGENT: &str = "Create an agent";
+pub const ADD_TO_TEAM: &str = "Add agent to {team}";
+pub const ADD_EXISTING: &str = "Add existing agents";
+pub const ADD_NEW: &str = "Create a new agent";
+pub const ADD_AGENT: &str = "Add agent";
+pub const ADD_AGENTS: &str = "Add {count} agents";
 pub const CLOSE: &str = "Close";
 
 pub const DESCRIBE_ROLE: &str = "Describe the role";
@@ -13,7 +18,7 @@ pub const START_FROM_TEMPLATE: &str = "Start from a template";
 pub const CUSTOM_CONFIGURATION: &str = "Custom configuration";
 pub const NAME_EXAMPLE: &str = "Backend Platform Agent";
 pub const NAME_MISSING: &str = "Give the agent a name.";
-pub const JOB_TITLE_HINT: &str = "Shown under the name and given to the agent as \"You are @Name, Backend developer\". The team position (Manager / Member) is set in the team, not here.";
+pub const JOB_TITLE_HINT: &str = "Shown under the name. Manager or member is set in the team.";
 pub const DESCRIPTION_EXAMPLE: &str = "What this agent owns and when to delegate";
 
 pub const NO_PROVIDER: &str = "No provider is connected.";

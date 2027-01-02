@@ -23,13 +23,11 @@ use super::menus::{self, Place, TeamAccess};
 use super::rules::RulesPanel;
 use super::strings::{UNDO, count, with};
 use super::team_edit::details::{self, EditTeam};
-use super::team_edit::picker::{MemberPicker, Picked};
 use super::workspace::document::{
     self as document, MemberBadge, Status, flag, list, manager_id, member_badge, number,
     shown_status, some_text, text,
 };
 use super::workspace::providers::harness_label;
-use super::workspace::team_form::{Entry, build_members};
 use super::workspace::{Conversation, PageEvent, Workspace, edits, runs};
 use crate::theme::Theme;
 use crate::ui::{Button, ButtonSize, ButtonVariant, IconButton};
@@ -53,7 +51,6 @@ pub fn render(
 enum View {
     Main,
     Rules(Entity<RulesPanel>),
-    Add(Entity<MemberPicker>, Vec<Entry>),
 }
 
 pub struct Overview {
@@ -121,55 +118,6 @@ impl Overview {
 
     fn tell(&self, event: PageEvent, cx: &mut Context<Self>) {
         self.workspace.update(cx, |_, cx| cx.emit(event));
-    }
-
-    pub fn open_add(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let workspace = self.workspace.clone();
-        let picker = cx.new(|cx| MemberPicker::new(workspace, window, cx).existing_only());
-        cx.subscribe(&picker, |this, _, Picked(picked), cx| {
-            if let View::Add(_, members) = &mut this.view {
-                members.clone_from(picked);
-            }
-            cx.notify();
-        })
-        .detach();
-        self.view = View::Add(picker, Vec::new());
-        cx.notify();
-    }
-
-    fn add_members(&mut self, cx: &mut Context<Self>) {
-        let View::Add(_, entries) = std::mem::replace(&mut self.view, View::Main) else {
-            return;
-        };
-        let doc = self.workspace.read(cx).doc();
-        let Some(group) = document::group(doc, self.team()) else {
-            return;
-        };
-        let mode = some_text(group, "defaultExecutionMode").map(str::to_owned);
-        let mut members = build_members(
-            doc,
-            self.team(),
-            manager_id(group).unwrap_or_default(),
-            &entries,
-        );
-        // A team with an access level set gives it to members added later.
-        if let Some(mode) = mode {
-            for member in &mut members {
-                member["executionMode"] = json!(mode);
-                member["followsTeamAccess"] = json!(true);
-            }
-        }
-        self.workspace.update(cx, |workspace, cx| {
-            workspace.edit(
-                move |doc| {
-                    for member in &members {
-                        edits::add_agent(doc, member);
-                    }
-                },
-                cx,
-            );
-        });
-        cx.notify();
     }
 
     pub fn edit_team(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -323,7 +271,10 @@ impl Overview {
                     s::ADD_AGENT,
                     theme,
                     cx,
-                    |this, _, window, cx| this.open_add(window, cx),
+                    |this, _, _, cx| {
+                        let add = format!("/agents/new?type=agent&groupId={}", this.team());
+                        crate::shell::navigate(&add, cx);
+                    },
                 ))
                 .child(self.quick_action(
                     IconName::Workflow,
@@ -757,84 +708,6 @@ impl Overview {
             .children(plans.map(|plans| row(s::PLANS, s::PLANS_HINT, plans)))
     }
 
-    fn adding(
-        &self,
-        picker: &Entity<MemberPicker>,
-        picked: usize,
-        group: &Value,
-        cx: &Context<Self>,
-    ) -> Div {
-        let parent = manager_id(group).map_or_else(String::new, |id| format!("&parent={id}"));
-        let create = format!("/agents/new?type=agent&groupId={}{parent}", self.team());
-        let back = cx.listener(|this: &mut Self, _: &ClickEvent, _, cx| {
-            this.view = View::Main;
-            cx.notify();
-        });
-        let cancel = cx.listener(|this: &mut Self, _: &ClickEvent, _, cx| {
-            this.view = View::Main;
-            cx.notify();
-        });
-        div()
-            .pt_3()
-            .px(px(10.))
-            .pb_3()
-            .flex()
-            .flex_col()
-            .gap_2()
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap_1()
-                    .child(
-                        IconButton::new("add-back", IconName::ArrowLeft)
-                            .label(s::BACK_TO_MEMBERS)
-                            .variant(ButtonVariant::Ghost)
-                            .size(ButtonSize::IconSm)
-                            .on_click(back),
-                    )
-                    .child(
-                        div()
-                            .text_xs()
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .child(s::ADD_AGENT),
-                    ),
-            )
-            .child(picker.clone())
-            .child(
-                Button::new("add-create")
-                    .label(s::CREATE_NEW)
-                    .variant(ButtonVariant::Outline)
-                    .size(ButtonSize::Sm)
-                    .on_click(move |_, _, cx| crate::shell::navigate(&create, cx)),
-            )
-            .child(
-                div()
-                    .flex()
-                    .justify_end()
-                    .gap_2()
-                    .child(
-                        Button::new("add-cancel")
-                            .label(s::CANCEL)
-                            .variant(ButtonVariant::GhostMuted)
-                            .size(ButtonSize::Sm)
-                            .on_click(cancel),
-                    )
-                    .child(
-                        Button::new("add-members")
-                            .label(if picked > 1 {
-                                with(s::ADD_AGENTS, "count", &picked.to_string())
-                            } else {
-                                s::ADD_AGENT.to_owned()
-                            })
-                            .icon(IconName::Plus)
-                            .size(ButtonSize::Sm)
-                            .disabled(picked == 0)
-                            .on_click(cx.listener(|this, _, _, cx| this.add_members(cx))),
-                    ),
-            )
-    }
-
     fn agent_head(&self, agent: &Value, can_edit: bool, theme: &Theme, cx: &Context<Self>) -> Div {
         let workspace = self.workspace.read(cx);
         let name = text(agent, "name").to_owned();
@@ -1125,10 +998,7 @@ impl Render for Overview {
         if let Some(group) = &group {
             body = match &self.view {
                 View::Rules(rules) => body.child(rules.clone()),
-                View::Add(picker, members) if can_edit => {
-                    body.child(self.adding(picker, members.len(), group, cx))
-                }
-                _ => body
+                View::Main => body
                     .child(self.head(group, can_edit, &theme, cx))
                     .child(self.members(group, can_edit, &theme, cx))
                     .child(self.rules(group, &theme, cx))

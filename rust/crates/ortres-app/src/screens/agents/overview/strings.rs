@@ -35,11 +35,6 @@ pub const PLANS: &str = "Plans";
 pub const PLANS_HINT: &str = "When the manager checks with you";
 pub const DELETE_TEAM: &str = "Delete team";
 
-pub const BACK_TO_MEMBERS: &str = "Back to members";
-pub const CREATE_NEW: &str = "Create new agent";
-pub const CANCEL: &str = "Cancel";
-pub const ADD_AGENTS: &str = "Add {count} agents";
-
 pub const SPECIALIST: &str = "Specialist agent";
 pub const DETAILS_AND_SETTINGS: &str = "Details and settings";
 pub const CURRENT_TASK: &str = "Current task";

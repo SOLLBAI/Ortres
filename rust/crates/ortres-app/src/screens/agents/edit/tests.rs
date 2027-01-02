@@ -3,6 +3,7 @@ use std::sync::Arc;
 
 use gpui_kit::test::TestWindowExt as _;
 
+use super::super::workspace::team_form::existing_entry;
 use super::super::workspace::tests::{Server, open_on_server};
 use super::*;
 
@@ -180,5 +181,89 @@ fn a_taken_name_stops_the_next_step(cx: &mut TestAppContext) {
             window.render_frame(cx);
         });
         page.read_with(cx, |page, _| assert_eq!(page.step, step, "{name}"));
+    }
+}
+
+const TEAM: &str = "team-shop";
+
+fn in_team() -> Request {
+    Request {
+        group: Some(TEAM.into()),
+        ..Request::default()
+    }
+}
+
+#[gpui_kit::test]
+fn an_agent_joins_with_the_access_of_the_team(cx: &mut TestAppContext) {
+    let (page, cx) = open(cx, in_team());
+    cx.simulate_resize(size(px(1000.), px(900.)));
+    page.update(cx, |page, cx| {
+        page.workspace.update(cx, |workspace, cx| {
+            let mode = json!({ "defaultExecutionMode": "manual" });
+            workspace.update_group(TEAM, mode, cx);
+        });
+        page.picker.update(cx, |picker, cx| {
+            picker.follow(&[existing_entry("docs")]);
+            cx.notify();
+        });
+    });
+    cx.update(|window, cx| {
+        window.render_frame(cx);
+        window.click("add-members", cx);
+    });
+    page.read_with(cx, |page, cx| {
+        let members = document::members(page.workspace.read(cx).doc(), TEAM);
+        let added = members.last().unwrap();
+        assert_eq!(members.len(), 5);
+        assert_eq!(added["executionMode"], "manual");
+        assert_eq!(added["parentId"], "mia");
+    });
+}
+
+#[gpui_kit::test]
+fn a_team_without_a_free_agent_starts_on_a_new_one(cx: &mut TestAppContext) {
+    let (page, cx) = open(cx, in_team());
+    cx.simulate_resize(size(px(1000.), px(900.)));
+    let makes_new = |cx: &mut VisualTestContext| {
+        cx.update(|window, cx| window.render_frame(cx));
+        cx.update(|window, _| window.try_find("agent-next").is_some())
+    };
+    assert!(!makes_new(cx));
+    page.update(cx, |page, cx| {
+        page.workspace.update(cx, |workspace, cx| {
+            workspace.edit(
+                |doc| {
+                    if let Some(agents) = doc["agents"].as_array_mut() {
+                        agents.retain(|agent| some_text(agent, "groupId").is_some());
+                    }
+                },
+                cx,
+            );
+        });
+    });
+    assert!(makes_new(cx));
+    cx.update(|window, cx| window.click(s::ADD_EXISTING, cx));
+    assert!(!makes_new(cx));
+}
+
+#[gpui_kit::test]
+fn an_icon_from_the_picture_menu_becomes_the_avatar(cx: &mut TestAppContext) {
+    let (page, cx) = open(cx, Request::default());
+    cx.simulate_resize(size(px(1000.), px(900.)));
+    for (pressed, avatar) in [("avatar-🦊", Some("🦊")), ("avatar-clear", None)] {
+        for id in ["avatar-face", pressed] {
+            cx.update(|window, cx| {
+                // The menu finds its place in the first frame it is drawn in.
+                window.render_frame(cx);
+                window.render_frame(cx);
+                window.click(id, cx);
+            });
+            cx.run_until_parked();
+        }
+        assert_eq!(some_text(&draft(&page, cx), "avatar"), avatar);
+        cx.update(|window, cx| {
+            window.render_frame(cx);
+            assert!(window.try_find("avatar-upload").is_none());
+        });
     }
 }
