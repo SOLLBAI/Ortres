@@ -233,6 +233,72 @@ pub fn render_boot_service_plist(
     lines.join("\n")
 }
 
+/// `plist=$1; target=$2; shift 2; "$@"; status=$?; rm -f "$plist"; launchctl bootout "$target" >/dev/null 2>&1 || true; exit "$status"`.
+pub(super) const LAUNCHD_HANDOFF_SCRIPT: &str = r#"plist=$1; target=$2; shift 2; "$@"; status=$?; rm -f "$plist"; launchctl bootout "$target" >/dev/null 2>&1 || true; exit "$status""#;
+/// Shell, not `ortres service restart`: the unit's launcher copy lacks the modules a CLI command loads.
+pub(super) const LAUNCHD_RELOAD_SCRIPT: &str = r#"launchctl bootout --wait "$1"; launchctl enable "$1"; launchctl bootstrap "$2" "$3" || launchctl bootstrap "$2" "$3""#;
+
+/// A one-shot agent that runs the install or reload after the running agent exits.
+pub(super) fn render_launchd_handoff_plist(
+    label: &str,
+    program: &[String],
+    home_dir: &str,
+    environment_path: &str,
+    install_bin_dir: Option<&str>,
+    log_path: &str,
+) -> String {
+    let mut lines = vec![
+        r#"<?xml version="1.0" encoding="UTF-8"?>"#.to_string(),
+        r#"<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">"#.to_string(),
+        r#"<plist version="1.0">"#.to_string(),
+        "<dict>".to_string(),
+        "  <key>Label</key>".to_string(),
+        format!("  <string>{}</string>", escape_xml_text(label)),
+        "  <key>ProgramArguments</key>".to_string(),
+        "  <array>".to_string(),
+    ];
+    lines.extend(
+        program
+            .iter()
+            .map(|argument| format!("    <string>{}</string>", escape_xml_text(argument))),
+    );
+    lines.extend([
+        "  </array>".to_string(),
+        "  <key>EnvironmentVariables</key>".to_string(),
+        "  <dict>".to_string(),
+        "    <key>HOME</key>".to_string(),
+        format!("    <string>{}</string>", escape_xml_text(home_dir)),
+        "    <key>PATH</key>".to_string(),
+        format!("    <string>{}</string>", escape_xml_text(environment_path)),
+    ]);
+    if let Some(install_bin_dir) = install_bin_dir {
+        lines.extend([
+            "    <key>ORTRES_INSTALL_BIN_DIR</key>".to_string(),
+            format!("    <string>{}</string>", escape_xml_text(install_bin_dir)),
+        ]);
+    }
+    let log_path = escape_xml_text(log_path);
+    lines.extend([
+        format!("    <key>{SERVICE_UNIT_ENV}</key>"),
+        "    <string></string>".to_string(),
+        "  </dict>".to_string(),
+        "  <key>WorkingDirectory</key>".to_string(),
+        format!("  <string>{}</string>", escape_xml_text(home_dir)),
+        "  <key>RunAtLoad</key>".to_string(),
+        "  <true/>".to_string(),
+        "  <key>KeepAlive</key>".to_string(),
+        "  <false/>".to_string(),
+        "  <key>StandardOutPath</key>".to_string(),
+        format!("  <string>{log_path}</string>"),
+        "  <key>StandardErrorPath</key>".to_string(),
+        format!("  <string>{log_path}</string>"),
+        "</dict>".to_string(),
+        "</plist>".to_string(),
+        String::new(),
+    ]);
+    lines.join("\n")
+}
+
 /// Task Scheduler can neither set variables nor redirect output, so the launcher takes them as
 /// flags. A console program started by a task opens a window unless a headless console hosts it.
 /// No XML declaration: the file is written as UTF-16LE with a BOM (see `encode_service_task`).

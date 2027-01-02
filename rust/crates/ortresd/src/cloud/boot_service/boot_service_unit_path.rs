@@ -607,8 +607,12 @@ pub async fn make(input: BootServiceInput, context: BootServiceContext) -> BootS
     });
     // Root under sudo must not reach or start a separate root service.
     let root_under_sudo = uid == Some(0) && !config_or_empty("SUDO_USER").is_empty();
-    let running_inside_service = [BOOT_SERVICE_UNIT_FILE, BOOT_SERVICE_TASK_FILE]
-        .contains(&config_or_empty(SERVICE_UNIT_ENV).as_str());
+    let running_inside_service = [
+        BOOT_SERVICE_UNIT_FILE,
+        BOOT_SERVICE_PLIST_FILE,
+        BOOT_SERVICE_TASK_FILE,
+    ]
+    .contains(&config_or_empty(SERVICE_UNIT_ENV).as_str());
     // Without a login session nothing sets this, so `--user` commands cannot find the user bus.
     // The directory only appears once lingering starts the manager, so it need not exist yet.
     let runner = match uid {
