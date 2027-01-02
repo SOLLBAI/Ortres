@@ -710,6 +710,81 @@ async fn observes_official_subagent_results_without_inventing_child_threads() {
     assert_eq!(item["childThreadId"], Value::Null);
 }
 
+#[tokio::test]
+async fn maps_each_omp_task_to_a_subagent_item_with_its_outcome() {
+    let (fake, mut runtime, _) = started().await;
+    fake.emit(json!({ "type": "agent_start" }));
+    let mut end = tool_end(
+        "call_task",
+        "task",
+        json!({
+            "content": [{ "type": "text", "text": "done" }],
+            "details": {
+                "results": [
+                    {
+                        "index": 0,
+                        "id": "scout-1",
+                        "agent": "scout",
+                        "agentSource": "bundled",
+                        "task": "map the repo",
+                        "exitCode": 0,
+                        "output": "repo has one file",
+                        "stderr": "",
+                        "truncated": false,
+                        "durationMs": 10,
+                        "resolvedModel": "anthropic/claude-haiku-5-5",
+                    },
+                    {
+                        "index": 1,
+                        "id": "worker-1",
+                        "agent": "worker",
+                        "agentSource": "bundled",
+                        "task": "fix the bug",
+                        "exitCode": 1,
+                        "output": "",
+                        "stderr": "",
+                        "truncated": false,
+                        "error": "apply failed",
+                        "durationMs": 20,
+                    },
+                ],
+            },
+        }),
+    );
+    end["isError"] = json!(false);
+    fake.emit(end);
+
+    let mut subagents = Vec::new();
+    let mut items = Vec::new();
+    while subagents.len() < 2 || items.len() < 2 {
+        let event = runtime
+            .take_event(|event| {
+                event["type"] == "subagent.updated"
+                    || (event["type"] == "turn_item.updated"
+                        && event["turnItem"]["type"] == "subagent")
+            })
+            .await;
+        if event["type"] == "subagent.updated" {
+            subagents.push(event["subagent"].clone());
+        } else {
+            items.push(event["turnItem"].clone());
+        }
+    }
+    subagents.sort_by_key(|subagent| subagent["title"].as_str().unwrap().to_owned());
+    assert_eq!(subagents.len(), 2);
+    assert_eq!(subagents[0]["title"], "scout");
+    assert_eq!(subagents[0]["prompt"], "map the repo");
+    assert_eq!(subagents[0]["status"], "completed");
+    assert_eq!(subagents[0]["result"], "repo has one file");
+    assert_eq!(subagents[0]["model"], "anthropic/claude-haiku-5-5");
+    assert_eq!(subagents[1]["title"], "worker");
+    assert_eq!(subagents[1]["prompt"], "fix the bug");
+    assert_eq!(subagents[1]["status"], "failed");
+    assert_eq!(subagents[1]["result"], "apply failed");
+    assert_eq!(items.len(), 2);
+    assert!(items.iter().all(|item| item["childThreadId"].is_null()));
+}
+
 /// The statuses of the subagents and the background flags up to the marker tool.
 async fn collect(
     fake: &FakePi,
