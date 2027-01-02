@@ -499,7 +499,7 @@ mod tests {
             ("name+tag@domain@host:a/b", "host", "a/b"),
             ("user+tag@[::1]:a/b", "[::1]", "a/b"),
             ("host:a@b/c", "host", "a%40b/c"),
-            ("host:a@b:c/d", "host", "a%40b%3Ac/d"),
+            ("host:a@b:c/d", "host", "a%40b%3ac/d"),
         ] {
             assert_eq!(
                 parse_git_remote_repository(remote, false),
@@ -507,6 +507,7 @@ mod tests {
                 "{remote}"
             );
         }
+        assert_eq!(normalize_git_remote_url("host:a@b:c/d"), "host/a%40b%3ac/d");
     }
 
     #[test]
