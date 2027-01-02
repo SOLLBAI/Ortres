@@ -159,6 +159,36 @@ fn input_goes_out_only_with_control(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn composed_text_is_sent_once_on_commit(cx: &mut TestAppContext) {
+    use gpui_kit::EntityInputHandler as _;
+
+    let (server, view, window) = open(cx);
+    emit_box(&server, None);
+    cx.run_until_parked();
+    cx.update_window(window, |_, window, cx| {
+        view.update(cx, |view, cx| {
+            view.replace_and_mark_text_in_range(None, "にほん", Some(0..3), window, cx);
+            assert_eq!(view.composing.as_deref(), Some("にほん"));
+            assert_eq!(view.marked_text_range(window, cx), Some(0..3));
+        });
+    })
+    .unwrap();
+    assert!(server.sent.borrow().is_empty());
+    cx.update_window(window, |_, window, cx| {
+        view.update(cx, |view, cx| {
+            view.replace_text_in_range(Some(0..3), "にほん", window, cx);
+            assert_eq!(view.composing, None);
+            assert_eq!(view.marked_text_range(window, cx), None);
+        });
+    })
+    .unwrap();
+    assert_eq!(
+        *server.sent.borrow(),
+        [json!({ "type": "text", "text": "にほん" })]
+    );
+}
+
+#[gpui_kit::test]
 fn a_closed_page_ends_its_stream(cx: &mut TestAppContext) {
     let (server, view, _) = open(cx);
     server.emit(PreviewEvent::Gone);
