@@ -5,6 +5,7 @@
 
 use std::io;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::Duration;
 
 use tokio::io::AsyncWriteExt;
@@ -15,11 +16,13 @@ use super::boot_service_unit_path::{
     BootServiceRestart, BootServiceUnsupportedError, BootServiceUpdatePendingError, SelectionLease,
     cause_error, exit_error, runtime_paths_of, write_durably,
 };
-use super::default_systemd_unit_dir::{process_input, read_systemd_unit_directory};
+use super::default_systemd_unit_dir::{join_path, process_input, read_systemd_unit_directory};
 use super::{
-    BOOT_SERVICE_UNIT_FILE, BootServiceBaseDirUnsupportedError, BootServiceCommandError,
-    BootServiceHandoff, BootServiceManager, BootServiceManagerKind, BootServicePlan,
-    BootServiceStep, BootServiceStepAction, boot_service_base_dir_of, systemd_unsafe_value,
+    BOOT_SERVICE_LAUNCHD_LABEL, BOOT_SERVICE_UNIT_FILE, BootServiceBaseDirUnsupportedError,
+    BootServiceCommandError, BootServiceHandoff, BootServiceManager, BootServiceManagerKind,
+    BootServicePlan, BootServiceStep, BootServiceStepAction, LAUNCHD_HANDOFF_SCRIPT,
+    LAUNCHD_RELOAD_SCRIPT, boot_service_base_dir_of, render_launchd_handoff_plist,
+    systemd_unsafe_value,
 };
 use crate::cloud::pinned_runtime::{
     PinnedRuntimeError, PinnedRuntimeInstallError, PinnedRuntimeInstallInput, PinnedRuntimePaths,
@@ -373,6 +376,83 @@ impl BootServiceInner {
         Ok(())
     }
 
+    async fn launchd_job_state(&self) -> &'static str {
+        let target = format!(
+            "gui/{}/{}",
+            self.context.user_id.unwrap_or_default(),
+            BOOT_SERVICE_LAUNCHD_LABEL
+        );
+        match self.probe("launchctl", &["print", &target]).await {
+            Some(output) if output.code == Some(0) => "loaded",
+            // launchctl exits 113 when the service is absent from the gui domain.
+            Some(output) if output.code == Some(113) => "unloaded",
+            _ => "unknown",
+        }
+    }
+
+    /// `bootout` from inside the launch agent kills this process before `bootstrap` runs, so a
+    /// one-shot agent runs the install or reload after it exits.
+    async fn hand_off_to_launch_agent(
+        &self,
+        program: Vec<String>,
+        queued: bool,
+    ) -> Result<(), BootServiceError> {
+        let domain_target = format!("gui/{}", self.context.user_id.unwrap_or_default());
+        let runtime_dir = join_path("darwin", &[&self.base_dir, "runtime"]);
+        static NEXT_HANDOFF_ID: AtomicU32 = AtomicU32::new(0);
+        let id = NEXT_HANDOFF_ID.fetch_add(1, Ordering::Relaxed);
+        let id = format!("{:08x}", id.wrapping_mul(2_654_435_761));
+        let label = format!("{BOOT_SERVICE_LAUNCHD_LABEL}.handoff.{id}");
+        let plist_path = join_path("darwin", &[&runtime_dir, &format!(".handoff-{id}.plist")]);
+        let mut arguments = vec![
+            "/bin/sh".to_owned(),
+            "-c".to_owned(),
+            LAUNCHD_HANDOFF_SCRIPT.to_owned(),
+            "_".to_owned(),
+            plist_path.clone(),
+            format!("{domain_target}/{label}"),
+        ];
+        arguments.extend(program);
+        let plist = render_launchd_handoff_plist(
+            &label,
+            &arguments,
+            &self.home_dir,
+            &self.environment_path,
+            self.install_bin_dir.as_deref(),
+            &self.log_path,
+        );
+        let mut restart_mark = if queued {
+            Some(self.mark_restart().await)
+        } else {
+            None
+        };
+        let result = async {
+            tokio::fs::create_dir_all(&runtime_dir).await?;
+            write_private(&plist_path, plist.as_bytes()).await?;
+            if let Err(error) = self
+                .run_step(
+                    "handing off to a one-shot launch agent",
+                    "launchctl",
+                    &["bootstrap", &domain_target, &plist_path],
+                    None,
+                )
+                .await
+            {
+                let _ = remove_if_present(&plist_path).await;
+                return Err(BootServiceError::Command(error));
+            }
+            Ok(())
+        }
+        .await;
+        if result.is_ok()
+            && let Some(mark) = restart_mark.as_mut()
+        {
+            // The outgoing server still needs to read the marker.
+            mark.0 = None;
+        }
+        result
+    }
+
     async fn hand_off_restart(
         &self,
         handoff: &BootServiceHandoff,
@@ -674,6 +754,29 @@ impl BootService {
         {
             return service.hand_off_install(allow_downgrade).await;
         }
+        if replaces_running
+            && start
+            && service.running_inside_service
+            && manager.kind == BootServiceManagerKind::Launchd
+            && service.launchd_job_state().await != "unloaded"
+        {
+            let mut program = vec![
+                service.runtime_paths.entry_path.clone(),
+                "service".to_owned(),
+                "install".to_owned(),
+                "--base-dir".to_owned(),
+                service.base_dir.clone(),
+            ];
+            if allow_downgrade {
+                program.push("--allow-downgrade".to_owned());
+            }
+            service.hand_off_to_launch_agent(program, false).await?;
+            let unit = service.read_unit().await?;
+            return Ok(BootServicePlan {
+                handed_off: Some(true),
+                ..service.plan_for_unit(&unit)
+            });
+        }
         // Task Scheduler restarts the task itself, so the files are written as for a deferred
         // restart while this launcher keeps running, then the restart is handed to the manager.
         let handoff = manager.handoff.as_ref().filter(|_| {
@@ -737,6 +840,24 @@ impl BootService {
         };
         if !service.is_this_home(&installed_base_dir).await {
             return Ok(BootServiceRestart::Skipped);
+        }
+        if service.running_inside_service
+            && manager.kind == BootServiceManagerKind::Launchd
+            && service.launchd_job_state().await != "unloaded"
+        {
+            let domain = format!("gui/{}", service.context.user_id.unwrap_or_default());
+            let target = format!("{domain}/{BOOT_SERVICE_LAUNCHD_LABEL}");
+            let program = vec![
+                "/bin/sh".to_owned(),
+                "-c".to_owned(),
+                LAUNCHD_RELOAD_SCRIPT.to_owned(),
+                "_".to_owned(),
+                target,
+                domain,
+                manager.unit_path.clone(),
+            ];
+            service.hand_off_to_launch_agent(program, true).await?;
+            return Ok(BootServiceRestart::Queued);
         }
         // Writes no state, and the launcher lets an update transition in flight
         // finish before the queued stop tears it down.
@@ -937,10 +1058,14 @@ pub(crate) mod harness {
                 .is_some_and(|env| env.contains_key("XDG_RUNTIME_DIR"));
             let code = if task_missing && args.contains(&"/HRESULT") {
                 0x8007_0002_u32.cast_signed()
+            } else if failed {
+                1
+            } else if input.command == "launchctl" && first == "print" && !self.active {
+                // launchctl exits 113 when the service is absent from the gui domain.
+                113
             } else {
                 i32::from(
-                    failed
-                        || task_missing
+                    task_missing
                         || unit_outside_manager
                         || (user_bus
                             && (!self.manager_reachable
@@ -1123,6 +1248,8 @@ pub(crate) mod harness {
             if options.inside_service {
                 let unit = if self.platform == "win32" {
                     "ortres-task.xml"
+                } else if self.platform == "darwin" {
+                    "com.ortres.service.plist"
                 } else {
                     "ortres.service"
                 };
@@ -2293,6 +2420,72 @@ mod tests {
                 ]
             );
         }
+    }
+
+    #[tokio::test]
+    async fn hands_an_in_service_install_and_restart_to_a_one_shot_launch_agent_on_macos() {
+        let h = Harness::on("darwin");
+        let plan = h.service().await.installed().await;
+        let state = read(&h.state_path);
+        let unit = read(&plan.unit_path);
+        let inside = h.inside("1.2.4").await;
+        let bootstraps = |h: &Harness| -> Vec<String> {
+            h.commands()
+                .into_iter()
+                .filter(|command| command.starts_with("launchctl bootstrap "))
+                .collect()
+        };
+        h.clear_commands();
+
+        let result = inside.install(install_options(true, true)).await.unwrap();
+
+        assert_eq!(result.handed_off, Some(true));
+        assert_eq!(result.log_path, plan.log_path);
+        assert_eq!(read(&h.state_path), state);
+        assert_eq!(read(&plan.unit_path), unit);
+        assert!(h.control(|machine| machine.active));
+        assert!(
+            !h.commands()
+                .iter()
+                .any(|command| command.starts_with("launchctl bootout"))
+        );
+        let commands = bootstraps(&h);
+        assert_eq!(commands.len(), 1);
+        let prefix = "launchctl bootstrap gui/501 ";
+        let plist_path = commands[0].strip_prefix(prefix).unwrap().to_owned();
+        assert!(plist_path.contains("/runtime/.handoff-"), "{plist_path}");
+        let plist = read(&plist_path);
+        assert!(plist.contains("com.ortres.service.handoff."));
+        assert!(plist.contains("<key>KeepAlive</key>\n  <false/>"));
+        assert!(plist.contains("<string>service</string>"));
+        assert!(plist.contains("<string>install</string>"));
+        assert!(plist.contains("<string>--base-dir</string>"));
+        assert!(plist.contains("<string>--allow-downgrade</string>"));
+        assert!(std::fs::read_to_string(&plist_path).is_ok());
+
+        h.clear_commands();
+        assert_eq!(inside.restart().await, Ok(BootServiceRestart::Queued));
+        assert!(exists(&h.marker));
+        let commands = bootstraps(&h);
+        assert_eq!(commands.len(), 1);
+        let plist_path = commands[0].strip_prefix(prefix).unwrap();
+        let plist = read(plist_path);
+        assert!(plist.contains("<string>gui/501/com.ortres.service</string>"));
+        assert!(plist.contains(&format!("<string>{}</string>", plan.unit_path)));
+        assert!(plist.contains("launchctl bootout --wait"));
+
+        h.clear_commands();
+        h.fail(&commands[0]);
+        assert_eq!(
+            inside.restart().await.unwrap_err().tag(),
+            "BootServiceCommandError"
+        );
+        assert!(!exists(&h.marker));
+        assert!(
+            !h.commands()
+                .iter()
+                .any(|command| command.starts_with("launchctl bootout"))
+        );
     }
 
     #[tokio::test]
