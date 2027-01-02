@@ -309,8 +309,8 @@ async fn follows_every_page_of_policies_and_puts_failures_first() {
             "--skip", "100",
         ]
     );
-    assert_eq!(checks.len(), 101);
-    assert_eq!(checks[0].name, "Tests");
+    assert_eq!(checks.checks.len(), 101);
+    assert_eq!(checks.checks[0].name, "Tests");
 }
 
 #[tokio::test]

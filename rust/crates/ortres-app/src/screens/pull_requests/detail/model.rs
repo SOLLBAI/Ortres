@@ -639,6 +639,9 @@ impl Detail {
         if self.auto_merge_enabled == Some(true) {
             return Some(Primary::AutoMergeArmed);
         }
+        if self.mergeability == "waiting-for-approval" {
+            return None;
+        }
         if self.merge_methods().is_empty() {
             return None;
         }

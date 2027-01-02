@@ -61,7 +61,12 @@ export type PullRequestListFilters = typeof PullRequestListFilters.Type;
 export const PullRequestChecksState = Schema.Literals(["passing", "failing", "pending"]);
 export type PullRequestChecksState = typeof PullRequestChecksState.Type;
 
-export const PullRequestMergeability = Schema.Literals(["mergeable", "conflicting", "unknown"]);
+export const PullRequestMergeability = Schema.Literals([
+  "mergeable",
+  "conflicting",
+  "waiting-for-approval",
+  "unknown",
+]);
 export type PullRequestMergeability = typeof PullRequestMergeability.Type;
 
 /** `fast-forward` refuses unless the head contains the base, where `rebase` rewrites the branch onto it. */

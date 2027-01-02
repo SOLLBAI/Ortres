@@ -23,6 +23,7 @@ use super::{
 use crate::forge::source_control_azure_devops::server_azure_dev_ops_cli::AzureDevOpsCliError;
 use crate::forge::source_control_azure_devops::server_azure_dev_ops_pull_request_json::decode_pull_request_list_json::{
     AzureDevOpsChangeEntry, AzureDevOpsItemContent, AzureDevOpsIteration,
+    AzureDevOpsPolicyChecks, WAITING_FOR_APPROVAL,
 };
 use crate::forge::source_control_azure_devops::server_azure_dev_ops_pull_request_json::{
     self as azure_json, AzureDevOpsPullRequest, AzureDevOpsRepositoryLocation,
@@ -44,7 +45,7 @@ use crate::server_pull_request_provider::provider_diff_file_contents::{
 use crate::server_pull_request_provider::{
     ProviderChangeRequest, ProviderChangeRequestActivity, ProviderChangeRequestDetail,
     ProviderChangeRequestPage, ProviderChangeRequestSummary, ProviderDiffSlice,
-    ProviderListCursor, PullRequestActor, PullRequestCheck, PullRequestLabel,
+    ProviderListCursor, PullRequestActor, PullRequestLabel,
     PullRequestMergeCapabilities, PullRequestProviderError, PullRequestViewerPermissions,
 };
 
@@ -502,7 +503,7 @@ impl AzureDevOpsPullRequestProvider {
         &self,
         cwd: &str,
         pr: &AzureDevOpsPullRequest,
-    ) -> CliOutcome<Vec<PullRequestCheck>> {
+    ) -> CliOutcome<AzureDevOpsPolicyChecks> {
         self.cli
             .list_policy_checks(cwd.to_owned(), pr.number, pr.is_draft)
             .await
@@ -726,7 +727,7 @@ impl AzureDevOpsPullRequestProvider {
         Ok(PullRequestChecks {
             observed_at: None,
             state: pr.state,
-            checks,
+            checks: checks.checks,
         })
     }
 
@@ -741,13 +742,24 @@ impl AzureDevOpsPullRequestProvider {
             .read_pull_request(&input.cwd, number)
             .await
             .map_err(fail("getChangeRequestSummary"))?;
-        let checks_state = self.read_checks(&input.cwd, &pr).await.ok().map(|checks| {
-            let statuses: Vec<String> = checks.into_iter().map(|check| check.status).collect();
+        let read = self.read_checks(&input.cwd, &pr).await.ok();
+        let checks_state = read.as_ref().map(|read| {
+            let statuses: Vec<String> = read
+                .checks
+                .iter()
+                .map(|check| check.status.clone())
+                .collect();
             rollup_check_statuses(&statuses)
         });
+        let mut summary = summary(&pr);
+        if read.as_ref().is_some_and(|read| read.waiting_for_approval)
+            && summary.mergeability.as_deref() != Some("conflicting")
+        {
+            summary.mergeability = Some(WAITING_FOR_APPROVAL.to_owned());
+        }
         let summary = ProviderChangeRequestSummary {
             checks_state: checks_state.clone().flatten(),
-            ..summary(&pr)
+            ..summary
         };
         Ok((summary, checks_state))
     }
@@ -784,8 +796,13 @@ impl AzureDevOpsPullRequestProvider {
                 .await
                 .map_or(0, |listed| listed.changes.len()),
         };
-        let checks = self.read_checks(cwd, &pr).await.unwrap_or_default();
+        let read = self.read_checks(cwd, &pr).await.unwrap_or_default();
         let base = change_request(&pr);
+        let mergeability = if read.waiting_for_approval && base.mergeability != "conflicting" {
+            WAITING_FOR_APPROVAL.to_owned()
+        } else {
+            base.mergeability
+        };
         let labels = match located {
             None => base.labels,
             Some(located) => match self.cli.list_labels(located).await {
@@ -804,7 +821,7 @@ impl AzureDevOpsPullRequestProvider {
             base_branch: base.base_branch,
             state: base.state,
             is_draft: base.is_draft,
-            mergeability: base.mergeability,
+            mergeability,
             rebase_required: None,
             additions: 0,
             deletions: 0,
@@ -824,7 +841,7 @@ impl AzureDevOpsPullRequestProvider {
             merged_by: None,
             closed_at: base.closed_at,
             reviewers: pr.reviewers.iter().cloned().map(actor).collect(),
-            checks,
+            checks: read.checks,
             merge_capabilities: PullRequestMergeCapabilities {
                 merge: true,
                 squash: true,
