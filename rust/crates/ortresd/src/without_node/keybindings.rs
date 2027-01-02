@@ -243,6 +243,7 @@ impl Owner {
             if !missing.is_empty() {
                 let appended_late: Vec<&LateDefault> = pending
                     .iter()
+                    .copied()
                     .filter(|late| missing.iter().any(|rule| rule == &late.new_rule()))
                     .collect();
                 let updated_custom: Vec<KeybindingRule> = custom
