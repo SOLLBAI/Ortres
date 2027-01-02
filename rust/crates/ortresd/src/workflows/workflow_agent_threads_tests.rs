@@ -821,6 +821,8 @@ async fn a_wait_that_times_out_is_asked_again_and_a_completed_turn_gives_output_
             detail: String::new(),
             reply: "Done.".to_owned(),
             output: Some(json!({ "branch": "fix/1" })),
+            usage_limited: None,
+            reset_at: None,
         }
     );
     let slice = (Some("run-1".to_owned()), 600_000, false);
@@ -939,6 +941,8 @@ async fn a_failed_turn_failed_and_an_interrupted_or_cancelled_one_was_stopped() 
                 detail: status.to_owned(),
                 reply: String::new(),
                 output: None,
+                usage_limited: None,
+                reset_at: None,
             }
         );
     }

@@ -405,6 +405,8 @@ async fn waits_in_pieces_rides_out_a_dropped_route_and_returns_the_output_and_re
             detail: String::new(),
             reply: "Done, pushed.".to_owned(),
             output: Some(json!({ "branch": "fix/1" })),
+            usage_limited: None,
+            reset_at: None,
         }
     );
     let waits = there
@@ -440,6 +442,8 @@ async fn a_turn_someone_stopped_there_is_stopped_and_a_refused_link_fails_at_onc
             detail: "interrupted".to_owned(),
             reply: String::new(),
             output: None,
+            usage_limited: None,
+            reset_at: None,
         }
     );
     // Stopping names the step's turn, so a person's turn on that thread keeps going.
@@ -533,6 +537,8 @@ async fn a_thread_that_stays_quiet_gives_the_turn_back_without_a_result() {
             detail: String::new(),
             reply: String::new(),
             output: None,
+            usage_limited: None,
+            reset_at: None,
         }
     );
 }

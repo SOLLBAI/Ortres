@@ -548,6 +548,8 @@ impl<P: PeerCalls> WorkflowAgentLinks<P> {
                         detail: String::new(),
                         reply: self.reply(turn, environment).await?,
                         output,
+                        usage_limited: None,
+                        reset_at: None,
                     });
                 }
                 "failed" | "interrupted" | "cancelled" | "rolled_back" => {
@@ -561,6 +563,8 @@ impl<P: PeerCalls> WorkflowAgentLinks<P> {
                         detail: status,
                         reply: String::new(),
                         output: None,
+                        usage_limited: None,
+                        reset_at: None,
                     });
                 }
                 // The wait answered for a turn that has not ended. Asking again at once would spin.

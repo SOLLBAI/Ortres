@@ -73,6 +73,16 @@ pub struct AgentResult {
     pub reply: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub output: Option<Value>,
+    /// `usageLimited`: the turn failed because the provider usage limit was reached.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        rename = "usageLimited"
+    )]
+    pub usage_limited: Option<bool>,
+    /// The time the provider says the limit resets.
+    #[serde(default, skip_serializing_if = "Option::is_none", rename = "resetAt")]
+    pub reset_at: Option<String>,
 }
 
 /// `launchOnContinue` — what a continued thread says to options that only shape a new one.

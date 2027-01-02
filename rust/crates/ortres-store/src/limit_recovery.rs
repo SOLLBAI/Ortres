@@ -60,6 +60,8 @@ WHERE t.deleted_at IS NULL
         ELSE 0 END
   )
   AND t.archived_at IS NULL
+  -- A workflow step holds and resumes its own agent; it must not resume outside the run.
+  AND json_extract(t.payload_json, '$.workflowRun') IS NULL
   AND json_extract(t.payload_json, '$.settledOverride') IS NOT 'settled'
   AND json_valid(item.payload_json)
   AND json_extract(item.payload_json, '$.failure.class') = 'usage_limit'

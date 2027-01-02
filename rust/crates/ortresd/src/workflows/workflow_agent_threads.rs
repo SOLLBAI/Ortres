@@ -58,6 +58,23 @@ fn error(reason: impl Into<String>) -> WorkflowAgentError {
     }
 }
 
+/// Whether the run's latest error item says the provider's usage limit was reached, and when it
+/// resets.
+fn usage_limit_failure(
+    turn_items: &[Value],
+    run_id: &str,
+) -> Option<(Option<bool>, Option<String>)> {
+    let latest = turn_items.iter().rev().find(|item| {
+        item["runId"].as_str() == Some(run_id) && item["type"].as_str() == Some("error")
+    })?;
+    let failure = latest.get("failure")?;
+    if failure["class"].as_str() != Some("usage_limit") {
+        return None;
+    }
+    let reset_at = failure["resetAt"].as_str().map(str::to_owned);
+    Some((Some(true), reset_at))
+}
+
 /// The calls of `ThreadManagementService` an agent step makes. Errors are the cause's message.
 pub trait AgentThreads: Send + Sync {
     fn get_thread_shell<'a>(
@@ -657,11 +674,21 @@ impl<P: PeerCalls + Send + Sync + 'static> WorkflowAgentThreads<P> {
                 } else {
                     "stopped"
                 };
+                let (usage_limited, reset_at) = if status == "failed" {
+                    let records = threads.get_thread_records(thread_id).await;
+                    let records = records.map_err(failed("Could not read the turn's failure"))?;
+                    let run_id = run["id"].as_str().unwrap_or_default();
+                    usage_limit_failure(&records.turn_items, run_id).unwrap_or((None, None))
+                } else {
+                    (None, None)
+                };
                 return Ok(AgentResult {
                     ending: ending.to_owned(),
                     detail: status.to_owned(),
                     reply: String::new(),
                     output: None,
+                    usage_limited,
+                    reset_at,
                 });
             }
             let records = threads.get_thread_records(thread_id).await;
@@ -675,6 +702,8 @@ impl<P: PeerCalls + Send + Sync + 'static> WorkflowAgentThreads<P> {
                 detail: String::new(),
                 reply,
                 output: run.get("output").map(|output| output["value"].clone()),
+                usage_limited: None,
+                reset_at: None,
             });
         }
     }

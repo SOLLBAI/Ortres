@@ -760,6 +760,8 @@ fn replied(reply: &str) -> AgentResult {
         detail: String::new(),
         reply: reply.to_owned(),
         output: None,
+        usage_limited: None,
+        reset_at: None,
     }
 }
 
@@ -778,6 +780,33 @@ async fn an_agents_turn_that_ends_after_a_rebuild_wakes_the_run() {
     spin().await;
     let answer = Some(Ok(replied("all done")));
     rig.agents.answer.send_replace(answer);
+    let run = reached(&service, &id, "completed").await;
+    assert_eq!(run["result"]["result"]["reply"], json!("all done"));
+}
+
+#[tokio::test]
+async fn a_usage_limited_turn_waits_for_the_reset_and_then_completes() {
+    let rig = Rig::new();
+    let (_engine, service) = rig.build(vec![turn(None)]).await;
+    let id = started(&service, "w", "k").await;
+    reached(&service, &id, "waiting").await;
+    rig.agents.answer.send_replace(Some(Ok(AgentResult {
+        ending: "failed".to_owned(),
+        detail: "failed".to_owned(),
+        reply: String::new(),
+        output: None,
+        usage_limited: Some(true),
+        reset_at: Some("1970-01-01T00:01:00.000Z".to_owned()),
+    })));
+    spin().await;
+    assert_eq!(
+        rig.fixture.store.run(&id).await.unwrap().unwrap().status,
+        "waiting"
+    );
+    rig.agents
+        .answer
+        .send_replace(Some(Ok(replied("all done"))));
+    rig.advance(Duration::from_secs(60));
     let run = reached(&service, &id, "completed").await;
     assert_eq!(run["result"]["result"]["reply"], json!("all done"));
 }

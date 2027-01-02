@@ -1075,6 +1075,8 @@ async fn a_reload_does_not_wait_for_an_agent_that_is_still_at_work_and_its_step_
         detail: String::new(),
         reply: "all done".to_owned(),
         output: None,
+        usage_limited: None,
+        reset_at: None,
     })));
     within(runtime.sweep()).await.unwrap();
     let done = within(waiter).await.unwrap();

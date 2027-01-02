@@ -55,6 +55,8 @@ fn result_of_nothing(ending: &str, detail: String) -> AgentResult {
         detail,
         reply: String::new(),
         output: None,
+        usage_limited: None,
+        reset_at: None,
     }
 }
 
@@ -66,10 +68,29 @@ pub async fn settle_turn(
     clock: &Clock,
     sleep: &Sleep,
 ) -> TurnEnd {
-    match settled(watch, agents, references, clock, sleep).await {
-        Ok(result) => TurnEnd::Result(result),
-        Err(error) => {
-            TurnEnd::Lost(crate::workflows::workflow_store::detail_cut(&error.reason).to_owned())
+    loop {
+        match settled(watch, agents, references, clock, sleep).await {
+            Ok(result) => {
+                if result.ending == "failed"
+                    && result.usage_limited == Some(true)
+                    && let Some(reset_at) = result.reset_at.as_deref()
+                    && let Some(reset_ms) = ortres_shared::date_parse::date_parse(reset_at)
+                {
+                    // Hold the step until the limit resets, without spending a retry or sending a
+                    // prompt before then.
+                    let wait = reset_ms - clock();
+                    if wait > 0 {
+                        sleep(Duration::from_millis(wait as u64)).await;
+                        continue;
+                    }
+                }
+                return TurnEnd::Result(result);
+            }
+            Err(error) => {
+                return TurnEnd::Lost(
+                    crate::workflows::workflow_store::detail_cut(&error.reason).to_owned(),
+                );
+            }
         }
     }
 }
