@@ -256,7 +256,14 @@ pub fn discover_claude_skills(
 ) -> Vec<ServerProviderSkill> {
     let cwd = cwd.filter(|cwd| !cwd.is_empty());
     let config_dir_path = resolve_claude_config_dir_path(config.home_path, env, cwd, &host.home);
-    let settings = read_skill_settings(&config_dir_path, cwd, &host.platform, env);
+    let settings = read_skill_settings(
+        &config_dir_path,
+        cwd,
+        &host.platform,
+        env,
+        config.launch_args,
+        &host.home,
+    );
     let managed_directory = claude_managed_directory(&host.platform, env);
     // Most installs have no synced folder; skip reading `.claude.json` for them.
     let has_synced_plugins = !settings.synced_plugins_hidden
