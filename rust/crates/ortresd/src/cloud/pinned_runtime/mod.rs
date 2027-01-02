@@ -122,7 +122,11 @@ impl std::error::Error for PinnedRuntimePreflightBlockedError {}
 
 #[derive(Debug, Clone)]
 pub enum PinnedRuntimeProgress {
-    Download { received: u64, total: Option<u64> },
+    Download {
+        received: u64,
+        total: Option<u64>,
+        bytes_per_second: Option<u64>,
+    },
     Verify,
     Extract,
     Validate,
@@ -336,6 +340,13 @@ impl PinnedRuntimeInstallInput {
 pub const DOWNLOAD_RETRY_TIMES: usize = 3;
 pub const DOWNLOAD_RETRY_DELAY_MS: u64 = 2_000;
 pub const DOWNLOAD_RETRY_SCHEDULE: &str = "2 seconds";
+/// A download that stays below this rate for a slow window reconnects and resumes.
+pub const PINNED_RUNTIME_DOWNLOAD_MIN_BYTES_PER_SECOND: u64 = 1_024;
+const PINNED_RUNTIME_DOWNLOAD_SLOW_WINDOW_MS: u64 = 2_000;
+
+fn slow_download_window_ms(stall_timeout_ms: u64) -> u64 {
+    (stall_timeout_ms / 10).clamp(50, PINNED_RUNTIME_DOWNLOAD_SLOW_WINDOW_MS)
+}
 pub static PINNED_RUNTIME_INSTALL_LOCK: Semaphore = Semaphore::const_new(1);
 
 pub fn is_transient_download_failure(
@@ -534,9 +545,14 @@ async fn fetch_release_asset_attempt(
         PinnedRuntimeProgress::Download {
             received: state.received,
             total,
+            bytes_per_second: None,
         },
     );
     let attempt_start = state.received;
+    let attempt_started = std::time::Instant::now();
+    let slow_window = Duration::from_millis(slow_download_window_ms(stall_timeout_ms));
+    let mut speed_window_started = attempt_started;
+    let mut speed_window_received = state.received;
     let mut chunks = response.chunks;
     loop {
         let next = match tokio::time::timeout(stall_timeout, chunks.next()).await {
@@ -549,13 +565,36 @@ async fn fetch_release_asset_attempt(
         };
         state.received += next.len() as u64;
         state.chunks.push(next);
+        let attempt_elapsed_ms = attempt_started.elapsed().as_millis().max(1) as u64;
+        let speed = (state.received - attempt_start).saturating_mul(1_000) / attempt_elapsed_ms;
         emit_progress(
             on_progress,
             PinnedRuntimeProgress::Download {
                 received: state.received,
                 total,
+                bytes_per_second: Some(speed),
             },
         );
+        if speed_window_started.elapsed() >= slow_window {
+            let window_ms = speed_window_started.elapsed().as_millis().max(1) as u64;
+            let window_bytes = state.received.saturating_sub(speed_window_received);
+            if window_bytes.saturating_mul(1_000)
+                < PINNED_RUNTIME_DOWNLOAD_MIN_BYTES_PER_SECOND.saturating_mul(window_ms)
+            {
+                return Err(download_failure(
+                    step,
+                    url,
+                    PinnedRuntimeHttpError::Decode {
+                        message: format!(
+                            "download speed stayed below {} bytes per second",
+                            PINNED_RUNTIME_DOWNLOAD_MIN_BYTES_PER_SECOND
+                        ),
+                    },
+                ));
+            }
+            speed_window_started = std::time::Instant::now();
+            speed_window_received = state.received;
+        }
     }
 
     if resume
@@ -576,6 +615,7 @@ async fn fetch_release_asset_attempt(
             PinnedRuntimeProgress::Download {
                 received: state.received,
                 total: Some(state.received),
+                bytes_per_second: None,
             },
         );
     }
@@ -661,6 +701,7 @@ pub async fn download_archive(
     input.emit_progress(PinnedRuntimeProgress::Download {
         received: 0,
         total: None,
+        bytes_per_second: None,
     });
     let (file_name, expected) =
         crate::cloud::published_archive::published_archive(input, platform_key).await?;
