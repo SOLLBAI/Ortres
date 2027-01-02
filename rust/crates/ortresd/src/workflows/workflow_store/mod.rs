@@ -834,6 +834,20 @@ impl WorkflowStore {
         Ok(())
     }
 
+    /// Every trigger id saved with its next time.
+    pub async fn trigger_ids(&self) -> rusqlite::Result<Vec<String>> {
+        self.sql
+            .run(|connection| {
+                rows(
+                    connection,
+                    "SELECT trigger_id FROM workflow_triggers ORDER BY trigger_id",
+                    &[],
+                    |row| row.get("trigger_id"),
+                )
+            })
+            .await
+    }
+
     /// Forgets every trigger but these, so one that comes back starts over.
     pub async fn triggers_keep(&self, trigger_ids: &[String]) -> rusqlite::Result<()> {
         self.sql
