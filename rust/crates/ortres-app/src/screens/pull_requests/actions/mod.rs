@@ -8,9 +8,9 @@ pub mod strings;
 use std::time::Duration;
 
 use gpui_kit::assets::IconName as AssetIcon;
-use gpui_kit::component::Sizable;
 use gpui_kit::component::button::{Button as KitButton, ButtonVariants};
 use gpui_kit::component::menu::{DropdownMenu, PopupMenu, PopupMenuItem};
+use gpui_kit::component::{Disableable, Sizable};
 use gpui_kit::*;
 use ortres_client::pull_request_editing::{
     MaintainerEditsChoice, maintainer_edits_choice_in_force,
@@ -21,7 +21,7 @@ use super::detail::model::{
     ChecksState, Detail, Primary, host_label, merge_head_pin, readable_failure,
     resolve_merge_method,
 };
-use super::detail::parts::{hinted, icon, state_look};
+use super::detail::parts::{hinted, icon};
 use super::detail::strings as detail_copy;
 use super::detail::{Loaded, PullRequestScreen};
 use crate::live;
@@ -59,7 +59,6 @@ pub struct Actions {
     /// The action that a second press runs.
     armed: Option<Armed>,
     deleting_branch: bool,
-    show_all_checks: bool,
     stack: Loaded<Option<Stack>>,
     stack_confirm: Option<StackAction>,
     stack_pending: bool,
@@ -325,7 +324,7 @@ impl PullRequestScreen {
                             .flex()
                             .items_center()
                             .gap_1()
-                            .text_xs()
+                            .text_sm()
                             .text_color(colors.warning_foreground)
                             .child(icon(
                                 AssetIcon::TriangleAlert,
@@ -341,7 +340,7 @@ impl PullRequestScreen {
                 Button::new("pull-request-ready")
                     .label(copy::READY)
                     .icon(AssetIcon::GitPullRequestArrow)
-                    .size(ButtonSize::Xs)
+                    .size(ButtonSize::Sm)
                     .disabled(self.actions.pending.is_some())
                     .on_click(cx.listener(|this, _, _, cx| this.perform("ready", json!({}), cx)))
                     .into_any_element(),
@@ -356,7 +355,7 @@ impl PullRequestScreen {
                                 .flex()
                                 .items_center()
                                 .gap_1()
-                                .text_xs()
+                                .text_sm()
                                 .text_color(colors.warning_foreground)
                                 .child(icon(
                                     AssetIcon::TriangleAlert,
@@ -370,21 +369,15 @@ impl PullRequestScreen {
                 }
                 let label = copy::merge_method(&self.merge_method(detail));
                 parts.push(self.merge_button(detail, "merge", label, cx));
+                parts.extend(self.merge_choice(detail, cx));
             }
             Some(Primary::EnableAutoMerge) => {
                 let label = copy::auto_merge(Some(&self.merge_method(detail)));
                 parts.push(self.merge_button(detail, "enable-auto-merge", label, cx));
+                parts.extend(self.merge_choice(detail, cx));
             }
-            Some(Primary::Merged | Primary::Closed) => {
-                let look = state_look(&self.theme, &detail.state, false);
-                parts.push(
-                    Badge::new("pull-request-finished", look.label)
-                        .variant(BadgeVariant::Outline)
-                        .size(BadgeSize::Control)
-                        .into_any_element(),
-                );
-            }
-            Some(Primary::AutoMergeArmed) | None => {}
+            // The state beside the number says it.
+            Some(Primary::Merged | Primary::Closed | Primary::AutoMergeArmed) | None => {}
         }
         parts.extend(self.menu_confirmation(primary, cx));
         parts
@@ -416,13 +409,54 @@ impl PullRequestScreen {
             } else {
                 AssetIcon::GitMerge
             })
-            .size(ButtonSize::Xs)
+            .size(ButtonSize::Sm)
             .disabled(self.actions.pending.is_some() || blocked.is_some())
             .on_click(cx.listener(move |this, _, window, cx| this.two_step(action, window, cx)));
         if let Some(reason) = blocked {
             button = button.tooltip(reason);
         }
         button.into_any_element()
+    }
+
+    /// The other ways to merge, beside the button that merges.
+    fn merge_choice(&self, detail: &Detail, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let methods: Vec<_> = detail
+            .merge_methods()
+            .into_iter()
+            .map(str::to_owned)
+            .collect();
+        if methods.len() < 2 {
+            return None;
+        }
+        let current = self.merge_method(detail);
+        let screen = cx.entity().downgrade();
+        Some(
+            KitButton::new("pull-request-merge-method")
+                .outline()
+                .small()
+                .border_color(self.theme.colors.input)
+                .icon(AssetIcon::ChevronDown)
+                .disabled(self.actions.pending.is_some())
+                .tooltip(copy::MERGE_METHOD)
+                .accessibility_label(copy::MERGE_METHOD)
+                .dropdown_menu_with_anchor(Anchor::TopRight, move |mut menu, _, _| {
+                    for method in &methods {
+                        let (screen, chosen) = (screen.clone(), method.clone());
+                        menu = menu.item(
+                            PopupMenuItem::new(copy::merge_method(method))
+                                .checked(*method == current)
+                                .on_click(move |_, _, cx| {
+                                    let _ = screen.update(cx, |this, cx| {
+                                        this.actions.method = Some(chosen.clone());
+                                        cx.notify();
+                                    });
+                                }),
+                        );
+                    }
+                    menu
+                })
+                .into_any_element(),
+        )
     }
 
     /// What was chosen in the menu and still waits for its second press.
@@ -450,7 +484,7 @@ impl PullRequestScreen {
         let button = KitButton::new("pull-request-confirm")
             .label(confirm_label(action))
             .icon(AssetIcon::Check)
-            .xsmall()
+            .small()
             .track_focus(&armed.focus)
             .on_click(cx.listener(move |this, _, window, cx| this.two_step(action, window, cx)));
         let button = if action == "close" {
@@ -536,7 +570,7 @@ impl PullRequestScreen {
         let screen = cx.entity().downgrade();
         KitButton::new("pull-request-actions")
             .ghost()
-            .xsmall()
+            .small()
             .icon(AssetIcon::Ellipsis)
             .loading(refreshing)
             .tooltip(hint.clone())

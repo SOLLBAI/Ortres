@@ -494,6 +494,10 @@ pub static SCREENSHOTS: &[ScreenShot] = &[
         build: crate::screens::pull_requests_list,
     },
     ScreenShot {
+        id: "pull-requests.beside",
+        build: crate::screens::pull_requests_beside,
+    },
+    ScreenShot {
         id: "issues.list",
         build: crate::screens::issues_list,
     },
@@ -532,6 +536,10 @@ pub static SCREENSHOTS: &[ScreenShot] = &[
     ScreenShot {
         id: "pull-request.code",
         build: crate::screens::pull_request_code,
+    },
+    ScreenShot {
+        id: "pull-request.checks",
+        build: crate::screens::pull_request_checks,
     },
     ScreenShot {
         id: "pull-request.timeline",

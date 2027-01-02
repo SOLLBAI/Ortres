@@ -10,6 +10,7 @@ use gpui_kit::*;
 use serde_json::{Value, json};
 
 use super::completion::{Candidate, Completes, Trigger, candidates, detect, insert};
+use super::format::Mark;
 use super::strings as copy;
 use crate::live;
 use crate::theme::Theme;
@@ -48,7 +49,6 @@ pub struct MarkdownTextarea {
     active: usize,
     height: Pixels,
     disabled: bool,
-    plain: bool,
     search: Option<Task<()>>,
     _changes: Subscription,
 }
@@ -103,7 +103,6 @@ impl MarkdownTextarea {
             active: 0,
             height: px(120.),
             disabled: false,
-            plain: false,
             search: None,
             _changes: changes,
         }
@@ -148,9 +147,23 @@ impl MarkdownTextarea {
         self.state.update(cx, |state, cx| state.focus(window, cx));
     }
 
-    /// Without its own frame, inside something that has one.
-    pub fn set_plain(&mut self) {
-        self.plain = true;
+    /// Formats what is selected, or writes the marks at the caret.
+    pub fn mark(&mut self, mark: Mark, window: &mut Window, cx: &mut Context<Self>) {
+        if self.disabled {
+            return;
+        }
+        let edit = {
+            let state = self.state.read(cx);
+            mark.apply(&state.value(), state.selected_range())
+        };
+        self.state.update(cx, |state, cx| {
+            state.set_selected_range(edit.range, cx);
+            state.replace(edit.text, window, cx);
+            state.set_selected_range(edit.selection, cx);
+            state.focus(window, cx);
+        });
+        self.follow_caret(cx);
+        cx.emit(TextareaChange::Edited);
     }
 
     /// As tall as its lines, from four to twelve of them; says whether that changed.
@@ -406,7 +419,6 @@ impl Render for MarkdownTextarea {
                 TextareaField::new(self.id.clone(), self.state.clone())
                     .height(self.height)
                     .disabled(self.disabled)
-                    .plain(self.plain)
                     .aria_label(self.label.clone()),
             )
             .when(open, |area| {

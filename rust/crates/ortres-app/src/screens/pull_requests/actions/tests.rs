@@ -97,8 +97,11 @@ fn checks_are_summed_up_by_what_needs_someone_first() {
     assert_eq!(summarize_checks(&detail.checks), "1 of 4 failing");
     assert_eq!(summarize_checks(&detail.checks[..2]), copy::ALL_PASSED);
     assert_eq!(summarize_checks(&[]), copy::NO_CHECKS_REPORTED);
-    let (ordered, open) = checks::ordered_checks(&detail.checks);
-    assert_eq!(open, 2);
-    assert_eq!(ordered[0].name, "greenhouse simulation");
-    assert_eq!(ordered[1].name, "lint");
+    let groups = checks::check_groups(&detail.checks);
+    let names: Vec<_> = groups.iter().map(|(name, _)| *name).collect();
+    assert_eq!(names[..2], [copy::FAILED, copy::IN_PROGRESS]);
+    assert_eq!(groups[0].1[0].name, "greenhouse simulation");
+    assert_eq!(groups[1].1[0].name, "lint");
+    let all: usize = groups.iter().map(|(_, members)| members.len()).sum();
+    assert_eq!(all, detail.checks.len());
 }

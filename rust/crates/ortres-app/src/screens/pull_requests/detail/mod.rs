@@ -27,6 +27,7 @@ use super::actions::Actions;
 use super::code::Code;
 use super::comment::Comments;
 use super::guide::Guide;
+use super::list::parts::Close;
 use super::pickers::Pickers;
 use super::timeline::model::{Conversation, conversations};
 use super::timeline::{Activities, TabList};
@@ -41,7 +42,7 @@ use crate::ui::{
 };
 use model::{Activity, ChecksState, Detail, Reference, Target, Term, checks_state, parse_check};
 use strings as copy;
-pub(in crate::screens) use summary::{label_chip, label_color, section_heading};
+pub(in crate::screens) use summary::{label_chip, label_color};
 
 pub const SCREEN_ID: &str = "P1";
 pub const IMPLEMENTED: bool = true;
@@ -62,6 +63,7 @@ pub enum Tab {
     Guide,
     Timeline,
     Code,
+    Checks,
 }
 
 /// One read of the server: the last answer stays while the next one is on its way.
@@ -152,6 +154,8 @@ pub struct PullRequestScreen {
     pub(super) handoff: bool,
     /// The thread whose right panel shows the page; it gets what would open a new thread.
     pub(super) beside: Option<WeakEntity<ThreadContext>>,
+    /// Closes the page where it is open beside the list.
+    pub(super) close: Option<Close>,
     pub(super) comments: Comments,
     pub(super) pickers: Pickers,
     pub(super) activities: Activities,
@@ -193,6 +197,7 @@ impl PullRequestScreen {
             actions: Actions::default(),
             handoff: false,
             beside: None,
+            close: None,
             comments: Comments::default(),
             pickers: Pickers::default(),
             activities: Activities::default(),
@@ -221,6 +226,12 @@ impl PullRequestScreen {
     /// The page in the right panel of `thread`.
     pub fn beside(mut self, thread: &Entity<ThreadContext>) -> Self {
         self.beside = Some(thread.downgrade());
+        self
+    }
+
+    /// The page beside the list, with a button that closes it.
+    pub fn closes(mut self, close: Close) -> Self {
+        self.close = Some(close);
         self
     }
 
@@ -775,15 +786,16 @@ fn recorded_fixture() -> Value {
 
 impl Render for PullRequestScreen {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        self.theme = Theme::installed(cx).clone();
+        self.theme = Theme::installed(cx).tracker();
         let Some(detail) = self.detail.value.clone() else {
             let waiting = self.connected && (self.detail.pending || self.reference.is_none());
             let known = self.target.is_some();
-            return if waiting && known && self.detail.error.is_none() {
+            let page = if waiting && known && self.detail.error.is_none() {
                 self.loading()
             } else {
                 self.unavailable(cx)
             };
+            return parts::closable(self.close.as_ref(), page);
         };
         if self.tab == Tab::Guide && !self.guide.enabled {
             self.tab = Tab::Summary;
@@ -794,6 +806,7 @@ impl Render for PullRequestScreen {
             Tab::Guide => self.guide_tab(&detail, window, cx),
             Tab::Timeline => self.timeline_tab(&detail, cx),
             Tab::Code => self.code_tab(&detail, cx),
+            Tab::Checks => self.checks_tab(cx),
         };
         let mut toasts = ToastStack::new("pull-request-toasts", ToastPosition::BottomRight);
         for toast in self.toasts.toasts() {

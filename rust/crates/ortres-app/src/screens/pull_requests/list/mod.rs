@@ -1288,6 +1288,21 @@ impl PullRequestList {
         cx.notify();
     }
 
+    /// The list with the recorded pull request beside it, for the pictures.
+    pub fn with_recorded_page(mut self, cx: &mut Context<Self>) -> Self {
+        let entry = self.rows.rows.iter().find_map(|row| match row {
+            Row::Entry(entry, _) => Some(reference(entry).route()),
+            _ => None,
+        });
+        let theme = self.theme.clone();
+        let close: Close = Rc::new(|_, _| {});
+        let page = PullRequestScreen::recorded(theme, super::detail::Tab::Summary).closes(close);
+        self.detail = Some(cx.new(|_| page));
+        self.beside = entry;
+        self.detail_shown = true;
+        self
+    }
+
     pub fn toggle_panel(&mut self, cx: &mut Context<Self>) {
         self.detail_shown = !self.detail_shown && self.detail.is_some();
         cx.notify();

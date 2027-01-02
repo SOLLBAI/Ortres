@@ -10,6 +10,7 @@ pub const MR: &str = "MR";
 
 pub const JUST_NOW: &str = "just now";
 pub const UPDATED: &str = "updated";
+pub const OPENED: &str = "opened";
 pub const PRIVATE: &str = "Private";
 pub const RETRY: &str = "Retry";
 pub const RETRY_STACK_LOOKUP: &str = "Retry stack lookup";
@@ -38,7 +39,7 @@ pub const COPIED: &str = "Copied";
 pub const NEW_COMMITS: &str = "New commits were pushed. A merge or review still applies to {sha}.";
 pub const LOAD_NEW_COMMITS: &str = "Load new commits";
 
-pub const TAB_SUMMARY: &str = "Summary";
+pub const TAB_SUMMARY: &str = "Overview";
 pub const TAB_GUIDE: &str = "Guide";
 pub const TAB_TIMELINE: &str = "Timeline";
 pub const TAB_CODE: &str = "Code";

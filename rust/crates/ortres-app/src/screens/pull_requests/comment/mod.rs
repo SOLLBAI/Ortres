@@ -1,10 +1,12 @@
 //! Comments of a pull request: their cards, editing them, reactions, resolving a thread, and
 //! the composer that writes a comment or a review.
 
+pub(in crate::screens) mod card;
 mod completion;
 mod composer;
 pub mod editor;
 pub mod form;
+mod format;
 pub(in crate::screens) mod reactions;
 pub mod strings;
 pub mod textarea;
@@ -29,6 +31,7 @@ use crate::live;
 use crate::shell::Shell;
 use crate::ui::markdown::{MarkdownOptions, markdown_view};
 use crate::ui::{Button, ButtonSize, ButtonVariant, IconButton, ToastType};
+use card::{Toggle, card, long_text};
 use completion::Completes;
 use composer::{Composer, Writer};
 use editor::{EditorEvent, EditorStart, MarkdownEditor};
@@ -82,7 +85,7 @@ fn reply_key(thread: &str) -> String {
 const FOLDED_LINES: usize = 12;
 const LINE_CHARS: usize = 100;
 
-pub(super) fn is_long(body: &str) -> bool {
+pub(in crate::screens) fn is_long(body: &str) -> bool {
     body.lines()
         .map(|line| line.chars().count() / LINE_CHARS + 1)
         .sum::<usize>()
@@ -110,7 +113,7 @@ pub(super) struct Card<'a> {
     /// The thread it opens, with its id.
     pub thread: Option<(&'a str, &'a ThreadPlace)>,
     pub reply: bool,
-    /// With a border, as on the summary; the timeline draws its own rail.
+    /// In a frame that folds, as on the overview; the timeline draws its own rail.
     pub framed: bool,
 }
 
@@ -300,11 +303,6 @@ impl PullRequestScreen {
         let muted = self.theme.colors.muted_foreground;
         let author = comment.author.as_ref();
         let login = login_of(author).to_owned();
-        let weight = if card.framed {
-            FontWeight::MEDIUM
-        } else {
-            FontWeight::SEMIBOLD
-        };
         let name = match author_profile_url(&detail.provider, &login, &detail.url) {
             Some(url) if author.is_some() => text_link(
                 format!("author-{}", comment.id),
@@ -317,7 +315,7 @@ impl PullRequestScreen {
             _ => div().child(login).into_any_element(),
         };
         let name = div()
-            .font_weight(weight)
+            .font_weight(FontWeight::SEMIBOLD)
             .text_color(self.theme.colors.foreground)
             .child(name);
         let mut row = div()
@@ -326,11 +324,12 @@ impl PullRequestScreen {
             .flex_1()
             .min_w_0()
             .items_center()
-            .gap_2()
-            .text_xs();
-        if card.framed {
-            row = row.child(avatar(&self.theme, author, 18.));
-        }
+            .gap_2();
+        row = if card.framed {
+            row.text_sm().child(avatar(&self.theme, author, 20.))
+        } else {
+            row.text_xs()
+        };
         row = row.child(name);
         row = row.child(div().text_color(muted).child(if comment.kind == "review" {
             copy::REVIEWED
@@ -359,6 +358,55 @@ impl PullRequestScreen {
         row.child(div().text_color(muted).child(self.ago(&comment.created_at)))
     }
 
+    /// Turns the fold `key` around.
+    pub(super) fn toggle(&self, key: &str, cx: &mut Context<Self>) -> Toggle {
+        let key = key.to_owned();
+        Box::new(cx.listener(move |this, _, _, cx| this.toggle_fold(&key, cx)))
+    }
+
+    /// What can be done with a comment, its reactions left out.
+    fn comment_tools(
+        &self,
+        comment: &Arc<Comment>,
+        detail: &Detail,
+        card: Card<'_>,
+        cx: &mut Context<Self>,
+    ) -> Vec<AnyElement> {
+        let mut tools = Vec::new();
+        if detail.can_edit_comment(comment) && self.editor(&comment.id).is_none() {
+            let edited = Arc::clone(comment);
+            tools.push(
+                edit_button(
+                    &format!("edit-{}-open", comment.id),
+                    copy::EDIT_COMMENT,
+                    format!("comment-{}", comment.id),
+                    cx.listener(move |this, _, window, cx| this.edit_comment(&edited, window, cx)),
+                )
+                .into_any_element(),
+            );
+        }
+        if let Some((id, place)) = card.thread {
+            tools.extend(self.resolve_button(detail, id, place, cx));
+        }
+        tools
+    }
+
+    fn open_on_host(comment: &Comment) -> Option<AnyElement> {
+        let url = comment.url.clone()?;
+        Some(
+            IconButton::new(
+                format!("open-{}", comment.id),
+                Icon::new(AssetIcon::ExternalLink),
+            )
+            .label(copy::OPEN_ON_HOST)
+            .tooltip(copy::OPEN_ON_HOST)
+            .size(ButtonSize::IconXs)
+            .variant(ButtonVariant::GhostMuted)
+            .on_click(move |_, _, cx| cx.open_url(&url))
+            .into_any_element(),
+        )
+    }
+
     pub(super) fn comment_card(
         &self,
         comment: &Arc<Comment>,
@@ -366,114 +414,121 @@ impl PullRequestScreen {
         card: Card<'_>,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let colors = &self.theme.colors;
-        let muted = colors.muted_foreground;
-        let editing = self.editor(&comment.id);
-        let mut head = self
-            .comment_identity(comment, detail, card)
-            .into_any_element();
-        let mut tools = div().flex().flex_wrap().items_center().gap_1();
-        if detail.can_edit_comment(comment) && editing.is_none() {
-            let comment = Arc::clone(comment);
-            tools = tools.child(edit_button(
-                &format!("edit-{}-open", comment.id),
-                copy::EDIT_COMMENT,
-                format!("comment-{}", comment.id),
-                cx.listener(move |this, _, window, cx| this.edit_comment(&comment, window, cx)),
-            ));
+        if card.framed {
+            return self.framed_comment(comment, detail, card, cx);
         }
-        if let Some((id, place)) = card.thread {
-            tools = tools.children(self.resolve_button(detail, id, place, cx));
-        }
-        tools = tools.children(self.reaction_bar(
+        let mut tools = self.comment_tools(comment, detail, card, cx);
+        tools.extend(self.reaction_bar(
             &comment.id,
             &comment.reactions,
             detail.can_react(comment),
             cx,
         ));
-        if let Some(url) = comment.url.clone() {
-            tools = tools.child(
-                IconButton::new(
-                    format!("open-{}", comment.id),
-                    Icon::new(AssetIcon::ExternalLink),
-                )
-                .label(copy::OPEN_ON_HOST)
-                .tooltip(copy::OPEN_ON_HOST)
-                .size(ButtonSize::IconXs)
-                .variant(ButtonVariant::GhostMuted)
-                .on_click(move |_, _, cx| cx.open_url(&url)),
-            );
-        }
-        let says_something = editing.is_some() || visible_body(&comment.body).is_some();
-        head = div()
-            .flex()
-            .flex_wrap()
-            .items_center()
-            .gap_2()
-            .map(|head| {
-                if card.framed {
-                    head.px_3()
-                        .py(px(6.))
-                        .bg(colors.muted.opacity(0.25))
-                        .when(says_something, |head| {
-                            head.border_b_1().border_color(colors.border)
-                        })
-                } else {
-                    head.px_2()
-                }
-            })
-            .child(head)
-            .child(tools)
-            .into_any_element();
-
-        let place = card.thread.map(|(_, place)| place);
-        let location = if card.framed && !card.reply {
-            place
-                .and_then(ThreadPlace::location)
-                .or_else(|| comment.path.clone())
-        } else {
-            None
-        };
-        let body = match editing {
+        tools.extend(Self::open_on_host(comment));
+        let body = match self.editor(&comment.id) {
             Some(editor) => Some(div().p_3().child(editor).into_any_element()),
-            None => visible_body(&comment.body)
-                .map(|body| self.comment_body(comment, body, detail, card.framed, cx)),
+            None => {
+                visible_body(&comment.body).map(|body| self.comment_body(comment, body, detail, cx))
+            }
         };
         div()
             .group(SharedString::from(format!("comment-{}", comment.id)))
             .w_full()
             .flex()
             .flex_col()
-            .when(!card.framed, |shell| shell.py_2())
-            .when(card.framed, |shell| {
-                shell
-                    .rounded(self.theme.sizes.radius_lg)
-                    .border_1()
-                    .border_color(colors.border)
-                    .overflow_hidden()
-            })
-            .child(head)
-            .children(location.map(|location| {
+            .py_2()
+            .child(
                 div()
                     .flex()
+                    .flex_wrap()
+                    .items_center()
                     .gap_2()
-                    .px_3()
-                    .pt_2()
-                    .text_xs()
-                    .text_color(muted)
+                    .px_2()
+                    .child(self.comment_identity(comment, detail, card))
                     .child(
                         div()
-                            .min_w_0()
-                            .truncate()
-                            .font_family(self.theme.typography.code_font_family.clone())
-                            .child(location),
-                    )
-                    .when(place.is_some_and(|place| place.is_outdated), |row| {
-                        row.child(copy::OUTDATED)
-                    })
-            }))
+                            .flex()
+                            .flex_wrap()
+                            .items_center()
+                            .gap_1()
+                            .children(tools),
+                    ),
+            )
             .children(body)
             .into_any_element()
+    }
+
+    fn framed_comment(
+        &self,
+        comment: &Arc<Comment>,
+        detail: &Detail,
+        place: Card<'_>,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let id = format!("comment-{}", comment.id);
+        let editing = self.editor(&comment.id);
+        let written = visible_body(&comment.body);
+        let mut tools = self.comment_tools(comment, detail, place, cx);
+        tools.extend(Self::open_on_host(comment));
+        let reactions = self.reaction_bar(
+            &comment.id,
+            &comment.reactions,
+            detail.can_react(comment),
+            cx,
+        );
+        let head = self.comment_identity(comment, detail, place);
+        if editing.is_none() && written.is_none() {
+            tools.extend(reactions);
+            return card(&self.theme, &id, None, head, tools, Vec::new());
+        }
+        let key = format!("card:{}", comment.id);
+        let open = editing.is_some() || self.is_unfolded(&key, true);
+        let mut body = Vec::new();
+        if !place.reply {
+            body.extend(self.comment_place(comment, place));
+        }
+        match (editing, written) {
+            (Some(editor), _) => body.push(div().p_3().child(editor).into_any_element()),
+            (None, written) => {
+                let written = written.unwrap_or_default();
+                let key = format!("body:{}", comment.id);
+                let more = is_long(written)
+                    .then(|| (self.is_unfolded(&key, false), self.toggle(&key, cx)));
+                let text = self.markdown(id.clone(), written, detail);
+                body.extend(long_text(&self.theme, &id, text, more));
+            }
+        }
+        body.extend(reactions.map(|bar| div().px_4().pb_3().child(bar).into_any_element()));
+        let fold = Some((open, self.toggle(&key, cx)));
+        card(&self.theme, &id, fold, head, tools, body)
+    }
+
+    /// The lines of the code a comment is about.
+    fn comment_place(&self, comment: &Comment, card: Card<'_>) -> Option<AnyElement> {
+        let place = card.thread.map(|(_, place)| place);
+        let location = place
+            .and_then(ThreadPlace::location)
+            .or_else(|| comment.path.clone())?;
+        Some(
+            div()
+                .flex()
+                .gap_2()
+                .px_4()
+                .pt_3()
+                .text_xs()
+                .text_color(self.theme.colors.muted_foreground)
+                .child(
+                    div()
+                        .min_w_0()
+                        .truncate()
+                        .font_family(self.theme.typography.code_font_family.clone())
+                        .child(location),
+                )
+                .when(place.is_some_and(|place| place.is_outdated), |row| {
+                    row.child(copy::OUTDATED)
+                })
+                .into_any_element(),
+        )
     }
 
     fn comment_body(
@@ -481,20 +536,15 @@ impl PullRequestScreen {
         comment: &Arc<Comment>,
         body: &str,
         detail: &Detail,
-        framed: bool,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let long = is_long(body);
         let key = format!("body:{}", comment.id);
         let unfolded = !long || self.is_unfolded(&key, false);
         div()
-            .map(|text| {
-                if framed {
-                    text.p_3()
-                } else {
-                    text.px_2().pt_3().pb_2()
-                }
-            })
+            .px_2()
+            .pt_3()
+            .pb_2()
             .text_sm()
             .child(
                 div()
@@ -511,7 +561,7 @@ impl PullRequestScreen {
                         })
                         .size(ButtonSize::Xs)
                         .variant(ButtonVariant::GhostMuted)
-                        .on_click(cx.listener(move |this, _, _, cx| this.toggle_fold(&key, cx))),
+                        .on_click(self.toggle(&key, cx)),
                 )
             })
             .into_any_element()

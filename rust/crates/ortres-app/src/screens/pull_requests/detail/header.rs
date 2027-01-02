@@ -1,5 +1,7 @@
 //! The top of the page: where the pull request lives, its title, its branches and the tabs.
 
+use std::rc::Rc;
+
 use gpui_kit::assets::IconName as AssetIcon;
 use gpui_kit::component::button::{Button as KitButton, ButtonVariants};
 use gpui_kit::component::input::{Escape, InputEvent, InputState};
@@ -14,14 +16,17 @@ use super::model::{
     Detail, Freshness, author_profile_url, counted, grouped, is_stacked_base, readable_failure,
     repository_url,
 };
-use super::parts::{avatar, diff_stat, edit_button, hinted, icon, state_look, text_link};
+use super::parts::{
+    avatar, checks_look, diff_stat, edit_button, hinted, icon, state_badge, state_look, text_link,
+};
 use super::strings as copy;
 use super::{PullRequestScreen, Tab};
 use crate::live;
+use crate::screens::pull_requests::list::parts::{Pick, ViewTab, close_button, view_tabs};
 use crate::screens::pull_requests::timeline::model::{Outcome, latest_verdicts};
 use crate::ui::{
     Badge, BadgeSize, BadgeVariant, Button, ButtonSize, ButtonVariant, InputField, InputSize,
-    SegmentedTab, SegmentedTabs, ToastType,
+    ToastType,
 };
 
 impl PullRequestScreen {
@@ -31,6 +36,7 @@ impl PullRequestScreen {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
+        let look = state_look(&self.theme, &detail.state, detail.is_draft);
         div()
             .flex()
             .flex_col()
@@ -43,7 +49,7 @@ impl PullRequestScreen {
                     .flex()
                     .flex_wrap()
                     .items_center()
-                    .gap_1()
+                    .gap_2()
                     .child(self.crumbs(detail))
                     .child(div().flex_1())
                     .when(detail.visibility.as_deref() == Some("private"), |row| {
@@ -55,12 +61,23 @@ impl PullRequestScreen {
                     })
                     .children(self.stack_controls(detail, cx))
                     .children(self.checkout_controls(detail, cx))
-                    .children(self.primary_action(detail, cx))
-                    .child(self.actions_menu(detail, cx)),
+                    .child(state_badge(look.label, look.color))
+                    .child(self.actions_menu(detail, cx))
+                    .children(self.close.as_ref().map(close_button)),
             )
             .child(self.title_row(detail, window, cx))
             .child(self.author_row(detail, cx))
             .child(self.branch_row(detail, cx))
+            .child(
+                div()
+                    .flex()
+                    .flex_wrap()
+                    .items_center()
+                    .gap_x_4()
+                    .gap_y_2()
+                    .child(self.people(detail, cx).flex_1().min_w(px(200.)))
+                    .child(self.checks_line(detail, cx)),
+            )
             .when(
                 detail.is_open() && detail.mergeability == "waiting-for-approval",
                 |header| {
@@ -94,7 +111,8 @@ impl PullRequestScreen {
             controls.push(
                 KitButton::new("pull-request-resolve")
                     .outline()
-                    .xsmall()
+                    .small()
+                    .border_color(self.theme.colors.input)
                     .label(copy::RESOLVE_CONFLICTS)
                     .disabled(disabled)
                     .on_click(cx.listener(|this, _, window, cx| {
@@ -106,7 +124,8 @@ impl PullRequestScreen {
         let screen = cx.entity().downgrade();
         let trigger = KitButton::new("pull-request-check-out")
             .outline()
-            .xsmall()
+            .small()
+            .border_color(self.theme.colors.input)
             .icon(AssetIcon::GitBranch)
             .label(copy::CHECK_OUT)
             .dropdown_caret(true)
@@ -131,6 +150,7 @@ impl PullRequestScreen {
     fn crumbs(&self, detail: &Detail) -> impl IntoElement + use<> {
         let look = state_look(&self.theme, &detail.state, detail.is_draft);
         let muted = self.theme.colors.muted_foreground;
+        let link = self.theme.colors.info_foreground;
         let url = detail.url.clone();
         let number = format!(
             "{} ({})",
@@ -159,8 +179,7 @@ impl PullRequestScreen {
             .min_w_0()
             .items_center()
             .gap_2()
-            .text_xs()
-            .font_weight(FontWeight::MEDIUM)
+            .text_sm()
             .text_color(muted)
             .child(repository)
             .child(
@@ -169,14 +188,14 @@ impl PullRequestScreen {
                     div()
                         .flex()
                         .items_center()
-                        .gap(px(2.))
+                        .gap_1()
                         .child(format!("#{}", detail.number))
-                        .child(icon(AssetIcon::ExternalLink, 10., look.color)),
+                        .child(icon(AssetIcon::ExternalLink, 14., link)),
                     number,
                     move |_, _, cx| cx.open_url(&url),
                 )
                 .flex_none()
-                .text_color(look.color),
+                .text_color(link),
             )
     }
 
@@ -235,14 +254,13 @@ impl PullRequestScreen {
         div()
             .group("pull-request-title")
             .flex()
-            .items_center()
+            .items_start()
             .gap_1()
             .child(
                 div()
                     .flex_1()
                     .min_w_0()
-                    .truncate()
-                    .text_base()
+                    .text_lg()
                     .font_weight(FontWeight::SEMIBOLD)
                     .child(title.clone()),
             )
@@ -327,6 +345,7 @@ impl PullRequestScreen {
         value: String,
         label: String,
         copied: &'static str,
+        glyph: Option<AssetIcon>,
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
         let (shown, hint) = if self.is_copied(&value) {
@@ -336,7 +355,12 @@ impl PullRequestScreen {
         };
         text_link(
             id,
-            shown,
+            div()
+                .flex()
+                .items_center()
+                .gap(px(6.))
+                .child(div().min_w_0().truncate().child(shown))
+                .children(glyph.map(|it| icon(it, 14., self.theme.colors.muted_foreground))),
             hint,
             cx.listener(move |this, _, _, cx| this.copy(value.clone(), cx)),
         )
@@ -350,9 +374,9 @@ impl PullRequestScreen {
             .flex()
             .items_center()
             .gap_2()
-            .text_xs()
+            .text_sm()
             .text_color(self.theme.colors.muted_foreground)
-            .child(avatar(&self.theme, detail.author.as_ref(), 18.))
+            .child(avatar(&self.theme, detail.author.as_ref(), 20.))
             .child(match profile {
                 Some(url) => text_link(
                     "pull-request-author",
@@ -361,7 +385,7 @@ impl PullRequestScreen {
                     move |_, _, cx| cx.open_url(&url),
                 )
                 .flex_none()
-                .font_weight(FontWeight::MEDIUM)
+                .font_weight(FontWeight::SEMIBOLD)
                 .text_color(self.theme.colors.foreground)
                 .into_any_element(),
                 None => login.into_any_element(),
@@ -377,12 +401,14 @@ impl PullRequestScreen {
                 div()
                     .min_w_0()
                     .overflow_hidden()
+                    .text_xs()
                     .font_family(mono)
                     .child(self.copyable(
                         "pull-request-checkout",
                         command,
                         copy::COPY_CHECKOUT_COMMAND.to_owned(),
                         copy::CHECKOUT_COMMAND_COPIED,
+                        Some(AssetIcon::Copy),
                         cx,
                     ))
             }))
@@ -441,10 +467,11 @@ impl PullRequestScreen {
                         detail.head_branch.clone(),
                         copy::COPY_BRANCH.replace("{term}", detail.term().lower()),
                         copy::BRANCH_COPIED,
+                        None,
                         cx,
                     ))),
             )
-            .child(icon(AssetIcon::FileDiff, 14., colors.muted_foreground))
+            .child(icon(AssetIcon::Files, 14., colors.muted_foreground))
             .child(counted(detail.changed_files, "file", "files"))
             .child(diff_stat(&self.theme, detail.additions, detail.deletions))
     }
@@ -531,47 +558,80 @@ impl PullRequestScreen {
         detail: &Detail,
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
-        let mut tabs = vec![(Tab::Summary, copy::TAB_SUMMARY)];
+        let mut tabs = vec![("overview", Tab::Summary, copy::TAB_SUMMARY)];
         if self.guide.enabled {
-            tabs.push((Tab::Guide, copy::TAB_GUIDE));
+            tabs.push(("guide", Tab::Guide, copy::TAB_GUIDE));
         }
-        tabs.push((Tab::Timeline, copy::TAB_TIMELINE));
+        tabs.push(("timeline", Tab::Timeline, copy::TAB_TIMELINE));
         if detail.capabilities.diff {
-            tabs.push((Tab::Code, copy::TAB_CODE));
+            tabs.push(("code", Tab::Code, copy::TAB_CODE));
         }
-        let active = tabs
+        tabs.push(("checks", Tab::Checks, copy::CHECKS));
+        let current = tabs.iter().find(|(_, tab, _)| *tab == self.tab);
+        let current = current.map(|(id, ..)| *id);
+        let shown = tabs
             .iter()
-            .find(|(tab, _)| *tab == self.tab)
-            .map_or(copy::TAB_SUMMARY, |(_, label)| *label);
-        let segments = tabs
-            .iter()
-            .map(|(_, label)| SegmentedTab::new(*label, *label))
+            .map(|&(id, tab, label)| ViewTab {
+                id,
+                label,
+                after: self
+                    .checks_state()
+                    .filter(|_| tab == Tab::Checks)
+                    .map(|state| {
+                        let look = checks_look(&self.theme, state);
+                        icon(look.icon, 14., look.color).into_any_element()
+                    }),
+            })
             .collect();
         let screen = cx.entity().downgrade();
-        let switcher = SegmentedTabs::new("pull-request-tab", segments, active)
-            .fit(true)
-            .aria_label(copy::TABS)
-            .on_change(move |chosen, _, cx| {
-                let Some((tab, _)) = tabs.iter().find(|(_, label)| *label == chosen) else {
-                    return;
-                };
-                let _ = screen.update(cx, |this, cx| this.select_tab(*tab, cx));
-            });
+        let pick: Pick = Rc::new(move |chosen, _, cx| {
+            let Some((_, tab, _)) = tabs.iter().find(|(id, ..)| *id == chosen) else {
+                return;
+            };
+            let _ = screen.update(cx, |this, cx| this.select_tab(*tab, cx));
+        });
+        let strip = view_tabs(
+            &self.theme,
+            "pull-request-tab",
+            copy::TABS,
+            shown,
+            current,
+            pick,
+        );
+        let border = self.theme.colors.border;
         div()
-            .flex()
-            .flex_wrap()
-            .items_center()
-            .gap_2()
-            .px_4()
-            .py_2()
             .border_t_1()
-            .border_color(self.theme.colors.border)
-            .child(switcher)
-            .child(div().flex_1())
-            .children(match self.tab {
-                Tab::Summary => Some(self.checks_line(detail, cx)),
-                Tab::Timeline => Some(self.timeline_counts(cx)),
-                Tab::Guide | Tab::Code => None,
+            .border_color(border)
+            .child(
+                div()
+                    .flex()
+                    .flex_wrap()
+                    .items_center()
+                    .gap_x_2()
+                    .pl_1()
+                    .pr_4()
+                    .child(strip)
+                    .child(div().flex_1())
+                    .child(
+                        div()
+                            .flex()
+                            .flex_wrap()
+                            .items_center()
+                            .gap_2()
+                            .children(self.primary_action(detail, cx)),
+                    ),
+            )
+            .when(self.tab == Tab::Timeline, |bar| {
+                bar.child(
+                    div()
+                        .flex()
+                        .justify_end()
+                        .px_4()
+                        .py_1()
+                        .border_t_1()
+                        .border_color(border)
+                        .child(self.timeline_counts(cx)),
+                )
             })
     }
 

@@ -662,6 +662,17 @@ pub fn pull_request_timeline(theme: &Theme, _: &mut Window, cx: &mut App) -> Any
     pull_request(theme, cx, screens::pull_requests::detail::Tab::Timeline)
 }
 
+pub fn pull_request_checks(theme: &Theme, _: &mut Window, cx: &mut App) -> AnyView {
+    pull_request(theme, cx, screens::pull_requests::detail::Tab::Checks)
+}
+
+pub fn pull_requests_beside(theme: &Theme, window: &mut Window, cx: &mut App) -> AnyView {
+    use screens::pull_requests::list::PullRequestList;
+    let theme = theme.clone();
+    cx.new(|cx| PullRequestList::recorded(theme, window, cx).with_recorded_page(cx))
+        .into()
+}
+
 macro_rules! panel {
     ($name:ident, $shown:ident) => {
         pub fn $name(_: &Theme, window: &mut Window, cx: &mut App) -> AnyView {

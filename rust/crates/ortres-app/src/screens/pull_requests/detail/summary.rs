@@ -1,4 +1,4 @@
-//! The summary: who reviews it, its labels, description, checks and conversations
+//! The overview: the description and the conversations, and the people and labels of the header
 //! (`PullRequestSummaryTab.tsx`).
 
 use gpui_kit::assets::IconName as AssetIcon;
@@ -11,14 +11,14 @@ use ortres_client::pull_request_editing::{settle_description_save, start_descrip
 use serde_json::json;
 
 use super::PullRequestScreen;
-use super::model::{Activity, Actor, Detail, Label, counted, readable_failure};
-use super::parts::edit_button;
+use super::model::{Activity, Actor, Detail, Label, counted, login_of, readable_failure};
+use super::parts::{avatar, edit_button, outcome_look};
 use super::strings as copy;
 use crate::live;
-use crate::screens::pull_requests::actions::strings as actions_copy;
-use crate::screens::pull_requests::comment::DESCRIPTION;
+use crate::screens::pull_requests::comment::card::{card, long_text};
 use crate::screens::pull_requests::comment::editor::EditorStart;
 use crate::screens::pull_requests::comment::textarea::TextStart;
+use crate::screens::pull_requests::comment::{DESCRIPTION, is_long};
 use crate::screens::pull_requests::pickers::PickerKind;
 use crate::screens::pull_requests::timeline::model::{
     CommentFilter, Conversation, Outcome, latest_verdicts, visible_body,
@@ -30,9 +30,7 @@ const PAGE: usize = 10;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Row {
-    People,
     Description,
-    Checks,
     CommentsHead,
     /// What stands where the conversations would.
     Note,
@@ -115,7 +113,9 @@ pub(in crate::screens) fn label_chip(theme: &Theme, id: &str, label: &Label) -> 
         .px_2()
         .rounded_full()
         .border_1()
-        .border_color(colors.border)
+        .border_color(colors.input)
+        .text_xs()
+        .text_color(colors.foreground)
         .child(div().size(px(8.)).rounded_full().bg(dot))
         .child(label.name.clone());
     let hint = label
@@ -124,48 +124,6 @@ pub(in crate::screens) fn label_chip(theme: &Theme, id: &str, label: &Label) -> 
         .filter(|it| !it.is_empty())
         .unwrap_or_else(|| label.name.clone());
     super::parts::hinted(format!("{id}-{}", label.name), hint, chip).into_any_element()
-}
-
-/// The heading that opens and closes a section.
-pub(in crate::screens) fn section_heading(
-    theme: &Theme,
-    id: String,
-    title: String,
-    open: bool,
-    toggle: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
-) -> AnyElement {
-    let colors = &theme.colors;
-    let foreground = colors.foreground;
-    let chevron = if open {
-        AssetIcon::ChevronDown
-    } else {
-        AssetIcon::ChevronRight
-    };
-    div()
-        .id(SharedString::from(id))
-        .role(Role::Button)
-        .aria_expanded(open)
-        .tab_index(0)
-        .flex()
-        .flex_1()
-        .min_w_0()
-        .items_center()
-        .gap(px(6.))
-        .py_3()
-        .text_xs()
-        .font_weight(FontWeight::MEDIUM)
-        .text_color(colors.muted_foreground)
-        .cursor_pointer()
-        .hover(move |heading| heading.text_color(foreground))
-        .focus_visible(move |heading| heading.text_color(foreground))
-        .on_click(toggle)
-        .child(title)
-        .child(super::parts::icon(
-            chevron,
-            14.,
-            colors.muted_foreground.opacity(0.6),
-        ))
-        .into_any_element()
 }
 
 /// Hosts send six hex digits; anything else has no colour.
@@ -179,7 +137,7 @@ pub(in crate::screens) fn label_color(color: Option<&str>) -> Option<Hsla> {
 
 impl PullRequestScreen {
     pub(super) fn sync_summary(&mut self) {
-        let mut rows = vec![Row::People, Row::Description, Row::Checks];
+        let mut rows = vec![Row::Description];
         let view = &self.summary;
         let shown = PAGE * (view.more + 1);
         let (visible, hidden) = page(&self.conversations, view.filter, shown, !view.newest_first);
@@ -226,9 +184,7 @@ impl PullRequestScreen {
             return gpui_kit::Empty.into_any_element();
         };
         let content = match row {
-            Row::People => self.people(&detail, cx),
             Row::Description => self.description_section(&detail, cx),
-            Row::Checks => self.checks_section(cx),
             Row::CommentsHead => self.comments_head(cx),
             Row::Note => self.comments_note(&detail, cx),
             Row::Older => self.older(cx),
@@ -245,10 +201,8 @@ impl PullRequestScreen {
         };
         let last = index + 1 == self.summary_list.rows.len();
         let gap = match self.summary_list.rows.get(index) {
-            Some(Row::People) => 10.,
-            Some(Row::Conversation(_)) if index > 0 => 12.,
-            Some(Row::Write) => 20.,
-            _ => 0.,
+            Some(Row::CommentsHead) => 4.,
+            _ => 16.,
         };
         div()
             .w_full()
@@ -259,78 +213,55 @@ impl PullRequestScreen {
             .into_any_element()
     }
 
-    fn people(&self, detail: &Detail, cx: &mut Context<Self>) -> AnyElement {
-        let muted = self.theme.colors.muted_foreground;
-        let row = |name: AssetIcon, label: &'static str| {
+    /// The labels, and who reviews it.
+    pub(super) fn people(&self, detail: &Detail, cx: &mut Context<Self>) -> Div {
+        let capable = &detail.capabilities;
+        let people = reviewers(detail, self.activity.value.as_deref());
+        let asks = capable.reviewers.request && capable.reviewers.list_candidates;
+        // More than two are only their pictures.
+        let named = people.len() <= 2;
+        let faces = people.iter().enumerate().map(|(index, (actor, verdict))| {
+            let id = format!("pull-request-reviewer-{index}");
+            let face = self.reviewer(id, actor.as_ref(), *verdict);
+            if !named {
+                return face;
+            }
+            let login = login_of(actor.as_ref()).to_owned();
+            let says = verdict.map(|(outcome, _)| outcome_look(&self.theme, outcome).label);
             div()
                 .flex()
                 .items_center()
-                .gap_2()
-                .min_h(px(28.))
-                .text_xs()
-                .child(
-                    div()
-                        .flex()
-                        .flex_none()
-                        .items_center()
-                        .gap_1()
-                        .w(px(96.))
-                        .text_color(muted)
-                        .child(super::parts::icon(name, 14., muted))
-                        .child(label),
-                )
-        };
-        let people = reviewers(detail, self.activity.value.as_deref());
-        let none = people.is_empty();
-        let capable = &detail.capabilities;
-        let mut reviewers = row(AssetIcon::Users, copy::REVIEWERS).children(
-            people.iter().enumerate().map(|(index, (actor, verdict))| {
-                self.reviewer(
-                    format!("pull-request-reviewer-{index}"),
-                    actor.as_ref(),
-                    *verdict,
-                )
-            }),
-        );
-        if none {
-            reviewers = reviewers.child(div().text_color(muted).child(copy::NONE));
-        }
-        if capable.reviewers.request && capable.reviewers.list_candidates {
-            reviewers = reviewers.child(self.picker(PickerKind::Reviewers, detail, cx));
-        }
-        let mut shell = div().flex().flex_col().child(reviewers);
-        if capable.labels || !detail.labels.is_empty() {
-            let mut labels = row(AssetIcon::Tag, copy::LABELS)
-                .flex_wrap()
-                .children(detail.labels.iter().map(|label| self.label_chip(label)));
-            if detail.labels.is_empty() {
-                labels = labels.child(div().text_color(muted).child(copy::NONE));
-            }
-            if capable.labels {
-                labels = labels.child(self.picker(PickerKind::Labels, detail, cx));
-            }
-            shell = shell.child(labels);
-        }
-        shell.into_any_element()
-    }
-
-    fn label_chip(&self, label: &Label) -> AnyElement {
-        label_chip(&self.theme, "pull-request-label", label)
-    }
-
-    /// The heading that opens and closes a section.
-    fn section(
-        &self,
-        key: &'static str,
-        title: String,
-        starts_open: bool,
-        cx: &mut Context<Self>,
-    ) -> (bool, AnyElement) {
-        let open = self.is_unfolded(key, starts_open);
-        let toggle = cx.listener(move |this, _, _, cx| this.toggle_fold(key, cx));
-        let id = format!("pull-request-section-{key}");
-        let heading = section_heading(&self.theme, id, title, open, toggle);
-        (open, heading)
+                .gap(px(6.))
+                .child(face)
+                .child(match says {
+                    Some(says) => format!("{login} · {says}"),
+                    None => login,
+                })
+                .into_any_element()
+        });
+        div()
+            .flex()
+            .flex_wrap()
+            .items_center()
+            .gap_2()
+            .min_h(px(24.))
+            .text_sm()
+            .text_color(self.theme.colors.muted_foreground)
+            .children(
+                detail
+                    .labels
+                    .iter()
+                    .map(|label| label_chip(&self.theme, "pull-request-label", label)),
+            )
+            .children(
+                capable
+                    .labels
+                    .then(|| self.picker(PickerKind::Labels, detail, cx)),
+            )
+            .when(asks || !people.is_empty(), |row| {
+                row.child(copy::REVIEWERS).children(faces)
+            })
+            .children(asks.then(|| self.picker(PickerKind::Reviewers, detail, cx)))
     }
 
     /// What the reader just saved, until the host says it back.
@@ -342,49 +273,66 @@ impl PullRequestScreen {
     }
 
     fn description_section(&self, detail: &Detail, cx: &mut Context<Self>) -> AnyElement {
-        let (open, heading) = self.section("description", copy::DESCRIPTION.to_owned(), true, cx);
+        const ID: &str = "pull-request-description";
         let editor = self.editor(DESCRIPTION);
-        let shell = div().flex().flex_col().child(heading);
-        if !open {
-            return shell.into_any_element();
+        let colors = self.theme.colors;
+        let author = detail.author.as_ref();
+        let head = div()
+            .flex()
+            .flex_wrap()
+            .items_center()
+            .gap_2()
+            .text_sm()
+            .text_color(colors.muted_foreground)
+            .child(avatar(&self.theme, author, 20.))
+            .child(
+                div()
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(colors.foreground)
+                    .child(login_of(author).to_owned()),
+            )
+            .child(format!("{} {}", copy::OPENED, self.ago(&detail.created_at)));
+        let mut tools = Vec::new();
+        if detail.can_edit() && editor.is_none() {
+            tools.push(
+                edit_button(
+                    "pull-request-edit-description",
+                    copy::EDIT_DESCRIPTION,
+                    ID,
+                    cx.listener(|this, _, window, cx| this.edit_description(window, cx)),
+                )
+                .into_any_element(),
+            );
         }
-        if let Some(editor) = editor {
-            return shell.child(editor).into_any_element();
-        }
-        let text = self.description_text(detail);
-        let body = visible_body(&text).unwrap_or(copy::NO_DESCRIPTION);
+        let open = editor.is_some() || self.is_unfolded(DESCRIPTION, true);
+        let mut body = match editor {
+            Some(editor) => vec![div().p_3().child(editor).into_any_element()],
+            None => {
+                let text = self.description_text(detail);
+                let text = visible_body(&text).unwrap_or(copy::NO_DESCRIPTION);
+                let key = "description:more";
+                let more =
+                    is_long(text).then(|| (self.is_unfolded(key, false), self.toggle(key, cx)));
+                long_text(
+                    &self.theme,
+                    ID,
+                    self.markdown(ID.to_owned(), text, detail),
+                    more,
+                )
+            }
+        };
         let reactions = self
             .activity
             .value
             .as_ref()
             .map(|it| it.reactions.clone())
             .unwrap_or_default();
-        shell
-            .child(
-                div()
-                    .group("pull-request-description")
-                    .flex()
-                    .items_start()
-                    .gap_1()
-                    .child(div().flex_1().min_w_0().text_sm().child(self.markdown(
-                        "pull-request-description".to_owned(),
-                        body,
-                        detail,
-                    )))
-                    .when(detail.can_edit(), |row| {
-                        row.child(edit_button(
-                            "pull-request-edit-description",
-                            copy::EDIT_DESCRIPTION,
-                            "pull-request-description",
-                            cx.listener(|this, _, window, cx| this.edit_description(window, cx)),
-                        ))
-                    }),
-            )
-            .children(
-                self.reaction_bar("", &reactions, detail.capabilities.reactions, cx)
-                    .map(|bar| div().pt_2().child(bar)),
-            )
-            .into_any_element()
+        body.extend(
+            self.reaction_bar("", &reactions, detail.capabilities.reactions, cx)
+                .map(|bar| div().px_4().py_3().child(bar).into_any_element()),
+        );
+        let fold = Some((open, self.toggle(DESCRIPTION, cx)));
+        card(&self.theme, ID, fold, head, tools, body)
     }
 
     fn edit_description(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -439,28 +387,6 @@ impl PullRequestScreen {
                 },
             );
         });
-    }
-
-    fn checks_section(&self, cx: &mut Context<Self>) -> AnyElement {
-        let (open, heading) = self.section("checks", copy::CHECKS.to_owned(), false, cx);
-        let muted = self.theme.colors.muted_foreground;
-        let shell = div().flex().flex_col().child(div().flex().child(heading));
-        if !open {
-            return shell.into_any_element();
-        }
-        let rows = self.check_rows();
-        let note = if self.detail.error.is_some() {
-            Some(copy::CHECKS_OUT_OF_DATE)
-        } else {
-            rows.is_empty().then_some(actions_copy::NO_CHECKS)
-        };
-        shell
-            .child(
-                div()
-                    .children(note.map(|note| div().py_1().text_xs().text_color(muted).child(note)))
-                    .children(rows),
-            )
-            .into_any_element()
     }
 
     fn comments_head(&self, cx: &mut Context<Self>) -> AnyElement {

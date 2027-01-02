@@ -181,7 +181,6 @@ pub struct TextareaField {
     disabled: bool,
     readonly: bool,
     invalid: bool,
-    plain: bool,
     aria_label: Option<SharedString>,
 }
 
@@ -195,7 +194,6 @@ impl TextareaField {
             disabled: false,
             readonly: false,
             invalid: false,
-            plain: false,
             aria_label: None,
         }
     }
@@ -225,12 +223,6 @@ impl TextareaField {
         self
     }
 
-    /// Without its own frame, inside something that has one.
-    pub fn plain(mut self, plain: bool) -> Self {
-        self.plain = plain;
-        self
-    }
-
     pub fn aria_label(mut self, label: impl Into<SharedString>) -> Self {
         self.aria_label = Some(label.into());
         self
@@ -241,7 +233,6 @@ impl RenderOnce for TextareaField {
     fn render(self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
         let mut textarea = KitTextarea::new(&self.state)
             .h(self.height)
-            .appearance(!self.plain)
             .disabled(self.disabled)
             .readonly(self.readonly)
             .when_some(self.font_size, |textarea, size| textarea.text_size(size));

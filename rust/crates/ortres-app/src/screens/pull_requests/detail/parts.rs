@@ -9,6 +9,7 @@ use super::model::{Actor, ChecksState, grouped};
 use super::strings as copy;
 use crate::screens::pull_requests::actions::strings as actions_copy;
 use crate::screens::pull_requests::comment::strings as comment_copy;
+use crate::screens::pull_requests::list::parts::{Close, close_button};
 use crate::screens::pull_requests::timeline::model::Outcome;
 use crate::theme::Theme;
 use crate::ui::{ButtonSize, ButtonVariant, IconButton, Tooltip};
@@ -129,6 +130,40 @@ pub fn state_look(theme: &Theme, state: &str, is_draft: bool) -> StateLook {
         ),
     };
     StateLook { label, icon, color }
+}
+
+/// The state of a page, outlined in its own colour.
+pub fn state_badge(label: impl Into<SharedString>, color: Hsla) -> Div {
+    div()
+        .flex_none()
+        .px(px(10.))
+        .py(px(1.))
+        .rounded_full()
+        .border_1()
+        .border_color(color)
+        .text_sm()
+        .font_weight(FontWeight::SEMIBOLD)
+        .text_color(color)
+        .child(label.into())
+}
+
+/// A page without its header, where it can still be closed.
+pub fn closable(close: Option<&Close>, page: AnyElement) -> AnyElement {
+    let Some(close) = close else {
+        return page;
+    };
+    div()
+        .relative()
+        .size_full()
+        .child(page)
+        .child(
+            div()
+                .absolute()
+                .top_3()
+                .right_4()
+                .child(close_button(close)),
+        )
+        .into_any_element()
 }
 
 pub fn checks_look(theme: &Theme, state: ChecksState) -> StateLook {

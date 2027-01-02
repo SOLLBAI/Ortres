@@ -150,7 +150,7 @@ fn every_tab_draws_and_merging_asks_first(cx: &mut TestAppContext) {
         gpui_kit::init(cx);
         crate::theme::apply_to_gpui_kit(&Theme::light(), cx);
     });
-    for tab in [Tab::Guide, Tab::Timeline, Tab::Summary] {
+    for tab in [Tab::Guide, Tab::Timeline, Tab::Checks, Tab::Summary] {
         let window = cx.add_window(|_, _| PullRequestScreen::recorded(Theme::light(), tab));
         cx.update_window(window.into(), |_, window, cx| {
             window.render_frame(cx);

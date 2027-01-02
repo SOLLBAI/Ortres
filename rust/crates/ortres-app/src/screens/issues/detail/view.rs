@@ -15,19 +15,22 @@ use super::picker::PickerKind;
 use super::strings as copy;
 use super::{IssueScreen, Row};
 use crate::screens::issues::model::{IssueRef, tracker_name};
+use crate::screens::pull_requests::comment::card::{Toggle, card, long_text};
+use crate::screens::pull_requests::comment::is_long;
 use crate::screens::pull_requests::comment::reactions::{React, overlay, reaction_bar};
 use crate::screens::pull_requests::detail::model::{
-    Actor, Reaction, Reference, readable_failure, relative_time,
+    Actor, Label, Reaction, Reference, readable_failure, relative_time,
 };
 use crate::screens::pull_requests::detail::parts::{
-    avatar, edit_button, icon, state_look, text_link,
+    avatar, closable, edit_button, icon, state_badge, state_look, text_link,
 };
-use crate::screens::pull_requests::detail::{label_chip, now_ms, section_heading};
+use crate::screens::pull_requests::detail::{label_chip, now_ms};
+use crate::screens::pull_requests::list::parts::close_button;
 use crate::theme::Theme;
 use crate::ui::markdown::{MarkdownOptions, markdown_view};
 use crate::ui::{
-    Alert, AlertVariant, Button, ButtonSize, ButtonVariant, Empty, Failed, IconButton, InputField,
-    InputSize, Skeleton, ToastPosition, ToastStack,
+    Alert, AlertVariant, Button, ButtonSize, ButtonVariant, Empty, Failed, InputField, InputSize,
+    Skeleton, ToastPosition, ToastStack,
 };
 
 impl IssueScreen {
@@ -82,10 +85,11 @@ impl IssueScreen {
             .into_any_element()
     }
 
-    /// The scope and key, the state, and reading it again.
+    /// The scope and key, the state, what else can be done, and closing the page.
     fn crumbs(&self, detail: &Detail, access: &Access, cx: &mut Context<Self>) -> Div {
         let (glyph, color) = detail.state.look(&self.theme);
         let muted = self.theme.colors.muted_foreground;
+        let link = self.theme.colors.info_foreground;
         let url = detail.url.clone();
         let hint = copy::OPEN_ISSUE_ON
             .replace("{issue}", &detail.display_key)
@@ -95,22 +99,14 @@ impl IssueScreen {
             div()
                 .flex()
                 .items_center()
-                .gap(px(2.))
+                .gap_1()
                 .child(detail.display_key.clone())
-                .child(icon(AssetIcon::ExternalLink, 10., color)),
-            hint,
+                .child(icon(AssetIcon::ExternalLink, 14., link)),
+            hint.clone(),
             move |_, _, cx| cx.open_url(&url),
         );
         let state = if access.states.is_empty() {
-            div()
-                .flex()
-                .flex_none()
-                .items_center()
-                .gap_1()
-                .font_weight(FontWeight::MEDIUM)
-                .child(icon(glyph, 14., color))
-                .child(detail.state.name.clone())
-                .into_any_element()
+            state_badge(detail.state.name.clone(), color).into_any_element()
         } else {
             let screen = cx.entity().downgrade();
             let theme = self.theme.clone();
@@ -118,7 +114,9 @@ impl IssueScreen {
             KitButton::new("issue-state")
                 .secondary()
                 .outline()
-                .xsmall()
+                .small()
+                .border_color(color)
+                .text_color(color)
                 .icon(Icon::new(glyph).text_color(color))
                 .label(detail.state.name.clone())
                 .dropdown_caret(true)
@@ -143,34 +141,61 @@ impl IssueScreen {
         };
         div()
             .flex()
-            .h(px(28.))
             .min_w_0()
             .items_center()
-            .gap_1()
-            .text_xs()
+            .gap_2()
+            .text_sm()
             .child(
                 div()
                     .min_w_0()
                     .truncate()
-                    .font_weight(FontWeight::MEDIUM)
                     .text_color(muted)
                     .child(detail.scope.clone()),
             )
-            .child(
-                key.flex_none()
-                    .font_weight(FontWeight::MEDIUM)
-                    .text_color(color),
-            )
+            .child(key.flex_none().text_color(link))
             .child(div().flex_1())
             .child(state)
-            .child(
-                IconButton::new("issue-refresh", Icon::new(AssetIcon::RefreshCw))
-                    .label(copy::REFRESH_ISSUE)
-                    .size(ButtonSize::IconXs)
-                    .variant(ButtonVariant::Ghost)
-                    .loading(self.detail.pending)
-                    .on_click(cx.listener(|this, _, _, cx| this.refresh(cx))),
-            )
+            .child(self.actions_menu(detail, hint, cx))
+            .children(self.close.as_ref().map(close_button))
+    }
+
+    fn actions_menu(
+        &self,
+        detail: &Detail,
+        open_on: String,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement + use<> {
+        let screen = cx.entity().downgrade();
+        let url = detail.url.clone();
+        KitButton::new("issue-actions")
+            .ghost()
+            .small()
+            .icon(AssetIcon::Ellipsis)
+            .loading(self.detail.pending)
+            .tooltip(copy::MORE_ACTIONS)
+            .accessibility_label(copy::MORE_ACTIONS)
+            .dropdown_menu_with_anchor(Anchor::TopRight, move |menu, _, _| {
+                let (screen, opened, copied) = (screen.clone(), url.clone(), url.clone());
+                menu.item(
+                    PopupMenuItem::new(copy::REFRESH_ISSUE)
+                        .icon(AssetIcon::RefreshCw)
+                        .on_click(move |_, _, cx| {
+                            let _ = screen.update(cx, |this, cx| this.refresh(cx));
+                        }),
+                )
+                .item(
+                    PopupMenuItem::new(open_on.clone())
+                        .icon(AssetIcon::ExternalLink)
+                        .on_click(move |_, _, cx| cx.open_url(&opened)),
+                )
+                .item(
+                    PopupMenuItem::new(copy::COPY_LINK)
+                        .icon(AssetIcon::Link)
+                        .on_click(move |_, _, cx| {
+                            cx.write_to_clipboard(ClipboardItem::new_string(copied.clone()));
+                        }),
+                )
+            })
     }
 
     fn title_row(&self, detail: &Detail, access: &Access, cx: &mut Context<Self>) -> AnyElement {
@@ -179,7 +204,6 @@ impl IssueScreen {
                 .flex()
                 .items_center()
                 .gap_2()
-                .mt_1()
                 .capture_action(cx.listener(|this, _: &Escape, _, cx| {
                     this.title = None;
                     cx.stop_propagation();
@@ -218,12 +242,11 @@ impl IssueScreen {
             .flex()
             .items_start()
             .gap_1()
-            .mt_1()
             .child(
                 div()
                     .flex_1()
                     .min_w_0()
-                    .text_base()
+                    .text_lg()
                     .font_weight(FontWeight::SEMIBOLD)
                     .child(detail.title.clone()),
             )
@@ -245,12 +268,12 @@ impl IssueScreen {
             .min_w_0()
             .items_center()
             .gap(px(6.))
-            .child(avatar(&self.theme, actor, 16.))
+            .child(avatar(&self.theme, actor, 20.))
             .child(
                 div()
                     .min_w_0()
                     .truncate()
-                    .font_weight(FontWeight::MEDIUM)
+                    .font_weight(FontWeight::SEMIBOLD)
                     .text_color(self.theme.colors.foreground)
                     .child(login),
             )
@@ -262,16 +285,15 @@ impl IssueScreen {
             .flex_wrap()
             .items_center()
             .gap_2()
-            .text_xs()
+            .text_sm()
             .text_color(self.theme.colors.muted_foreground)
     }
 
     fn head(&self, detail: &Detail, cx: &mut Context<Self>) -> AnyElement {
         let access = detail.access(self.can_write);
-        let muted = self.theme.colors.muted_foreground;
         let error = self.detail.error.as_ref().filter(|_| !self.detail.pending);
         let error = error.map(|error| {
-            div().mt_2().child(
+            div().child(
                 Alert::new("issue-stale")
                     .variant(AlertVariant::Error)
                     .title(copy::COULD_NOT_REFRESH)
@@ -281,89 +303,73 @@ impl IssueScreen {
         let closed = detail.closed_at.as_ref();
         let meta = self
             .meta()
-            .mt_2()
-            .min_h(px(20.))
             .child(self.actor(detail.author.as_ref()))
             .child("·")
-            .child(copy::OPENED.replace("{when}", &self.ago(&detail.created_at)))
+            .child(copy::UPDATED.replace("{when}", &self.ago(&detail.updated_at)))
             .children(
                 closed.map(|at| "· ".to_owned() + &copy::CLOSED.replace("{when}", &self.ago(at))),
             )
             .when(!detail.writable, |row| {
                 row.child(format!("· {}", copy::READ_ONLY))
             });
-        let row = |glyph: AssetIcon, label: &'static str| {
-            div()
-                .flex()
-                .flex_wrap()
-                .items_center()
-                .gap(px(6.))
-                .min_h(px(24.))
-                .text_xs()
-                .child(
-                    div()
-                        .flex()
-                        .flex_none()
-                        .items_center()
-                        .gap(px(6.))
-                        .w(px(96.))
-                        .text_color(muted)
-                        .child(icon(glyph, 14., muted))
-                        .child(label),
-                )
-        };
-        let none = || div().text_color(muted).child(copy::NONE);
-        let labels = row(AssetIcon::Tag, copy::LABELS)
+        let labels = detail.capabilities.labels.then(|| {
+            let refused = access.blocked.unwrap_or(copy::LABELS_TRIAGE);
+            let refused = (!access.labels).then_some(refused);
+            self.picker(PickerKind::Labels, refused, cx)
+        });
+        let assignees = detail.capabilities.assignees.then(|| {
+            let refused = access.blocked.unwrap_or(copy::ASSIGNEES_TRIAGE);
+            let refused = (!access.assignees).then_some(refused);
+            self.picker(PickerKind::Assignees, refused, cx)
+        });
+        let facts = self
+            .meta()
+            .min_h(px(24.))
             .children(
                 detail
                     .labels
                     .iter()
                     .map(|label| label_chip(&self.theme, "issue-label", label)),
             )
-            .children(detail.labels.is_empty().then(none))
-            .children(detail.capabilities.labels.then(|| {
-                let refused = access.blocked.unwrap_or(copy::LABELS_TRIAGE);
-                let refused = (!access.labels).then_some(refused);
-                self.picker(PickerKind::Labels, refused, cx)
-            }));
-        let assignees = row(AssetIcon::Users, copy::ASSIGNEES)
+            .children(labels)
+            .when(
+                !detail.assignees.is_empty() || detail.capabilities.assignees,
+                |row| row.child(copy::ASSIGNEE),
+            )
             .children(detail.assignees.iter().map(|it| self.actor(Some(it))))
-            .children(detail.assignees.is_empty().then(none))
-            .children(detail.capabilities.assignees.then(|| {
-                let refused = access.blocked.unwrap_or(copy::ASSIGNEES_TRIAGE);
-                let refused = (!access.assignees).then_some(refused);
-                self.picker(PickerKind::Assignees, refused, cx)
-            }));
+            .when(
+                detail.assignees.is_empty() && detail.capabilities.assignees,
+                |row| row.child(copy::NONE),
+            )
+            .children(assignees);
         div()
+            .flex_none()
             .flex()
             .flex_col()
-            .pb_1()
+            .gap_2()
+            .px_4()
+            .py_3()
+            .border_b_1()
+            .border_color(self.theme.colors.border)
             .child(self.crumbs(detail, &access, cx))
             .children(error)
             .child(self.title_row(detail, &access, cx))
             .child(meta)
-            .child(
-                div()
-                    .mt_4()
-                    .flex()
-                    .flex_col()
-                    .gap_2()
-                    .child(labels)
-                    .child(assignees),
-            )
+            .child(facts)
             .into_any_element()
     }
 
-    fn section(
-        &self,
-        key: &'static str,
-        title: String,
-        cx: &mut Context<Self>,
-    ) -> (bool, AnyElement) {
-        let open = !self.folded.contains(key);
-        let toggle = cx.listener(move |this, _, _, cx| this.toggle_fold(key, cx));
-        let id = format!("issue-section-{key}");
-        (open, section_heading(&self.theme, id, title, open, toggle))
+    /// Turns the fold `key` around.
+    fn toggle(&self, key: &str, cx: &mut Context<Self>) -> Toggle {
+        let key = key.to_owned();
+        Box::new(cx.listener(move |this, _, _, cx| this.toggle_fold(&key, cx)))
+    }
+
+    /// A text in its card, cut while it is long and nobody opened it.
+    fn text(&self, id: &str, body: &str, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let key = format!("more:{id}");
+        let more = is_long(body).then(|| (self.is_unfolded(&key, false), self.toggle(&key, cx)));
+        long_text(&self.theme, id, self.markdown(id.to_owned(), body), more)
     }
 
     fn markdown(&self, id: String, body: &str) -> impl IntoElement + use<> {
@@ -371,11 +377,7 @@ impl IssueScreen {
             cwd: Some(self.cwd.clone()),
             ..MarkdownOptions::default()
         };
-        div().text_sm().child(markdown_view(
-            SharedString::from(id),
-            body.to_owned(),
-            options,
-        ))
+        markdown_view(SharedString::from(id), body.to_owned(), options)
     }
 
     fn reactions(
@@ -396,55 +398,49 @@ impl IssueScreen {
     }
 
     fn description(&self, detail: &Detail, cx: &mut Context<Self>) -> AnyElement {
+        const ID: &str = "issue-description";
         let access = detail.access(self.can_write);
-        let (open, heading) = self.section("description", copy::DESCRIPTION.to_owned(), cx);
-        let editable = access.edit && self.body.is_none();
-        let head = div()
-            .group("issue-description")
-            .flex()
-            .items_center()
-            .child(heading)
-            .children(editable.then(|| {
+        let head = self
+            .meta()
+            .child(self.actor(detail.author.as_ref()))
+            .child(copy::OPENED.replace("{when}", &self.ago(&detail.created_at)));
+        let mut tools = Vec::new();
+        if access.edit && self.body.is_none() {
+            tools.push(
                 edit_button(
                     "issue-edit-description",
                     copy::EDIT_DESCRIPTION,
-                    "issue-description",
+                    ID,
                     cx.listener(|this, _, window, cx| this.edit_body(window, cx)),
                 )
-            }));
-        let shell = div().flex().flex_col().gap_2().child(head);
-        if let Some(editor) = &self.body {
-            return shell.child(editor.view.clone()).into_any_element();
+                .into_any_element(),
+            );
         }
-        if !open {
-            return shell.into_any_element();
-        }
-        let body = if detail.body.trim().is_empty() {
-            copy::NO_DESCRIPTION
-        } else {
-            &detail.body
+        let mut body = match &self.body {
+            Some(editor) => vec![div().p_3().child(editor.view.clone()).into_any_element()],
+            None if detail.body.trim().is_empty() => self.text(ID, copy::NO_DESCRIPTION, cx),
+            None => self.text(ID, &detail.body, cx),
         };
-        shell
-            .child(self.markdown("issue-description".to_owned(), body))
-            .children(self.reactions("", detail.reactions.as_ref(), access.react, cx))
-            .into_any_element()
+        let reactions = self.reactions("", detail.reactions.as_ref(), access.react, cx);
+        body.extend(reactions.map(|bar| div().px_4().py_3().child(bar).into_any_element()));
+        let open = self.body.is_some() || self.is_unfolded(ID, true);
+        let fold = Some((open, self.toggle(ID, cx)));
+        card(&self.theme, ID, fold, head, tools, body)
     }
 
     fn linked(&self, detail: &Detail, cx: &mut Context<Self>) -> AnyElement {
-        let (open, heading) = self.section("linked", copy::LINKED_PULL_REQUESTS.to_owned(), cx);
-        div()
-            .flex()
-            .flex_col()
-            .child(heading)
-            .when(open, |shell| {
-                shell.children(
-                    detail
-                        .linked_pull_requests
-                        .iter()
-                        .map(|link| self.linked_row(link, &detail.scope)),
-                )
-            })
-            .into_any_element()
+        const ID: &str = "issue-linked";
+        let head = div()
+            .text_sm()
+            .font_weight(FontWeight::SEMIBOLD)
+            .child(copy::LINKED_PULL_REQUESTS);
+        let rows = detail
+            .linked_pull_requests
+            .iter()
+            .map(|link| self.linked_row(link, &detail.scope));
+        let rows = div().p_1().children(rows).into_any_element();
+        let fold = Some((self.is_unfolded(ID, true), self.toggle(ID, cx)));
+        card(&self.theme, ID, fold, head, Vec::new(), vec![rows])
     }
 
     fn linked_row(&self, link: &LinkedPullRequest, scope: &str) -> AnyElement {
@@ -520,43 +516,20 @@ impl IssueScreen {
             None => when.into_any_element(),
         };
         let can_react = detail.access(self.can_write).react;
-        let colors = self.theme.colors;
-        div()
-            .flex()
-            .flex_col()
-            .rounded(self.theme.sizes.radius_lg)
-            .border_1()
-            .border_color(colors.border)
-            .overflow_hidden()
-            .child(
-                self.meta()
-                    .px_3()
-                    .py_2()
-                    .border_b_1()
-                    .border_color(colors.border)
-                    .bg(colors.muted.opacity(0.25))
-                    .child(self.actor(comment.author.as_ref()))
-                    .child(copy::COMMENTED)
-                    .child(when),
-            )
-            .child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap_2()
-                    .p_3()
-                    .child(self.markdown(format!("issue-comment-{}", comment.id), &comment.body))
-                    .children(self.reactions(
-                        &comment.id,
-                        comment.reactions.as_ref(),
-                        can_react,
-                        cx,
-                    )),
-            )
-            .into_any_element()
+        let id = format!("issue-comment-{}", comment.id);
+        let head = self
+            .meta()
+            .child(self.actor(comment.author.as_ref()))
+            .child(copy::COMMENTED)
+            .child(when);
+        let mut body = self.text(&id, &comment.body, cx);
+        let reactions = self.reactions(&comment.id, comment.reactions.as_ref(), can_react, cx);
+        body.extend(reactions.map(|bar| div().px_4().py_3().child(bar).into_any_element()));
+        let fold = Some((self.is_unfolded(&id, true), self.toggle(&id, cx)));
+        card(&self.theme, &id, fold, head, Vec::new(), body)
     }
 
-    fn event(&self, event: &Event) -> AnyElement {
+    fn event(&self, event: &Event, labels: &[Label]) -> AnyElement {
         let (before, named, after) = event.sentence();
         let named = named.map(|named| match &event.reference {
             Some(source) => {
@@ -578,21 +551,39 @@ impl IssueScreen {
                 )
                 .into_any_element()
             }
+            None if matches!(event.kind.as_str(), "labeled" | "unlabeled") => {
+                let known = labels.iter().find(|label| label.name == named).cloned();
+                let label = known.unwrap_or_else(|| Label {
+                    name: named,
+                    ..Label::default()
+                });
+                label_chip(&self.theme, &format!("issue-event-{}", event.id), &label)
+            }
             None => div().min_w_0().truncate().child(named).into_any_element(),
         });
+        let glyph = match event.kind.as_str() {
+            "labeled" | "unlabeled" => AssetIcon::Tag,
+            "assigned" | "unassigned" => AssetIcon::User,
+            "closed" => AssetIcon::CircleCheck,
+            "renamed" => AssetIcon::Pencil,
+            "referenced" => AssetIcon::Link,
+            _ => AssetIcon::CircleDot,
+        };
+        let muted = self.theme.colors.muted_foreground;
         self.meta()
-            .px_1()
+            .px_3()
+            .child(icon(glyph, 16., muted))
             .child(self.actor(event.actor.as_ref()))
-            .child("·")
             .child(
                 div()
                     .flex()
                     .min_w_0()
+                    .items_center()
                     .child(SharedString::from(before))
                     .children(named)
                     .child(SharedString::from(after)),
             )
-            .child(format!("· {}", self.ago(&event.created_at)))
+            .child(self.ago(&event.created_at))
             .into_any_element()
     }
 
@@ -604,19 +595,10 @@ impl IssueScreen {
             return gpui_kit::Empty.into_any_element();
         };
         let content = match row {
-            Row::Head => self.head(&detail, cx),
             Row::Description => self.description(&detail, cx),
             Row::LinkedPullRequests => self.linked(&detail, cx),
-            Row::ActivityHead => {
-                let title = match detail.comment_count {
-                    0 => copy::ACTIVITY.to_owned(),
-                    count => copy::ACTIVITY_COUNT.replace("{count}", &count.to_string()),
-                };
-                self.section("activity", title, cx).1
-            }
             Row::Older => div()
                 .flex()
-                .pb_3()
                 .child(
                     Button::new("issue-older")
                         .label(if self.loading_older {
@@ -642,18 +624,23 @@ impl IssueScreen {
                         .events
                         .iter()
                         .find(|it| it.id == *id)
-                        .map(|event| self.event(event)),
+                        .map(|event| self.event(event, &detail.labels)),
                 };
-                div().pb_3().children(content).into_any_element()
+                content.unwrap_or_else(|| gpui_kit::Empty.into_any_element())
             }
         };
-        div().w_full().px_4().child(content).into_any_element()
+        div()
+            .w_full()
+            .px_4()
+            .pt_4()
+            .child(content)
+            .into_any_element()
     }
 
     /// The box that writes a comment, or why this reader cannot.
     fn composer(&self, detail: &Detail, cx: &mut Context<Self>) -> AnyElement {
         let access = detail.access(self.can_write);
-        let shell = div().flex().flex_col().gap_2().pt_2().pb_6();
+        let shell = div().flex().flex_col().gap_2().pb_6();
         if !access.comment {
             return shell
                 .text_sm()
@@ -713,14 +700,15 @@ impl IssueScreen {
 
 impl Render for IssueScreen {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        self.theme = Theme::installed(cx).clone();
-        if self.detail.value.is_none() {
-            return if self.connected && self.detail.pending {
+        self.theme = Theme::installed(cx).tracker();
+        let Some(detail) = self.detail.value.clone() else {
+            let page = if self.connected && self.detail.pending {
                 self.loading()
             } else {
                 self.unavailable(cx)
             };
-        }
+            return closable(self.close.as_ref(), page);
+        };
         let mut toasts = ToastStack::new("issue-toasts", ToastPosition::BottomRight);
         for toast in self.toasts.toasts() {
             toasts = toasts.toast(toast.clone());
@@ -738,7 +726,8 @@ impl Render for IssueScreen {
             .flex_col()
             .bg(self.theme.colors.background)
             .text_color(self.theme.colors.foreground)
-            .child(div().flex_1().min_h_0().pt_2().child(rows.size_full()))
+            .child(self.head(&detail, cx))
+            .child(div().flex_1().min_h_0().child(rows.size_full()))
             .children(has_toasts.then(|| div().absolute().bottom_4().right_4().child(toasts)))
             .into_any_element()
     }

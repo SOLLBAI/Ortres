@@ -274,7 +274,7 @@ fn an_event_reads_as_a_sentence() {
         said(event("closed", Some("NOT_PLANNED"))),
         "closed this as not planned"
     );
-    assert_eq!(said(event("labeled", Some("bug"))), "added the bug label");
+    assert_eq!(said(event("labeled", Some("bug"))), "added bug");
     assert_eq!(said(event("unassigned", None)), "unassigned someone");
     assert_eq!(said(event("state-changed", None)), "changed the state");
 }
@@ -332,7 +332,8 @@ fn an_issue_nobody_answered_has_only_the_box(cx: &mut TestAppContext) {
                 .events
                 .clear();
             screen.rebuild();
-            assert!(!screen.rows.rows.contains(&Row::ActivityHead));
+            let items = screen.rows.rows.iter();
+            assert_eq!(items.filter(|row| matches!(row, Row::Item(_))).count(), 0);
             assert_eq!(screen.rows.rows.last(), Some(&Row::Write));
         })
         .unwrap();

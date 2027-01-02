@@ -25,6 +25,7 @@ use crate::screens::pull_requests::comment::textarea::{
 };
 use crate::screens::pull_requests::detail::model::readable_failure;
 use crate::screens::pull_requests::detail::{Loaded, allowed, decode};
+use crate::screens::pull_requests::list::parts::Close;
 use crate::screens::pull_requests::timeline::TabList;
 use crate::shell::Shell;
 use crate::shell::route::Route;
@@ -67,10 +68,8 @@ fn reference_of(route: &Route) -> Option<IssueRef> {
 
 #[derive(Clone, Debug, PartialEq)]
 enum Row {
-    Head,
     Description,
     LinkedPullRequests,
-    ActivityHead,
     Older,
     Item(Item),
     /// Where a comment is written.
@@ -99,7 +98,10 @@ pub struct IssueScreen {
     comments: Vec<Comment>,
     cursor: Option<String>,
     loading_older: bool,
-    folded: HashSet<&'static str>,
+    /// What the reader folded or unfolded, away from how it starts.
+    toggled: HashSet<String>,
+    /// Closes the page where it is open beside the list.
+    close: Option<Close>,
     title: Option<(Entity<InputState>, Subscription)>,
     body: Option<Editor>,
     saving: bool,
@@ -176,7 +178,8 @@ impl IssueScreen {
             comments: Vec::new(),
             cursor: None,
             loading_older: false,
-            folded: HashSet::new(),
+            toggled: HashSet::new(),
+            close: None,
             title: None,
             body: None,
             saving: false,
@@ -196,6 +199,12 @@ impl IssueScreen {
             fixed_now: None,
             live: None,
         }
+    }
+
+    /// The page beside the list, with a button that closes it.
+    pub fn closes(mut self, close: Close) -> Self {
+        self.close = Some(close);
+        self
     }
 
     /// The issue on the server, which it follows.
@@ -330,21 +339,15 @@ impl IssueScreen {
         let Some(detail) = &self.detail.value else {
             return;
         };
-        let mut rows = vec![Row::Head, Row::Description];
+        let mut rows = vec![Row::Description];
         if !detail.linked_pull_requests.is_empty() {
             rows.push(Row::LinkedPullRequests);
         }
+        if self.cursor.is_some() {
+            rows.push(Row::Older);
+        }
         let items = timeline(&self.comments, &detail.events);
-        // Nobody wants a heading over nothing.
-        if self.cursor.is_some() || !items.is_empty() {
-            rows.push(Row::ActivityHead);
-        }
-        if !self.folded.contains("activity") {
-            if self.cursor.is_some() {
-                rows.push(Row::Older);
-            }
-            rows.extend(items.into_iter().map(Row::Item));
-        }
+        rows.extend(items.into_iter().map(Row::Item));
         if detail.capabilities.comment {
             rows.push(Row::Write);
         }
@@ -357,11 +360,15 @@ impl IssueScreen {
         cx.notify();
     }
 
-    fn toggle_fold(&mut self, key: &'static str, cx: &mut Context<Self>) {
-        if !self.folded.remove(key) {
-            self.folded.insert(key);
+    /// `starts_open`, unless the reader changed it.
+    fn is_unfolded(&self, key: &str, starts_open: bool) -> bool {
+        starts_open != self.toggled.contains(key)
+    }
+
+    fn toggle_fold(&mut self, key: &str, cx: &mut Context<Self>) {
+        if !self.toggled.remove(key) {
+            self.toggled.insert(key.to_owned());
         }
-        self.rebuild();
         self.changed(cx);
     }
 
