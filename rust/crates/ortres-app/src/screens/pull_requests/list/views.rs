@@ -1,17 +1,19 @@
 //! The saved views of the list: a search, its filters and its order under a name
 //! (`SavedViewsMenu.tsx`).
 
+use std::rc::Rc;
+
 use gpui_kit::assets::IconName as AssetIcon;
 use gpui_kit::component::Icon;
-use gpui_kit::component::button::{Button as KitButton, ButtonVariants as _};
 use gpui_kit::component::input::{InputEvent, InputState};
-use gpui_kit::component::menu::{DropdownMenu as _, PopupMenuItem};
+use gpui_kit::component::menu::{PopupMenu, PopupMenuItem};
 use gpui_kit::*;
 use ortres_client::thread_commands::uuid_v4;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use super::model::Search;
+use super::parts::Submenu;
 use super::{PullRequestList, strings as copy};
 use crate::live::{self, Live};
 use crate::theme::Theme;
@@ -191,80 +193,73 @@ impl PullRequestList {
         cx.notify();
     }
 
-    /// The "Views" button of the toolbar and its menu.
-    pub(super) fn views_button(&self, cx: &mut Context<Self>) -> AnyElement {
+    /// The saved views, as the last line of the filters.
+    pub(super) fn views_menu(&self, cx: &mut Context<Self>) -> Submenu {
         let views = read(cx);
         let selected = self.selected_view(&views);
         let now = self.search.preferences();
         let modified = selected.is_some_and(|view| view.preferences != now);
-        let mut label = selected.map_or(copy::VIEWS, |view| &view.name).to_owned();
-        if modified {
-            label.push_str(" *");
-        }
+        let label = match selected {
+            Some(view) if modified => format!("{}: {} *", copy::SAVED_VIEWS, view.name),
+            Some(view) => format!("{}: {}", copy::SAVED_VIEWS, view.name),
+            None => copy::SAVED_VIEWS.to_owned(),
+        };
         let selected = selected.map(|view| view.id.clone());
         let screen = cx.entity().downgrade();
-        KitButton::new("list-views")
-            .secondary()
-            .outline()
-            .icon(AssetIcon::Bookmark)
-            .label(label)
-            .dropdown_caret(true)
-            .accessibility_label(copy::SAVED_VIEWS)
-            .dropdown_menu(move |mut menu, _, _| {
-                for view in &views {
-                    let current = selected.as_ref() == Some(&view.id) && !modified;
-                    let icon = if current {
-                        AssetIcon::Check
-                    } else {
-                        AssetIcon::Bookmark
-                    };
-                    let (screen, id) = (screen.clone(), view.id.clone());
-                    menu = menu.item(
-                        PopupMenuItem::new(view.name.clone())
-                            .icon(Icon::new(icon))
-                            .on_click(move |_, window, cx| {
-                                let _ =
-                                    screen.update(cx, |this, cx| this.apply_view(&id, window, cx));
-                            }),
-                    );
-                }
-                if !views.is_empty() {
-                    menu = menu.separator();
-                }
-                let held = screen.clone();
+        let fill = move |mut menu: PopupMenu| {
+            for view in &views {
+                let current = selected.as_ref() == Some(&view.id) && !modified;
+                let icon = if current {
+                    AssetIcon::Check
+                } else {
+                    AssetIcon::Bookmark
+                };
+                let (screen, id) = (screen.clone(), view.id.clone());
                 menu = menu.item(
-                    PopupMenuItem::new(copy::SAVE_VIEW)
-                        .icon(Icon::new(AssetIcon::Plus))
+                    PopupMenuItem::new(view.name.clone())
+                        .icon(Icon::new(icon))
                         .on_click(move |_, window, cx| {
-                            let _ = held.update(cx, |this, cx| this.edit_view(None, window, cx));
+                            let _ = screen.update(cx, |this, cx| this.apply_view(&id, window, cx));
                         }),
                 );
-                let Some(id) = selected.clone() else {
-                    return menu;
-                };
-                if modified {
-                    let (screen, id) = (screen.clone(), id.clone());
-                    menu = menu.item(PopupMenuItem::new(copy::UPDATE_VIEW).on_click(
-                        move |_, _, cx| {
-                            let _ = screen.update(cx, |this, cx| this.update_view(&id, cx));
-                        },
-                    ));
-                }
-                let (held, renamed) = (screen.clone(), id.clone());
-                let screen = screen.clone();
-                menu.item(
-                    PopupMenuItem::new(copy::RENAME_VIEW).on_click(move |_, window, cx| {
-                        let id = Some(renamed.clone());
-                        let _ = held.update(cx, |this, cx| this.edit_view(id, window, cx));
+            }
+            if !views.is_empty() {
+                menu = menu.separator();
+            }
+            let held = screen.clone();
+            menu = menu.item(
+                PopupMenuItem::new(copy::SAVE_VIEW)
+                    .icon(Icon::new(AssetIcon::Plus))
+                    .on_click(move |_, window, cx| {
+                        let _ = held.update(cx, |this, cx| this.edit_view(None, window, cx));
                     }),
-                )
-                .item(
-                    PopupMenuItem::new(copy::DELETE_VIEW).on_click(move |_, _, cx| {
-                        let _ = screen.update(cx, |this, cx| this.delete_view(&id, cx));
-                    }),
-                )
-            })
-            .into_any_element()
+            );
+            let Some(id) = selected.clone() else {
+                return menu;
+            };
+            if modified {
+                let (screen, id) = (screen.clone(), id.clone());
+                menu = menu.item(PopupMenuItem::new(copy::UPDATE_VIEW).on_click(
+                    move |_, _, cx| {
+                        let _ = screen.update(cx, |this, cx| this.update_view(&id, cx));
+                    },
+                ));
+            }
+            let (held, renamed) = (screen.clone(), id.clone());
+            let screen = screen.clone();
+            menu.item(
+                PopupMenuItem::new(copy::RENAME_VIEW).on_click(move |_, window, cx| {
+                    let id = Some(renamed.clone());
+                    let _ = held.update(cx, |this, cx| this.edit_view(id, window, cx));
+                }),
+            )
+            .item(
+                PopupMenuItem::new(copy::DELETE_VIEW).on_click(move |_, _, cx| {
+                    let _ = screen.update(cx, |this, cx| this.delete_view(&id, cx));
+                }),
+            )
+        };
+        (label.into(), Rc::new(fill))
     }
 
     /// The dialog that names a view.

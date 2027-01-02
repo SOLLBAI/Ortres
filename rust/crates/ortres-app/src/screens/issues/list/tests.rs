@@ -137,7 +137,10 @@ fn the_address_names_the_filters_and_the_server_gets_them() {
     assert_eq!(payload["labels"], json!(["bug"]));
     assert_eq!(payload["sort"], "created");
     assert_eq!(payload.get("query"), None);
-    assert_eq!(search.cleared().payload()["state"], "open");
+    // What clears the filters stays on the tab.
+    let cleared = search.cleared();
+    assert_eq!(cleared.status, "closed");
+    assert!(cleared.labels.is_empty() && cleared.who == "all");
 }
 
 #[test]
@@ -191,10 +194,10 @@ fn a_filter_picked_before_the_first_answer_is_remembered(cx: &mut TestAppContext
         list
     });
     list.update(cx, |list, cx| {
-        list.change(cx, |search| search.set_quick("mentioned"));
+        list.change(cx, |search| search.set_tab("authored"));
     });
     let next = cx.update(|_, cx| Search::opening(&Route::parse("/issues"), cx));
-    assert_eq!(next.who, "mentioned");
+    assert_eq!(next.who, "authored");
 }
 
 #[gpui_kit::test]
@@ -223,7 +226,7 @@ fn a_grouped_label_takes_the_place_of_the_one_before(cx: &mut TestAppContext) {
             let known = ["difficulty: easy", "difficulty: medium"];
             screen.labels.extend(known.map(str::to_owned));
             screen.search.labels = vec!["bug".to_owned()];
-            let mut filters = screen.filters(cx).into_iter().flatten();
+            let mut filters = screen.filters(cx).into_iter();
             let group = filters.find(|it| &*it.label == "Difficulty").unwrap();
             assert_eq!(group.choices.len(), 3);
             group.pick
@@ -237,8 +240,44 @@ fn a_grouped_label_takes_the_place_of_the_one_before(cx: &mut TestAppContext) {
     window
         .update(cx, |screen, _, _| {
             assert_eq!(screen.search.labels, ["bug", "difficulty: medium"]);
-            let unfiltered = screen.search.unfiltered();
+            let unfiltered = screen.search.cleared();
             assert!(unfiltered.labels.is_empty());
         })
         .unwrap();
+}
+
+#[gpui_kit::test]
+fn a_tab_is_no_filter_and_every_filter_has_a_chip(cx: &mut TestAppContext) {
+    let (_runtime, server, window) = open(cx, true);
+    window
+        .update(cx, |screen, _, cx| {
+            for (tab, _, status, who) in TABS {
+                screen.change(cx, |search| search.set_tab(tab));
+                assert_eq!(screen.search.tab(), Some(tab));
+                assert_eq!((&*screen.search.status, &*screen.search.who), (status, who));
+                assert!(screen.chips(cx).is_empty());
+            }
+            screen.change(cx, |search| {
+                search.who = "mentioned".to_owned();
+                search.labels = vec!["bug".to_owned(), "pump".to_owned()];
+                search.assignee = Some("fern".to_owned());
+            });
+            assert_eq!(screen.search.tab(), Some("closed"));
+            let chips = screen.chips(cx);
+            let labels: Vec<_> = chips.iter().map(|chip| chip.label.as_str()).collect();
+            assert_eq!(
+                labels,
+                [
+                    "Mentioning me",
+                    "Assignee: fern",
+                    "Labels: bug",
+                    "Labels: pump"
+                ]
+            );
+        })
+        .unwrap();
+    cx.run_until_parked();
+    let asked = server.calls.lock().unwrap().last().unwrap().clone();
+    assert_eq!(asked["state"], "closed");
+    assert_eq!(asked["involvement"], "mentioned");
 }

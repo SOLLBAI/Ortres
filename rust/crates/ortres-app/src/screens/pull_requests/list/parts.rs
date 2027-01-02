@@ -13,6 +13,7 @@ use gpui_kit::*;
 
 use serde_json::Value;
 
+use super::model::Count;
 use super::strings as copy;
 use crate::live::Live;
 use crate::screens::pull_requests::detail::label_color;
@@ -20,8 +21,7 @@ use crate::screens::pull_requests::detail::model::{Actor, Label};
 use crate::screens::pull_requests::detail::parts::{avatar, hinted, icon};
 use crate::theme::Theme;
 use crate::ui::{
-    Badge, BadgeSize, BadgeVariant, Button, ButtonSize, ButtonVariant, IconButton, Skeleton,
-    Spinner, SpinnerSize, TabItem, Tabs,
+    Button, ButtonSize, ButtonVariant, IconButton, Skeleton, Spinner, SpinnerSize, TabItem, Tabs,
 };
 
 /// `max-w-6xl`, the width the web page lets a list grow to.
@@ -74,18 +74,20 @@ pub struct Filter {
     pub pick: Pick,
 }
 
-/// A button of the toolbar that lists `choices`.
+/// A button of the toolbar that lists `choices`, with the one in force written on it.
 pub fn choice_button(
+    theme: &Theme,
     id: &'static str,
     glyph: AssetIcon,
-    label: impl Into<SharedString>,
     name: impl Into<SharedString>,
     choices: Vec<Choice>,
     value: String,
     pick: Pick,
 ) -> AnyElement {
+    let label = choices.iter().find(|choice| choice.value == value);
+    let label = label.map(|choice| choice.label.clone()).unwrap_or_default();
     let values = [value];
-    menu_button(id, glyph, label, name)
+    menu_button(theme, id, glyph, label, name)
         .dropdown_menu(move |menu, _, _| {
             let menu = menu.scrollable(true).max_h(px(MENU_HEIGHT));
             choice_items(menu, &choices, &values, &pick)
@@ -93,108 +95,68 @@ pub fn choice_button(
         .into_any_element()
 }
 
-/// The filter menu; `None` is a line between two groups of filters.
-pub fn filter_button(name: impl Into<SharedString>, filters: Vec<Option<Filter>>) -> AnyElement {
-    menu_button("list-filter", AssetIcon::ListFilter, copy::MORE, name)
-        .small()
-        .dropdown_menu(move |mut menu, window, cx| {
-            for filter in &filters {
-                let Some(filter) = filter.clone() else {
-                    menu = menu.separator();
-                    continue;
-                };
-                let current = filter
-                    .choices
-                    .iter()
-                    .find(|choice| filter.values.contains(&choice.value))
-                    .or(filter.choices.first())
-                    .map(|choice| Icon::new(choice.icon));
-                menu = menu.submenu_with_icon(
-                    current,
-                    filter.label.clone(),
-                    window,
-                    cx,
-                    move |menu, _, _| {
-                        let menu = menu.scrollable(true).max_h(px(MENU_HEIGHT));
-                        choice_items(menu, &filter.choices, &filter.values, &filter.pick)
-                    },
-                );
-            }
-            menu
-        })
-        .into_any_element()
-}
+/// A submenu under the filters: its name, and what fills it.
+pub type Submenu = (SharedString, Rc<dyn Fn(PopupMenu) -> PopupMenu>);
 
-/// The state to one side, then the filters people reach for with what is in force written on them.
-/// Those named in `menu` stay in one menu; `clear` is there while something is narrowed.
-pub fn filter_bar(
-    filters: Vec<Option<Filter>>,
-    menu: &[&str],
-    clear: Option<impl Fn(&ClickEvent, &mut Window, &mut App) + 'static>,
+/// Every filter of a list in one menu, and how many are in force.
+pub fn filter_button(
+    theme: &Theme,
+    filters: Vec<Filter>,
+    active: usize,
+    last: Option<Submenu>,
 ) -> AnyElement {
-    let (mut states, mut shown, mut rest) = (None, Vec::new(), Vec::new());
-    for filter in filters.into_iter().flatten() {
-        if &*filter.label == copy::STATE {
-            states = Some(filter);
-        } else if menu.contains(&&*filter.label) {
-            rest.push(Some(filter));
-        } else {
-            shown.push(filter);
+    let name = match active {
+        0 => copy::FILTER.to_owned(),
+        _ => copy::FILTERS_ON.replace("{count}", &active.to_string()),
+    };
+    let colors = theme.colors;
+    menu_button(
+        theme,
+        "list-filter",
+        AssetIcon::ListFilter,
+        copy::FILTER,
+        name,
+    )
+    .when(active > 0, |button| {
+        button.child(
+            div()
+                .px(px(6.))
+                .rounded_full()
+                .bg(colors.primary)
+                .text_color(colors.primary_foreground)
+                .text_xs()
+                .child(active.to_string()),
+        )
+    })
+    .dropdown_menu(move |mut menu, window, cx| {
+        for filter in &filters {
+            let filter = filter.clone();
+            let current = filter
+                .choices
+                .iter()
+                .find(|choice| filter.values.contains(&choice.value))
+                .or(filter.choices.first())
+                .map(|choice| Icon::new(choice.icon));
+            menu = menu.submenu_with_icon(
+                current,
+                filter_label(&filter),
+                window,
+                cx,
+                move |menu, _, _| {
+                    let menu = menu.scrollable(true).max_h(px(MENU_HEIGHT));
+                    choice_items(menu, &filter.choices, &filter.values, &filter.pick)
+                },
+            );
         }
-    }
-    let states = states.into_iter().flat_map(|filter| {
-        let Filter {
-            choices,
-            values,
-            pick,
-            ..
-        } = filter;
-        choices.into_iter().map(move |choice| {
-            let (pick, value) = (pick.clone(), choice.value.clone());
-            Button::new(format!("state-{}", choice.value))
-                .label(choice.label)
-                .size(ButtonSize::Xs)
-                .variant(if values.contains(&choice.value) {
-                    ButtonVariant::Secondary
-                } else {
-                    ButtonVariant::GhostMuted
-                })
-                .on_click(move |_, window, cx| pick(&value, window, cx))
-        })
-    });
-    let shown = shown.into_iter().map(|filter| {
-        let id = SharedString::from(format!("filter-{}", filter.label));
-        KitButton::new(id)
-            .secondary()
-            .outline()
-            .small()
-            .label(filter_label(&filter))
-            .dropdown_caret(true)
-            .dropdown_menu(move |menu, _, _| {
-                let menu = menu.scrollable(true).max_h(px(MENU_HEIGHT));
-                choice_items(menu, &filter.choices, &filter.values, &filter.pick)
-            })
-            .into_any_element()
-    });
-    div()
-        .flex()
-        .flex_wrap()
-        .items_center()
-        .gap(px(6.))
-        .children(states)
-        .children(shown)
-        .when(!rest.is_empty(), |row| {
-            row.child(filter_button(copy::MORE_FILTERS, rest))
-        })
-        .children(clear.map(|clear| {
-            Button::new("filters-clear")
-                .label(copy::CLEAR)
-                .icon(AssetIcon::X)
-                .size(ButtonSize::Xs)
-                .variant(ButtonVariant::GhostMuted)
-                .on_click(clear)
-        }))
-        .into_any_element()
+        if let Some((label, fill)) = last.clone() {
+            let icon = Some(Icon::new(AssetIcon::Bookmark));
+            menu =
+                menu.separator()
+                    .submenu_with_icon(icon, label, window, cx, move |menu, _, _| fill(menu));
+        }
+        menu
+    })
+    .into_any_element()
 }
 
 /// `Label`, `Label: bug` or `Label: bug +1`.
@@ -217,6 +179,7 @@ pub fn filter_label(filter: &Filter) -> String {
 }
 
 fn menu_button(
+    theme: &Theme,
     id: &'static str,
     glyph: AssetIcon,
     label: impl Into<SharedString>,
@@ -225,19 +188,20 @@ fn menu_button(
     KitButton::new(id)
         .secondary()
         .outline()
+        .border_color(theme.colors.input)
         .icon(glyph)
         .label(label)
         .accessibility_label(name)
 }
 
-/// The search field and the buttons beside it; a narrow page gives the field its own line.
+/// The search field and the buttons beside it; a page too narrow gives the field its own line.
 pub fn toolbar(search: impl IntoElement, buttons: Vec<AnyElement>) -> Div {
     div()
         .flex()
         .flex_wrap()
         .items_center()
         .gap_2()
-        .child(div().flex_1().min_w(px(280.)).child(search))
+        .child(div().flex_1().min_w(px(200.)).child(search))
         .child(
             div()
                 .flex()
@@ -249,7 +213,7 @@ pub fn toolbar(search: impl IntoElement, buttons: Vec<AnyElement>) -> Div {
 }
 
 /// The two lists side by side, in the page header. The chosen project goes along.
-pub fn header(active: &'static str, project: Option<&str>) -> impl IntoElement {
+pub fn header(theme: &Theme, active: &'static str, project: Option<&str>) -> impl IntoElement {
     let project = project.map(str::to_owned);
     let tabs = Tabs::new(
         "tracker-tabs",
@@ -277,6 +241,8 @@ pub fn header(active: &'static str, project: Option<&str>) -> impl IntoElement {
         .items_center()
         .h(px(38.))
         .px_6()
+        .border_b_1()
+        .border_color(theme.colors.border)
         .child(tabs)
 }
 
@@ -307,58 +273,114 @@ pub struct Chip {
     pub remove: Rc<dyn Fn(&mut Window, &mut App)>,
 }
 
-/// One-click filters, of which the one in force stands out.
-pub fn quick_filters(
-    filters: Vec<(&'static str, String)>,
+/// One tab of a list or of a page: its id, its name, and what stands behind the name.
+pub struct ViewTab {
+    pub id: &'static str,
+    pub label: &'static str,
+    pub after: Option<AnyElement>,
+}
+
+/// How many a tab holds; nothing for none.
+pub fn tab_count(theme: &Theme, count: Option<Count>) -> Option<AnyElement> {
+    let (count, more) = count.filter(|(count, _)| *count > 0)?;
+    let colors = theme.colors;
+    Some(
+        div()
+            .px(px(6.))
+            .rounded_full()
+            .border_1()
+            .border_color(colors.border)
+            .bg(colors.surface_raised)
+            .text_xs()
+            .child(format!("{count}{}", if more { "+" } else { "" }))
+            .into_any_element(),
+    )
+}
+
+/// Tabs in one line, the chosen one underlined.
+pub fn view_tabs(
+    theme: &Theme,
+    id: &'static str,
+    name: &'static str,
+    tabs: Vec<ViewTab>,
     current: Option<&'static str>,
     pick: Pick,
-) -> AnyElement {
+) -> Stateful<Div> {
+    let colors = theme.colors;
     div()
-        .id("quick-filters")
-        .aria_label(copy::QUICK_FILTERS)
+        .id(id)
+        .role(Role::TabList)
+        .aria_label(name)
         .flex()
         .flex_wrap()
-        .gap_1()
-        .children(filters.into_iter().map(|(id, label)| {
+        .children(tabs.into_iter().map(|tab| {
             let pick = pick.clone();
-            Button::new(format!("quick-{id}"))
-                .label(label)
-                .size(ButtonSize::Xs)
-                .variant(if current == Some(id) {
-                    ButtonVariant::Secondary
-                } else {
-                    ButtonVariant::GhostMuted
+            let chosen = current == Some(tab.id);
+            div()
+                .id(SharedString::from(format!("{id}-{}", tab.id)))
+                .role(Role::Tab)
+                .aria_label(tab.label)
+                .aria_selected(chosen)
+                .tab_index(0)
+                .flex()
+                .items_center()
+                .gap(px(6.))
+                .h(px(38.))
+                .px_3()
+                .border_b_2()
+                .border_color(colors.transparent)
+                .text_sm()
+                .whitespace_nowrap()
+                .text_color(colors.muted_foreground)
+                .cursor_pointer()
+                .hover(|tab| tab.text_color(colors.foreground))
+                .focus_visible(|tab| tab.bg(colors.accent))
+                .when(chosen, |tab| {
+                    tab.border_color(colors.info_foreground)
+                        .text_color(colors.foreground)
+                        .font_weight(FontWeight::SEMIBOLD)
                 })
-                .on_click(move |_, window, cx| pick(id, window, cx))
+                .on_click(move |_, window, cx| pick(tab.id, window, cx))
+                .child(tab.label)
+                .children(tab.after)
         }))
-        .into_any_element()
 }
 
 /// Every filter in force, each with its own way off.
 pub fn filter_chips(
+    theme: &Theme,
     chips: Vec<Chip>,
     clear: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
 ) -> Option<AnyElement> {
     if chips.is_empty() {
         return None;
     }
-    let several = chips.len() > 1;
+    let colors = theme.colors;
+    let chosen = theme.chosen_row();
     let chips = chips.into_iter().map(|chip| {
         let hint = copy::REMOVE_FILTER.replace("{filter}", &chip.label);
         let remove = chip.remove;
-        hinted(
-            format!("filter-chip-{}", chip.key),
-            hint,
-            Badge::new(format!("filter-badge-{}", chip.key), chip.label)
-                .variant(BadgeVariant::Info)
-                .size(BadgeSize::Control),
-        )
-        .role(Role::Button)
-        .tab_index(0)
-        .cursor_pointer()
-        .hover(|chip| chip.opacity(0.8))
-        .focus_visible(|chip| chip.opacity(0.8))
-        .on_click(move |_, window, cx| remove(window, cx))
+        div()
+            .id(SharedString::from(format!("filter-chip-{}", chip.key)))
+            .role(Role::Button)
+            .aria_label(hint)
+            .tab_index(0)
+            .flex()
+            .items_center()
+            .gap(px(6.))
+            .px_2()
+            .py(px(2.))
+            .rounded(theme.sizes.radius_md)
+            .border_1()
+            .border_color(colors.info_foreground)
+            .bg(chosen)
+            .text_sm()
+            .cursor_pointer()
+            .hover(|chip| chip.opacity(0.8))
+            .focus_visible(|chip| chip.opacity(0.8))
+            .on_click(move |_, window, cx| remove(window, cx))
+            .child(chip.label)
+            .child(icon(AssetIcon::X, 12., colors.muted_foreground))
     });
     Some(
         div()
@@ -367,17 +389,15 @@ pub fn filter_chips(
             .flex()
             .flex_wrap()
             .items_center()
-            .gap(px(6.))
+            .gap_2()
             .children(chips)
-            .when(several, |row| {
-                row.child(
-                    Button::new("clear-filters")
-                        .label(copy::CLEAR_ALL)
-                        .size(ButtonSize::Xs)
-                        .variant(ButtonVariant::GhostMuted)
-                        .on_click(clear),
-                )
-            })
+            .child(
+                Button::new("clear-filters")
+                    .label(copy::CLEAR_ALL)
+                    .size(ButtonSize::Sm)
+                    .variant(ButtonVariant::GhostMuted)
+                    .on_click(clear),
+            )
             .into_any_element(),
     )
 }
@@ -425,17 +445,22 @@ pub fn ghost(theme: &Theme, rows: usize, caption: Option<String>) -> AnyElement 
         .into_any_element()
 }
 
-/// What a row says, in the places the web page puts it.
+/// What a row says: the title, a quiet line under it, and what it came to at the right.
 pub struct RowLines {
-    pub number: String,
     pub title: String,
-    pub signals: Vec<AnyElement>,
-    pub status: Option<AnyElement>,
-    /// What stands between the title and the age.
+    /// The number, who and when.
+    pub facts: Vec<String>,
     pub meta: Vec<AnyElement>,
-    pub age: String,
+    pub side: Vec<AnyElement>,
     /// The row is the one open beside the list.
     pub open: bool,
+}
+
+/// The place of a row in the frame around its neighbours.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Edges {
+    pub first: bool,
+    pub last: bool,
 }
 
 /// One row of a list, opened with a click or the keyboard.
@@ -445,85 +470,87 @@ pub fn list_row(
     name: String,
     glyph: AnyElement,
     lines: RowLines,
+    edges: Edges,
     open: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
 ) -> AnyElement {
     let colors = theme.colors;
-    let small = theme.typography.text_2xs;
-    let row = div()
+    let radius = theme.sizes.radius_lg;
+    div()
         .id(SharedString::from(id))
         .role(Role::Button)
         .aria_label(name)
         .tab_index(0)
+        .relative()
         .w_full()
         .flex()
-        .items_center()
-        .gap_2()
-        .h(px(36.))
-        .px_3()
-        .rounded(theme.sizes.radius_md)
-        .border_1()
-        .border_color(colors.transparent)
+        .items_start()
+        .gap_3()
+        .px(px(14.))
+        .py(px(10.))
+        .bg(colors.card)
+        .border_color(colors.border)
+        .border_x_1()
+        .border_b_1()
+        .when(edges.first, |row| {
+            row.border_t_1().rounded_tl(radius).rounded_tr(radius)
+        })
+        .when(edges.last, |row| row.rounded_bl(radius).rounded_br(radius))
         .cursor_pointer()
-        .when(lines.open, |row| row.bg(colors.accent))
-        .hover(|row| row.bg(colors.accent.opacity(0.6)))
-        .focus_visible(|row| row.border_color(colors.ring))
+        .hover(|row| row.bg(colors.accent))
+        .focus_visible(|row| row.bg(colors.accent))
+        .when(lines.open, |row| {
+            let chosen = theme.chosen_row();
+            row.bg(chosen).hover(|row| row.bg(chosen)).child(
+                div()
+                    .absolute()
+                    .left_0()
+                    .top_0()
+                    .bottom_0()
+                    .w(px(3.))
+                    .bg(colors.info_foreground),
+            )
+        })
         .on_click(open)
-        .child(div().flex_none().w(px(16.)).child(glyph))
+        .child(div().flex_none().w(px(16.)).pt(px(2.)).child(glyph))
         .child(
             div()
-                .flex_none()
-                .min_w(px(44.))
-                .text_size(small)
-                .font_family(theme.typography.code_font_family.clone())
-                .text_color(colors.muted_foreground)
-                .child(lines.number),
-        )
-        .child(
-            div()
+                .flex()
+                .flex_col()
                 .flex_1()
                 .min_w_0()
-                .truncate()
-                .text_size(rems(0.8125))
-                .font_weight(FontWeight::MEDIUM)
-                .child(lines.title),
+                .gap(px(2.))
+                .child(
+                    div()
+                        .truncate()
+                        .text_sm()
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .child(lines.title),
+                )
+                .child(
+                    div()
+                        .flex()
+                        .flex_wrap()
+                        .items_center()
+                        .gap_x_2()
+                        .gap_y_1()
+                        .text_xs()
+                        .text_color(colors.muted_foreground)
+                        .child(div().min_w_0().truncate().child(lines.facts.join(" · ")))
+                        .children(lines.meta),
+                ),
         )
         .child(
             div()
                 .flex()
                 .flex_none()
-                .items_center()
-                .gap_2()
-                .text_size(small)
+                .flex_col()
+                .items_end()
+                .gap(px(2.))
+                .text_xs()
                 .text_color(colors.muted_foreground)
-                .children(lines.signals)
-                .children(lines.meta)
-                .children(lines.status)
-                .child(div().flex().justify_end().min_w(px(56.)).child(lines.age)),
-        );
-    div()
-        .w_full()
-        .border_b_1()
-        .border_color(colors.border.opacity(0.5))
-        .child(row)
+                .children(lines.side),
+        )
         .into_any_element()
-}
-
-pub fn row_author(theme: &Theme, id: &str, actor: Option<&Actor>) -> AnyElement {
-    let login = actor.map_or("ghost", |it| it.login.as_str()).to_owned();
-    let hint = actor.map_or_else(|| login.clone(), Actor::full_name);
-    hinted(
-        format!("row-author-{id}"),
-        hint,
-        div()
-            .flex()
-            .min_w_0()
-            .max_w(px(160.))
-            .items_center()
-            .gap_1()
-            .child(avatar(theme, actor, 14.))
-            .child(div().min_w_0().truncate().child(login)),
-    )
-    .into_any_element()
 }
 
 /// Who it is assigned to, as pictures; nothing when nobody is.
@@ -610,10 +637,15 @@ pub fn row_labels(
             div()
                 .flex()
                 .flex_none()
-                .max_w(px(120.))
+                .max_w(px(160.))
                 .items_center()
-                .gap_1()
-                .child(div().flex_none().size(px(6.)).rounded_full().bg(dot))
+                .gap(px(5.))
+                .px(px(7.))
+                .rounded_full()
+                .border_1()
+                .border_color(theme.colors.input)
+                .text_color(theme.colors.foreground)
+                .child(div().flex_none().size(px(8.)).rounded_full().bg(dot))
                 .child(div().min_w_0().truncate().child(name.to_owned())),
         )
     });
@@ -636,45 +668,16 @@ pub fn is_tight(window: &Window, beside: bool) -> bool {
     beside || f32::from(window.viewport_size().width) < 900.
 }
 
-/// What is open beside the list, over it in a narrow window. `full` is its address as a page.
-pub fn beside(
-    theme: &Theme,
-    window: &Window,
-    full: Option<String>,
-    close: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
-    page: impl IntoElement,
-) -> AnyElement {
+/// What is open beside the list, over it in a narrow window.
+pub fn beside(theme: &Theme, window: &Window, page: impl IntoElement) -> AnyElement {
     let width = f32::from(window.viewport_size().width);
-    let button = |id: &'static str, glyph: AssetIcon, label: &'static str| {
-        IconButton::new(id, Icon::new(glyph))
-            .label(label)
-            .variant(ButtonVariant::Ghost)
-            .size(ButtonSize::IconSm)
-    };
     let panel = div()
         .flex_none()
         .min_h_0()
-        .flex()
-        .flex_col()
         .border_l_1()
-        .border_color(theme.colors.border)
+        .border_color(theme.colors.input)
         .bg(theme.colors.background)
-        .child(
-            div()
-                .flex()
-                .flex_none()
-                .items_center()
-                .justify_end()
-                .gap_1()
-                .h(px(38.))
-                .px_2()
-                .children(full.map(|full| {
-                    button("beside-full", AssetIcon::Maximize2, copy::OPEN_FULL_PAGE)
-                        .on_click(move |_, _, cx| crate::shell::navigate(full.clone(), cx))
-                }))
-                .child(button("beside-close", AssetIcon::X, copy::CLOSE_DETAILS).on_click(close)),
-        )
-        .child(div().flex_1().min_h_0().child(page));
+        .child(page);
     if width <= BESIDE {
         panel
             .occlude()
@@ -691,33 +694,16 @@ pub fn beside(
     }
 }
 
-/// The heading over a group of rows, with how many there are.
-pub fn group_heading(
-    theme: &Theme,
-    glyph: AssetIcon,
-    label: String,
-    count: Option<usize>,
-) -> AnyElement {
-    let colors = &theme.colors;
-    let quiet = colors.muted_foreground.opacity(0.7);
-    div()
-        .flex()
-        .items_center()
-        .gap_2()
-        .px_3()
-        .pb_2()
-        .text_size(rems(0.6875))
-        .font_weight(FontWeight::SEMIBOLD)
-        .text_color(quiet)
-        .child(icon(glyph, 14., quiet))
-        .child(div().min_w_0().truncate().child(label))
-        .children(count.map(|count| {
-            div()
-                .flex_none()
-                .text_color(colors.muted_foreground.opacity(0.5))
-                .child(count.to_string())
-        }))
-        .child(div().flex_1().min_w_2().h(px(1.)).bg(colors.border))
+/// What closes the page beside a list.
+pub type Close = Rc<dyn Fn(&mut Window, &mut App)>;
+
+pub fn close_button(close: &Close) -> AnyElement {
+    let close = close.clone();
+    IconButton::new("beside-close", Icon::new(AssetIcon::X))
+        .label(copy::CLOSE_DETAILS)
+        .variant(ButtonVariant::Ghost)
+        .size(ButtonSize::IconSm)
+        .on_click(move |_, window, cx| close(window, cx))
         .into_any_element()
 }
 
@@ -765,7 +751,12 @@ pub fn projects(cx: &App) -> Option<Vec<Project>> {
 }
 
 /// The project the list is limited to, or all of them.
-pub fn project_button(projects: &[Project], current: Option<&str>, pick: Pick) -> AnyElement {
+pub fn project_button(
+    theme: &Theme,
+    projects: &[Project],
+    current: Option<&str>,
+    pick: Pick,
+) -> AnyElement {
     let label = projects
         .iter()
         .find(|project| Some(project.id.as_str()) == current)
@@ -780,9 +771,9 @@ pub fn project_button(projects: &[Project], current: Option<&str>, pick: Pick) -
     let name = copy::PROJECT_NAME.replace("{name}", &label);
     let value = current.unwrap_or_default().to_owned();
     choice_button(
+        theme,
         "list-project",
         AssetIcon::Folder,
-        label,
         name,
         choices,
         value,

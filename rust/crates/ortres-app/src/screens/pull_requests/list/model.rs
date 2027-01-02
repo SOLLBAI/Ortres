@@ -183,8 +183,13 @@ pub struct Search {
     pub author: Option<String>,
     pub assigned_to: Option<String>,
     pub labels: Vec<String>,
+    /// Only those that do not merge cleanly. No host filters by it, so the rows are.
+    pub conflicts: bool,
     pub query: String,
 }
+
+/// Closed and merged ones together, which a host is asked for one after the other.
+pub const FINISHED: &str = "finished";
 
 impl Default for Search {
     fn default() -> Self {
@@ -200,6 +205,7 @@ impl Default for Search {
             author: None,
             assigned_to: None,
             labels: Vec::new(),
+            conflicts: false,
             query: String::new(),
         }
     }
@@ -232,7 +238,7 @@ impl Search {
     pub fn preferences(&self) -> Value {
         let mut labels = self.labels.clone();
         labels.sort();
-        json!({
+        let mut kept = json!({
             "state": self.state,
             "involvement": self.involvement,
             "sort": self.sort.name(),
@@ -245,14 +251,20 @@ impl Search {
             "assignedTo": self.assigned_to,
             "labels": labels,
             "q": self.query,
-        })
+        });
+        // Left out otherwise, as in the views saved before there was such a filter.
+        if self.conflicts {
+            kept["conflicts"] = json!("only");
+        }
+        kept
     }
 
     fn read(find: impl Fn(&str) -> Option<String>) -> Self {
         let one_of = |key: &str, known: &[&str]| find(key).filter(|it| known.contains(&&**it));
         let fresh = Self::default();
         Self {
-            state: one_of("state", &["all", "open", "closed", "merged"]).unwrap_or(fresh.state),
+            state: one_of("state", &["all", "open", "closed", "merged", FINISHED])
+                .unwrap_or(fresh.state),
             involvement: one_of("involvement", &["all", "reviewing", "authored"])
                 .unwrap_or(fresh.involvement),
             sort: Sort::parse(&find("sort").unwrap_or_default()),
@@ -275,18 +287,28 @@ impl Search {
             labels: find("labels")
                 .and_then(|value| serde_json::from_str(&value).ok())
                 .unwrap_or_default(),
+            conflicts: find("conflicts").is_some(),
             query: find("q").unwrap_or_default(),
         }
     }
 
-    /// Without its filters; the project, the order and what was typed have their own controls.
+    /// Without its filters; the tab, the project, the order and what was typed have their own
+    /// controls.
     pub fn cleared(&self) -> Self {
-        Self {
+        let mut search = Self {
             sort: self.sort,
             project: self.project.clone(),
             query: self.query.clone(),
             ..Self::default()
+        };
+        if let Some(tab) = Tab::of(self) {
+            tab.apply(&mut search);
         }
+        search
+    }
+
+    pub fn is_finished(&self) -> bool {
+        self.state == FINISHED
     }
 
     /// The typed words without the `label:`-like qualifiers between them.
@@ -319,7 +341,10 @@ impl Search {
         });
         let labels: Vec<_> = self.labels.iter().map(|label| vec![label]).collect();
         let labels = (!labels.is_empty()).then(|| json!(labels));
-        set("draft", draft.or_else(|| text(&self.draft)));
+        // A draft waits for nobody, unless drafts are what is looked for.
+        let waiting = self.involvement == "reviewing";
+        let draft = draft.or_else(|| text(&self.draft));
+        set("draft", draft.or_else(|| waiting.then(|| json!("hide"))));
         set("review", review.or_else(|| text(&self.review)));
         set("checks", checks.or_else(|| text(&self.checks)));
         set(
@@ -332,7 +357,7 @@ impl Search {
         filters
     }
 
-    /// What `pullRequests.list` is asked for.
+    /// What `pullRequests.list` is asked for; of the finished ones, the merged.
     pub fn payload(
         &self,
         involvement: &str,
@@ -340,7 +365,7 @@ impl Search {
         cursors: Option<&Map<String, Value>>,
     ) -> Value {
         let mut payload = json!({
-            "state": self.state,
+            "state": if self.is_finished() { "merged" } else { &self.state },
             "involvement": involvement,
             "limit": limit.clamp(1, MAX_PAGE),
         });
@@ -366,131 +391,99 @@ impl Search {
 
     /// The viewer's own and requested pull requests are read on their own, to lead the list.
     pub fn wants_partitions(&self) -> bool {
-        self.involvement == "all" && self.query.trim().is_empty()
+        self.state == "open" && self.involvement == "all" && self.query.trim().is_empty()
     }
 }
 
-/// The filters above the list, one of which is in force unless the menu says something else.
+/// The tabs above the list, one of which is in force unless an address or a view says otherwise.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub enum Quick {
-    All,
+pub enum Tab {
+    Open,
     NeedsMyReview,
-    NeedsReview,
-    ChangesRequested,
-    Approved,
     Mine,
+    Closed,
 }
 
-impl Quick {
-    pub const ALL: [(&'static str, Self); 6] = [
-        ("all", Self::All),
+impl Tab {
+    /// Under the names that the preferences keep.
+    pub const ALL: [(&'static str, Self); 4] = [
+        ("all", Self::Open),
         ("needs-my-review", Self::NeedsMyReview),
-        ("needs-review", Self::NeedsReview),
-        ("changes-requested", Self::ChangesRequested),
-        ("approved", Self::Approved),
         ("mine", Self::Mine),
+        ("closed", Self::Closed),
     ];
 
     pub fn parse(name: &str) -> Option<Self> {
         let found = Self::ALL.iter().find(|(id, _)| *id == name);
-        found.map(|(_, quick)| *quick)
+        found.map(|(_, tab)| *tab)
     }
 
     pub fn name(self) -> &'static str {
-        let found = Self::ALL.iter().find(|(_, quick)| *quick == self);
+        let found = Self::ALL.iter().find(|(_, tab)| *tab == self);
         found.map_or("all", |(id, _)| *id)
     }
 
-    /// Involvement, review and draft, as the menu sets them.
-    fn parts(self) -> (&'static str, Option<&'static str>, Option<&'static str>) {
+    /// State and involvement.
+    fn parts(self) -> (&'static str, &'static str) {
         match self {
-            Self::All => ("all", None, None),
-            Self::NeedsMyReview => ("reviewing", None, Some("hide")),
-            Self::NeedsReview => ("all", Some("undecided"), Some("hide")),
-            Self::ChangesRequested => ("all", Some("changes-requested"), None),
-            Self::Approved => ("all", Some("approved"), None),
-            Self::Mine => ("authored", None, None),
+            Self::Open => ("open", "all"),
+            Self::NeedsMyReview => ("open", "reviewing"),
+            Self::Mine => ("open", "authored"),
+            Self::Closed => (FINISHED, "all"),
         }
     }
 
     pub fn of(search: &Search) -> Option<Self> {
-        let set = (
-            search.involvement.as_str(),
-            search.review.as_deref(),
-            search.draft.as_deref(),
-        );
-        let found = Self::ALL.iter().find(|(_, quick)| quick.parts() == set);
-        found.map(|(_, quick)| *quick)
+        let set = (search.state.as_str(), search.involvement.as_str());
+        let found = Self::ALL.iter().find(|(_, tab)| tab.parts() == set);
+        found.map(|(_, tab)| *tab)
     }
 
     pub fn apply(self, search: &mut Search) {
-        let (involvement, review, draft) = self.parts();
+        let (state, involvement) = self.parts();
+        search.state = state.to_owned();
         search.involvement = involvement.to_owned();
-        search.review = review.map(str::to_owned);
-        search.draft = draft.map(str::to_owned);
-    }
-
-    fn holds(self, entry: &Entry, answer: &Answer) -> bool {
-        let decision = entry.review_decision.as_deref();
-        match self {
-            Self::All => true,
-            Self::NeedsMyReview => !entry.is_draft,
-            Self::NeedsReview => {
-                !entry.is_draft && !matches!(decision, Some("approved" | "changes-requested"))
-            }
-            Self::ChangesRequested => decision == Some("changes-requested"),
-            Self::Approved => decision == Some("approved"),
-            Self::Mine => answer.is_mine(entry),
-        }
     }
 }
 
 /// How many entries a filter has, and whether the host has more of them.
 pub type Count = (usize, bool);
 
-pub fn count_label(name: &str, count: Option<Count>) -> String {
-    match count {
-        Some((count, more)) => format!("{name} {count}{}", if more { "+" } else { "" }),
-        None => name.to_owned(),
-    }
-}
-
 /// The numbers that `answer` to `search` tells, without asking a host for them.
-pub fn quick_counts(search: &Search, answer: &Answer) -> HashMap<Quick, Count> {
+pub fn tab_counts(search: &Search, answer: &Answer) -> HashMap<Tab, Count> {
     let more = answer.has_more();
     let mut counts = HashMap::new();
-    let Some(current) = Quick::of(search) else {
+    let Some(current) = Tab::of(search) else {
         return counts;
     };
     counts.insert(current, (answer.entries.len(), more));
-    if current != Quick::All || more {
-        return counts;
-    }
-    let all =
-        |tells: fn(&Entry, &Answer) -> bool| answer.entries.iter().all(|it| tells(it, answer));
-    let count = |quick: Quick| {
-        let held = answer.entries.iter().filter(|it| quick.holds(it, answer));
-        (held.count(), false)
-    };
-    // Another host does not summarise reviews, and its rows are not judged on them.
-    if all(|entry, _| matches!(entry.provider.as_str(), "github" | "gitlab")) {
-        for quick in [Quick::NeedsReview, Quick::ChangesRequested, Quick::Approved] {
-            counts.insert(quick, count(quick));
-        }
-    }
-    if all(|entry, answer| answer.viewers.contains_key(&entry.host)) {
-        counts.insert(Quick::Mine, count(Quick::Mine));
+    let known = |entry: &Entry| answer.viewers.contains_key(&entry.host);
+    if current == Tab::Open && !more && answer.entries.iter().all(known) {
+        let mine = answer.entries.iter().filter(|it| answer.is_mine(it));
+        counts.insert(Tab::Mine, (mine.count(), false));
     }
     counts
 }
 
-/// The number for [`Quick::NeedsMyReview`] from the page of requested reviews.
+/// The number for [`Tab::NeedsMyReview`] from the page of requested reviews.
 pub fn reviewing_count(page: &Answer) -> Count {
-    let held = page
-        .entries
-        .iter()
-        .filter(|it| Quick::NeedsMyReview.holds(it, page));
+    let held = page.entries.iter().filter(|it| !it.is_draft);
     (held.count(), page.has_more())
+}
+
+/// Merged and unmerged ones as one list. Unmerged ones older than the last merged one wait for
+/// the page they belong to.
+pub fn finished(answer: &Answer, unmerged: &[Entry]) -> Vec<Entry> {
+    let mut entries = answer.entries.clone();
+    entries.sort_by(by_recency);
+    let last = entries.last().filter(|_| answer.has_more()).cloned();
+    let in_time = |entry: &&Entry| {
+        let late = |last| by_recency(entry, last) == Ordering::Greater;
+        !last.as_ref().is_some_and(late)
+    };
+    entries.extend(unmerged.iter().filter(in_time).cloned());
+    entries.sort_by(by_recency);
+    entries
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -605,7 +598,7 @@ pub fn sort_groups(groups: &mut [Group], search: &Search) {
         let entries = &mut group.entries;
         match search.sort {
             Sort::Updated => {}
-            Sort::Ready | Sort::Blocked if searching => {}
+            Sort::Ready | Sort::Blocked if searching || search.is_finished() => {}
             Sort::Ready => entries.sort_by(|left, right| {
                 ready_tier(left)
                     .cmp(&ready_tier(right))

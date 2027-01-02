@@ -669,6 +669,65 @@ impl Theme {
         )
     }
 
+    /// The pages of pull requests and issues: stronger lines and text than the rest of the app, so
+    /// their many small facts stay readable. A palette of its own keeps its surfaces.
+    #[must_use]
+    pub fn tracker(&self) -> Self {
+        let mut theme = self.clone();
+        let own = colors_for(self.appearance, self.dark_style, self.contrast);
+        let colors = &mut theme.colors;
+        if colors.background != own.background || colors.foreground != own.foreground {
+            colors.border = mix_srgb(colors.border, 0.75, colors.foreground);
+            colors.input = mix_srgb(colors.input, 0.7, colors.foreground);
+            return theme;
+        }
+        let gray = self.dark_style == DarkStyle::Gray;
+        // Background, panel, raised, hover, line, stronger line, text and quiet text.
+        let roles = match self.appearance {
+            Appearance::Light => [
+                0xffffff, 0xffffff, 0xf3f5f8, 0xeef1f6, 0xd0d5dd, 0xa9b1bf, 0x18181b, 0x565e6b,
+            ],
+            Appearance::Dark if gray => [
+                0x101216, 0x171a20, 0x20242c, 0x272c36, 0x363c48, 0x515a6b, 0xf1f3f6, 0xa9b1bf,
+            ],
+            Appearance::Dark => [
+                0x000000, 0x0b0c0f, 0x15171c, 0x1b1e25, 0x2c313b, 0x444b59, 0xf1f3f6, 0xa9b1bf,
+            ],
+        };
+        let [background, card, raised, accent, border, input, text, quiet] = roles.map(c);
+        colors.background = background;
+        colors.card = card;
+        colors.surface_raised = raised;
+        colors.muted = raised;
+        colors.accent = accent;
+        colors.border = border;
+        colors.input = input;
+        colors.foreground = text;
+        colors.card_foreground = text;
+        colors.muted_foreground = quiet;
+        if self.appearance == Appearance::Dark {
+            colors.success_foreground = c(0x4cc38a);
+            colors.destructive_foreground = c(0xff7b72);
+            colors.warning_foreground = c(0xe3b341);
+            colors.info_foreground = c(0x5b8cff);
+            colors.guest = c(0x79a8ff);
+        } else {
+            colors.info_foreground = c(0x1b4ed8);
+            colors.guest = c(0x2457c5);
+        }
+        theme
+    }
+
+    /// The surface of the row that is open beside its list.
+    pub fn chosen_row(&self) -> Hsla {
+        let share = if self.appearance == Appearance::Dark {
+            0.3
+        } else {
+            0.1
+        };
+        mix_srgb(self.colors.primary, share, self.colors.card)
+    }
+
     pub fn with_role(mut self, role: &str, color: Hsla) -> Self {
         let colors = &mut self.colors;
         let frame = mix_srgb(color, 0.96, black(1.0));

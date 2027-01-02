@@ -147,58 +147,75 @@ fn the_next_page_follows_the_rows_already_held(cx: &mut TestAppContext) {
 }
 
 #[test]
-fn the_numbers_of_the_quick_filters_are_exact_or_left_out() {
+fn the_numbers_of_the_tabs_are_exact_or_left_out() {
     let mut answer = answer();
     answer.truncated = true;
-    let counts = model::quick_counts(&Search::default(), &answer);
+    let counts = model::tab_counts(&Search::default(), &answer);
     assert_eq!(counts.len(), 1);
-    let all = counts[&Quick::All];
-    assert_eq!(all, (answer.entries.len(), true));
-    assert_eq!(
-        model::count_label("All", Some(all)),
-        format!("All {}+", all.0)
-    );
+    assert_eq!(counts[&Tab::Open], (answer.entries.len(), true));
 
     answer.truncated = false;
     answer.next_cursors.clear();
-    for entry in &mut answer.entries {
-        entry.provider = "github".to_owned();
-        entry.review_decision = None;
-        entry.is_draft = false;
-    }
-    answer.entries[0].review_decision = Some("approved".to_owned());
-    answer.entries[1].is_draft = true;
-    let counts = model::quick_counts(&Search::default(), &answer);
-    assert_eq!(counts[&Quick::Approved], (1, false));
-    assert_eq!(
-        counts[&Quick::NeedsReview],
-        (answer.entries.len() - 2, false)
-    );
+    let counts = model::tab_counts(&Search::default(), &answer);
+    assert_eq!(counts[&Tab::Mine], (2, false));
 }
 
 #[gpui_kit::test]
-fn a_quick_filter_is_the_same_as_the_menu(cx: &mut TestAppContext) {
+fn a_tab_is_no_filter_and_every_filter_has_a_chip(cx: &mut TestAppContext) {
     let (_runtime, server, window) = open(cx, false);
-    let before = lists(&server).len();
+    for (name, tab) in Tab::ALL {
+        assert_eq!(Tab::parse(name), Some(tab));
+        window
+            .update(cx, |screen, _, cx| {
+                screen.change(cx, |search| tab.apply(search));
+                assert_eq!(Tab::of(&screen.search), Some(tab));
+                assert!(screen.chips(cx).is_empty());
+            })
+            .unwrap();
+        cx.run_until_parked();
+    }
+    // Finished ones are read in two halves.
+    let states: Vec<_> = lists(&server)
+        .iter()
+        .map(|it| it["state"].clone())
+        .collect();
+    assert!(states.contains(&json!("merged")) && states.contains(&json!("closed")));
     window
         .update(cx, |screen, _, cx| {
-            screen.change(cx, |search| Quick::NeedsReview.apply(search));
-            assert!(screen.chips(cx).is_empty());
+            screen.change(cx, |search| {
+                search.labels = vec!["bug".to_owned(), "pump".to_owned()];
+                search.review = Some("approved".to_owned());
+                search.conflicts = true;
+            });
+            let chips = screen.chips(cx);
+            let labels: Vec<_> = chips.iter().map(|chip| chip.label.as_str()).collect();
+            assert_eq!(
+                labels,
+                [
+                    "Labels: bug",
+                    "Labels: pump",
+                    "Review: Approved",
+                    "Merge conflicts: With merge conflicts"
+                ]
+            );
+            assert_eq!(screen.search.cleared().state, model::FINISHED);
         })
         .unwrap();
-    cx.run_until_parked();
-    let asked = lists(&server)[before].clone();
-    assert_eq!(asked["state"], "open");
-    assert_eq!(
-        asked["filters"],
-        json!({ "draft": "hide", "review": "undecided" })
-    );
-    for (name, quick) in Quick::ALL {
-        let mut search = Search::default();
-        quick.apply(&mut search);
-        assert_eq!(Quick::of(&search), Some(quick));
-        assert_eq!(Quick::parse(name), Some(quick));
-    }
+}
+
+#[test]
+fn unmerged_ones_wait_for_the_page_of_their_time() {
+    let mut merged = answer();
+    merged.entries.truncate(2);
+    merged.truncated = false;
+    merged.next_cursors.clear();
+    let mut old = merged.entries[0].clone();
+    old.number = 7;
+    old.updated_at = "2020-01-01T00:00:00Z".to_owned();
+    let unmerged = [old];
+    assert_eq!(model::finished(&merged, &unmerged).len(), 3);
+    merged.truncated = true;
+    assert_eq!(model::finished(&merged, &unmerged).len(), 2);
 }
 
 #[gpui_kit::test]
@@ -307,7 +324,7 @@ fn the_address_names_the_filters_and_drops_what_it_does_not_know() {
     assert_eq!(search.project.as_deref(), Some("p1"));
     assert_eq!(search.review, None);
     let cleared = search.cleared();
-    assert_eq!(cleared.state, "open");
+    assert_eq!(cleared.review, None);
     assert_eq!(cleared.project.as_deref(), Some("p1"));
 }
 
@@ -376,15 +393,15 @@ fn a_filter_picked_before_the_first_answer_is_remembered(cx: &mut TestAppContext
         cx.set_global(Live::offline());
     });
     let mut remembered = Search::default();
-    model::Quick::Mine.apply(&mut remembered);
+    Tab::Mine.apply(&mut remembered);
     let (list, cx) = cx.add_window_view(|window, cx| {
         let mut list = PullRequestList::live(Theme::light(), remembered, window, cx);
         list.remembered = true;
         list
     });
     list.update(cx, |list, cx| {
-        list.change(cx, |search| model::Quick::Approved.apply(search));
+        list.change(cx, |search| Tab::NeedsMyReview.apply(search));
     });
     let next = cx.update(|_, cx| Search::opening(&Route::parse("/pull-requests"), cx));
-    assert_eq!(model::Quick::of(&next), Some(model::Quick::Approved));
+    assert_eq!(Tab::of(&next), Some(Tab::NeedsMyReview));
 }

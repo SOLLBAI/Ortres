@@ -25,9 +25,9 @@ use crate::live::{self, Live};
 use crate::screens::pull_requests::detail::model::{readable_failure, relative_time};
 use crate::screens::pull_requests::detail::parts::{hinted, icon};
 use crate::screens::pull_requests::detail::{Loaded, allowed, now_ms};
-use crate::screens::pull_requests::list::model::{Count, count_label};
+use crate::screens::pull_requests::list::model::Count;
 use crate::screens::pull_requests::list::parts::{
-    self, Chip, Choice, Filter, Pick, Project, RowLines,
+    self, Chip, Choice, Close, Edges, Filter, Pick, Project, RowLines, ViewTab,
 };
 use crate::screens::pull_requests::timeline::TabList;
 use crate::shell::Shell;
@@ -66,15 +66,15 @@ pub fn render(shell: &mut Shell, window: &mut Window, cx: &mut Context<Shell>) -
     })
 }
 
-/// The quick filters, by the involvement they set.
-const QUICK: [(&str, &str); 4] = [
-    ("all", copy::ALL),
-    ("assigned", copy::ASSIGNED_TO_ME),
-    ("authored", copy::OPENED_BY_ME),
-    ("mentioned", copy::MENTIONING_ME),
+/// The tabs above the list: the state and the involvement they set.
+const TABS: [(&str, &str, &str, &str); 4] = [
+    ("open", copy::OPEN, "open", "all"),
+    ("assigned", copy::ASSIGNED_TO_ME, "open", "assigned"),
+    ("authored", copy::OPENED_BY_ME, "open", "authored"),
+    ("closed", copy::CLOSED, "closed", "all"),
 ];
 
-/// The hidden projects, the order and the quick filter, which come back on the next visit. A
+/// The hidden projects, the order and the tab, which come back on the next visit. A
 /// filter of the menu does not: it would hide new work without saying so
 /// (`issueListPreferences.ts`).
 const PREFERENCE: &str = "t3.issues.preferences";
@@ -145,7 +145,7 @@ impl Search {
             search.hidden = serde_json::from_value(held["hidden"].clone()).unwrap_or_default();
             search.created_first = held["order"] == "created";
             let who = held["who"].as_str().unwrap_or_default();
-            if QUICK.iter().any(|(id, _)| *id == who) {
+            if matches!(who, "assigned" | "authored") {
                 search.who = who.to_owned();
             }
         }
@@ -154,28 +154,57 @@ impl Search {
 
     fn remember(&self, cx: &mut App) {
         let order = self.created_first.then_some("created");
-        let held = json!({ "hidden": self.hidden, "order": order, "who": self.quick() });
+        let held = json!({ "hidden": self.hidden, "order": order, "who": self.kept_who() });
         // Without the file the list only opens on everything next time.
         let _ = live::save_preferences(cx, &[(PREFERENCE, held)]);
     }
 
-    fn quick(&self) -> Option<&str> {
-        self.assignee.is_none().then_some(self.who.as_str())
+    /// Closed ones and mentions would hide new work on the next visit.
+    fn kept_who(&self) -> &str {
+        match self.tab() {
+            Some(tab @ ("assigned" | "authored")) => tab,
+            _ => "all",
+        }
     }
 
-    fn set_quick(&mut self, who: &str) {
-        self.who = who.to_owned();
-        self.assignee = None;
+    /// The tab in force; mentions are a filter within one.
+    fn tab(&self) -> Option<&'static str> {
+        let who = match self.who.as_str() {
+            "mentioned" => "all",
+            who => who,
+        };
+        let tab = TABS
+            .iter()
+            .find(|(_, _, status, involved)| (*status, *involved) == (&*self.status, who));
+        tab.map(|(id, ..)| *id)
     }
 
-    /// Without its filters; the project, the order and what was typed have their own controls.
+    fn set_tab(&mut self, tab: &str) {
+        let Some((_, _, status, who)) = TABS.iter().find(|(id, ..)| *id == tab) else {
+            return;
+        };
+        self.status = (*status).to_owned();
+        if *who != "all" || self.who != "mentioned" {
+            self.who = (*who).to_owned();
+        }
+        if *who == "assigned" {
+            self.assignee = None;
+        }
+    }
+
+    /// Without its filters; the tab, the project, the order and what was typed have their own
+    /// controls.
     fn cleared(&self) -> Self {
-        Self {
+        let mut search = Self {
             created_first: self.created_first,
             project: self.project.clone(),
             query: self.query.clone(),
             ..Self::default()
+        };
+        if let Some(tab) = self.tab() {
+            search.set_tab(tab);
         }
+        search
     }
 
     fn sort(&self) -> IssueListSort {
@@ -184,15 +213,6 @@ impl Search {
         } else {
             IssueListSort::Updated
         }
-    }
-
-    /// As it is without the filters of the bar; the quick filter stays.
-    fn unfiltered(&self) -> Self {
-        let mut search = self.cleared();
-        if let Some(quick) = self.quick() {
-            search.set_quick(quick);
-        }
-        search
     }
 
     /// What `issues.list` is asked for.
@@ -238,6 +258,7 @@ enum Row {
         issue: Arc<Issue>,
         show_scope: bool,
         show_tracker: bool,
+        edges: Edges,
     },
     More {
         host: String,
@@ -269,7 +290,7 @@ pub struct IssueList {
     /// The host whose next page is on its way.
     loading_more: Option<String>,
     refreshing: bool,
-    counts: HashMap<String, Count>,
+    counts: HashMap<&'static str, Count>,
     /// The filter came from the last visit, and gives way to everything when it holds nothing.
     remembered: bool,
     rows: TabList<Row>,
@@ -464,21 +485,21 @@ impl IssueList {
             return;
         }
         let kept = |it: &Search| {
-            let quick = it.quick().map(str::to_owned);
-            (it.hidden.clone(), it.created_first, quick)
+            let who = it.kept_who().to_owned();
+            (it.hidden.clone(), it.created_first, who)
         };
         // What the person picks ends the wait for the remembered filter.
         self.remembered = false;
         if keeps && kept(&before) != kept(&self.search) {
             self.search.remember(cx);
         }
-        let without_quick = |it: &Search| {
+        let without_tab = |it: &Search| {
             let mut it = it.clone();
             it.created_first = false;
-            it.set_quick("all");
+            (it.status, it.who) = Default::default();
             it
         };
-        if without_quick(&before) != without_quick(&self.search) {
+        if without_tab(&before) != without_tab(&self.search) {
             self.counts.clear();
         }
         let place = |it: &Search| (it.project.clone(), it.host.clone(), it.hidden.clone());
@@ -532,7 +553,7 @@ impl IssueList {
             if answered && this.remembered {
                 let empty = this.issues().next().is_none() && !this.has_more();
                 if empty {
-                    this.ask(cx, false, |search| search.set_quick("all"));
+                    this.ask(cx, false, |search| search.set_tab("open"));
                     return;
                 }
                 this.remembered = false;
@@ -673,28 +694,35 @@ impl IssueList {
                 let text = if !self.search.query.is_empty() {
                     copy::NOTHING_MATCHES
                 } else if self.search.cleared() != self.search {
-                    let mut others = self.search.clone();
-                    others.set_quick("all");
-                    match self.search.quick() {
-                        _ if others.cleared() != others => copy::NO_ISSUES_MATCH_FILTERS,
+                    copy::NO_ISSUES_MATCH_FILTERS
+                } else {
+                    match self.search.tab() {
                         Some("assigned") => copy::NONE_ASSIGNED,
                         Some("authored") => copy::NONE_AUTHORED,
-                        Some("mentioned") => copy::NONE_MENTIONED,
-                        _ => copy::NO_ISSUES_MATCH_FILTERS,
+                        Some("closed") => copy::NO_CLOSED_ISSUES,
+                        _ => copy::NO_OPEN_ISSUES,
                     }
-                } else {
-                    copy::NO_OPEN_ISSUES
                 };
                 rows.push(Row::Text(text.to_owned()));
             }
             let show_scope = issues
                 .windows(2)
                 .any(|pair| !pair[0].scope.eq_ignore_ascii_case(&pair[1].scope));
-            rows.extend(issues.into_iter().map(|issue| Row::Issue {
-                issue: Arc::new(issue),
-                show_scope,
-                show_tracker,
-            }));
+            let end = issues.len();
+            rows.extend(
+                issues
+                    .into_iter()
+                    .enumerate()
+                    .map(|(index, issue)| Row::Issue {
+                        issue: Arc::new(issue),
+                        show_scope,
+                        show_tracker,
+                        edges: Edges {
+                            first: index == 0,
+                            last: index + 1 == end,
+                        },
+                    }),
+            );
             if !group.more.is_empty() {
                 rows.extend(more_failure.clone().map(Row::Error));
                 rows.push(Row::More {
@@ -723,16 +751,16 @@ impl IssueList {
 
     /// The numbers that the rows tell, without asking a tracker for them.
     fn count(&mut self) {
-        let Some(quick) = self.search.quick().map(str::to_owned) else {
+        let Some(tab) = self.search.tab() else {
             return;
         };
         let Some(answer) = self.list.value.clone() else {
             return;
         };
         let more = self.has_more();
-        let all = quick == "all" && !more;
+        let all = tab == "open" && self.search.who == "all" && !more;
         let shown = self.issues().count();
-        self.counts.insert(quick, (shown, more));
+        self.counts.insert(tab, (shown, more));
         let login = |issue: &Issue| {
             let login = answer["viewers"][issue.host.as_str()].as_str()?.trim();
             (!login.is_empty()).then(|| login.to_lowercase())
@@ -749,22 +777,34 @@ impl IssueList {
             .issues()
             .filter(|it| it.assignees.iter().any(|by| is_me(it, &by.login)))
             .count();
-        self.counts.insert("authored".to_owned(), (authored, false));
-        self.counts.insert("assigned".to_owned(), (assigned, false));
+        self.counts.insert("authored", (authored, false));
+        self.counts.insert("assigned", (assigned, false));
     }
 
-    fn quick_filters(&self, cx: &mut Context<Self>) -> AnyElement {
-        let filters = QUICK
+    fn tabs(&self, cx: &mut Context<Self>) -> AnyElement {
+        let tabs = TABS
             .iter()
-            .map(|(id, name)| (*id, count_label(name, self.counts.get(*id).copied())))
+            .map(|(id, label, _, who)| {
+                let count = self.counts.get(id).copied().filter(|_| *who != "all");
+                ViewTab {
+                    id: *id,
+                    label: *label,
+                    after: parts::tab_count(&self.theme, count),
+                }
+            })
             .collect();
-        let current = self.search.quick();
-        let current = QUICK
-            .iter()
-            .map(|(id, _)| *id)
-            .find(|id| current == Some(*id));
-        let pick = Self::pick(cx, |search, who| search.set_quick(who));
-        parts::quick_filters(filters, current, pick)
+        let pick = Self::pick(cx, |search, tab| search.set_tab(tab));
+        parts::view_tabs(
+            &self.theme,
+            "list-tabs",
+            copy::LIST_TABS,
+            tabs,
+            self.search.tab(),
+            pick,
+        )
+        .border_b_1()
+        .border_color(self.theme.colors.border)
+        .into_any_element()
     }
 
     fn pick(cx: &Context<Self>, set: impl Fn(&mut Search, &str) + 'static) -> Pick {
@@ -804,64 +844,9 @@ impl IssueList {
         })
     }
 
-    fn filters(&self, cx: &Context<Self>) -> Vec<Option<Filter>> {
+    fn filters(&self, cx: &Context<Self>) -> Vec<Filter> {
         let search = &self.search;
-        let mut filters = vec![
-            Some(Filter {
-                label: copy::STATE.into(),
-                choices: vec![
-                    Choice::new("open", copy::OPEN, AssetIcon::CircleDot),
-                    Choice::new("closed", copy::CLOSED, AssetIcon::CircleCheck),
-                    Choice::new("all", copy::ALL, AssetIcon::Layers),
-                ],
-                values: vec![search.status.clone()],
-                pick: Self::pick(cx, |search, value| search.status = value.to_owned()),
-            }),
-            Some(Filter {
-                label: copy::INVOLVEMENT.into(),
-                choices: vec![
-                    Choice::new("all", copy::EVERYONE, AssetIcon::Users),
-                    Choice::new("authored", copy::OPENED_BY_ME, AssetIcon::PenLine),
-                    Choice::new("mentioned", copy::MENTIONING_ME, AssetIcon::AtSign),
-                ],
-                values: vec![search.who.clone()],
-                pick: Self::pick(cx, |search, value| search.who = value.to_owned()),
-            }),
-        ];
-        if let Some(projects) = self.projects.as_ref().filter(|it| !it.is_empty()) {
-            let mut choices = vec![Choice::new("", copy::SHOW_ALL, AssetIcon::Layers)];
-            choices.extend(
-                projects
-                    .iter()
-                    .map(|it| Choice::new(&it.id, &it.title, AssetIcon::Folder)),
-            );
-            let shown = projects
-                .iter()
-                .map(|it| it.id.clone())
-                .filter(|id| !search.hidden.contains(id))
-                .collect();
-            filters.push(Some(Filter {
-                label: copy::PROJECTS.into(),
-                choices,
-                values: shown,
-                pick: Self::pick(cx, |search, value| parts::toggle(&mut search.hidden, value)),
-            }));
-        }
-        let trackers = self.trackers();
-        if trackers.len() > 1 || search.host.is_some() {
-            let mut choices = vec![Choice::new("", copy::ALL, AssetIcon::Layers)];
-            choices.extend(
-                trackers
-                    .into_iter()
-                    .map(|(host, label)| Choice::new(host, label, AssetIcon::Ticket)),
-            );
-            filters.push(Some(Filter {
-                label: copy::TRACKER.into(),
-                choices,
-                values: vec![search.host.clone().unwrap_or_default()],
-                pick: Self::pick(cx, |search, value| search.host = chosen(value)),
-            }));
-        }
+        let mut filters = Vec::new();
         let sorted = |names: &BTreeSet<String>| {
             let mut names: Vec<_> = names.iter().cloned().collect();
             names.sort_by_key(|name| name.to_lowercase());
@@ -879,15 +864,13 @@ impl IssueList {
         } else {
             search.assignee.clone().unwrap_or_default()
         };
-        filters.push(None);
-        filters.push(Some(Filter {
+        filters.push(Filter {
             label: copy::ASSIGNED_TO_FILTER.into(),
             choices: people,
             values: vec![who],
             pick: Self::pick(cx, |search, value| {
                 if value == ME {
-                    search.who = "assigned".to_owned();
-                    search.assignee = None;
+                    search.set_tab("assigned");
                 } else {
                     if search.who == "assigned" {
                         search.who = "all".to_owned();
@@ -895,7 +878,7 @@ impl IssueList {
                     search.assignee = chosen(value);
                 }
             }),
-        }));
+        });
         let mut groups: BTreeMap<String, Vec<String>> = BTreeMap::new();
         let mut single = Vec::new();
         for label in sorted(&self.labels) {
@@ -918,7 +901,7 @@ impl IssueList {
         };
         let (grouped, plain): (Vec<_>, Vec<_>) = search.labels.iter().cloned().partition(in_group);
         let held = grouped.clone();
-        filters.push(Some(Filter {
+        filters.push(Filter {
             label: copy::LABELS.into(),
             choices: parts::named_choices(copy::ANY, single, &plain, AssetIcon::Tag),
             values: if plain.is_empty() {
@@ -933,7 +916,7 @@ impl IssueList {
                     parts::toggle(&mut search.labels, value);
                 }
             }),
-        }));
+        });
         for (group, labels) in &groups {
             let of_group = |label: &String| {
                 parts::grouped_label(label).is_some_and(|(it, _)| it == group.as_str())
@@ -945,7 +928,7 @@ impl IssueList {
             }));
             let value = grouped.iter().find(|label| of_group(label));
             let group = group.clone();
-            filters.push(Some(Filter {
+            filters.push(Filter {
                 label: parts::capitalized(&group).into(),
                 choices,
                 values: vec![value.cloned().unwrap_or_default()],
@@ -956,60 +939,123 @@ impl IssueList {
                     });
                     search.labels.extend(chosen(value));
                 }),
-            }));
+            });
+        }
+        let mentioned = search.who == "mentioned";
+        filters.push(Filter {
+            label: copy::MENTIONS.into(),
+            choices: vec![
+                Choice::new("", copy::ANYONE, AssetIcon::Users),
+                Choice::new("mentioned", copy::MENTIONING_ME, AssetIcon::AtSign),
+            ],
+            values: vec![if mentioned { "mentioned" } else { "" }.to_owned()],
+            // A tracker answers for one involvement at a time.
+            pick: Self::pick(cx, |search, value| {
+                search.who = if value.is_empty() { "all" } else { value }.to_owned();
+            }),
+        });
+        let trackers = self.trackers();
+        if trackers.len() > 1 || search.host.is_some() {
+            let mut choices = vec![Choice::new("", copy::ALL, AssetIcon::Layers)];
+            choices.extend(
+                trackers
+                    .into_iter()
+                    .map(|(host, label)| Choice::new(host, label, AssetIcon::Ticket)),
+            );
+            filters.push(Filter {
+                label: copy::TRACKER.into(),
+                choices,
+                values: vec![search.host.clone().unwrap_or_default()],
+                pick: Self::pick(cx, |search, value| search.host = chosen(value)),
+            });
+        }
+        if let Some(projects) = self.projects.as_ref().filter(|it| !it.is_empty()) {
+            let mut choices = vec![Choice::new("", copy::SHOW_ALL, AssetIcon::Layers)];
+            choices.extend(
+                projects
+                    .iter()
+                    .map(|it| Choice::new(&it.id, &it.title, AssetIcon::Folder)),
+            );
+            let shown = projects
+                .iter()
+                .map(|it| it.id.clone())
+                .filter(|id| !search.hidden.contains(id))
+                .collect();
+            filters.push(Filter {
+                label: copy::PROJECTS.into(),
+                choices,
+                values: shown,
+                pick: Self::pick(cx, |search, value| parts::toggle(&mut search.hidden, value)),
+            });
         }
         filters
     }
 
-    /// The filters that have no button of their own on the page.
+    /// Every filter in force, and what the list shows when that is no tab.
     fn chips(&self, cx: &Context<Self>) -> Vec<Chip> {
         let search = &self.search;
         let mut chips = Vec::new();
-        let mut add = |key: String, label: String, off: Box<dyn Fn(&mut Search)>| {
+        let mut add = |key: &str, label: String, off: Box<dyn Fn(&mut Search)>| {
             let remove = Self::pick(cx, move |search, _| off(search));
             chips.push(Chip {
-                key,
+                key: key.to_owned(),
                 label,
                 remove: Rc::new(move |window, cx| remove("", window, cx)),
             });
         };
-        let who = match search.who.as_str() {
-            // The quick filter in force is seen above the list.
-            _ if search.quick().is_some() => None,
-            "authored" => Some(copy::OPENED_BY_ME.to_owned()),
-            "mentioned" => Some(copy::MENTIONING_ME.to_owned()),
-            "assigned" => Some(copy::ASSIGNED_TO.replace("{who}", copy::ME)),
-            _ => None,
-        };
-        if let Some(label) = who {
-            add(
-                "who".to_owned(),
-                label,
-                Box::new(|it| it.who = Search::default().who),
-            );
+        if search.tab().is_none() {
+            let state = match search.status.as_str() {
+                "all" => Some(copy::OPEN_AND_CLOSED),
+                "closed" => Some(copy::CLOSED),
+                _ => None,
+            };
+            if let Some(label) = state {
+                let off = |it: &mut Search| it.status = Search::default().status;
+                add("state", label.to_owned(), Box::new(off));
+            }
+            let who = match search.who.as_str() {
+                "assigned" => Some(copy::ASSIGNED_TO_ME),
+                "authored" => Some(copy::OPENED_BY_ME),
+                _ => None,
+            };
+            if let Some(label) = who {
+                let off = |it: &mut Search| it.who = Search::default().who;
+                add("who", label.to_owned(), Box::new(off));
+            }
+        }
+        if search.who == "mentioned" {
+            let off = |it: &mut Search| it.who = Search::default().who;
+            add("mentioned", copy::MENTIONING_ME.to_owned(), Box::new(off));
+        }
+        if let Some(who) = &search.assignee {
+            let label = format!("{}: {who}", copy::ASSIGNED_TO_FILTER);
+            add("assignee", label, Box::new(|it| it.assignee = None));
+        }
+        for label in &search.labels {
+            let name = format!("{}: {label}", copy::LABELS);
+            let held = label.clone();
+            let off = move |it: &mut Search| it.labels.retain(|label| *label != held);
+            add(&format!("label-{label}"), name, Box::new(off));
         }
         if let Some(host) = &search.host {
             let named = self.trackers().into_iter().find(|(it, _)| it == host);
-            add(
-                "host".to_owned(),
-                named.map_or_else(|| host.clone(), |(_, label)| label),
-                Box::new(|it| it.host = None),
-            );
+            let named = named.map_or_else(|| host.clone(), |(_, label)| label);
+            let label = format!("{}: {named}", copy::TRACKER);
+            add("host", label, Box::new(|it| it.host = None));
         }
         if !search.hidden.is_empty() {
-            add(
-                "projects".to_owned(),
-                copy::projects_hidden(search.hidden.len()),
-                Box::new(|it| it.hidden.clear()),
-            );
+            let label = copy::projects_hidden(search.hidden.len());
+            add("projects", label, Box::new(|it| it.hidden.clear()));
         }
         chips
     }
 
-    fn toolbar(&self, cx: &mut Context<Self>) -> Div {
+    fn toolbar(&self, filters: usize, cx: &mut Context<Self>) -> Div {
+        let theme = &self.theme;
         let mut buttons = Vec::new();
         if let Some(projects) = self.projects.as_ref().filter(|it| !it.is_empty()) {
             buttons.push(parts::project_button(
+                theme,
                 projects,
                 self.search.project.as_deref(),
                 Self::pick(cx, |search, value| search.project = chosen(value)),
@@ -1021,9 +1067,9 @@ impl IssueList {
             "updated"
         };
         buttons.push(parts::choice_button(
+            theme,
             "list-sort",
             AssetIcon::ArrowDownUp,
-            copy::SORT,
             copy::SORT_ISSUES,
             vec![
                 Choice::new("updated", copy::RECENTLY_UPDATED, AssetIcon::Clock),
@@ -1034,6 +1080,7 @@ impl IssueList {
                 search.created_first = value == "created"
             }),
         ));
+        buttons.push(parts::filter_button(theme, self.filters(cx), filters, None));
         buttons.push(
             IconButton::new("list-refresh", Icon::new(AssetIcon::RefreshCw))
                 .label(copy::REFRESH_ISSUES)
@@ -1052,20 +1099,10 @@ impl IssueList {
             .child(
                 InputField::new("list-search", self.input.clone())
                     .size(InputSize::Compact)
+                    .icon(AssetIcon::Search)
                     .aria_label(copy::SEARCH_ISSUES),
             );
         parts::toolbar(field, buttons)
-    }
-
-    fn filter_bar(&self, cx: &mut Context<Self>) -> AnyElement {
-        let without = self.search.unfiltered();
-        let clear = (without != self.search).then(|| {
-            cx.listener(move |this, _: &ClickEvent, _, cx| {
-                this.change(cx, |search| *search = without.clone());
-            })
-        });
-        let menu = [copy::INVOLVEMENT, copy::PROJECTS, copy::TRACKER];
-        parts::filter_bar(self.filters(cx), &menu, clear)
     }
 
     /// Opens an issue beside the list. One that was open before has what was typed in it.
@@ -1079,7 +1116,14 @@ impl IssueList {
             }
             None => {
                 let (theme, named) = (self.theme.clone(), Some(reference.clone()));
-                let screen = cx.new(|cx| IssueScreen::live(theme, named, window, cx));
+                let list = cx.entity().downgrade();
+                let close: Close = Rc::new(move |_, cx| {
+                    let _ = list.update(cx, |this, cx| {
+                        this.beside = None;
+                        cx.notify();
+                    });
+                });
+                let screen = cx.new(|cx| IssueScreen::live(theme, named, window, cx).closes(close));
                 let written = cx.subscribe(&screen, |this, _, _: &Written, cx| {
                     this.load(true, cx);
                 });
@@ -1104,7 +1148,8 @@ impl IssueList {
             return self;
         };
         let theme = self.theme.clone();
-        let screen = cx.new(|cx| IssueScreen::recorded(theme, window, cx));
+        let close: Close = Rc::new(|_, _| {});
+        let screen = cx.new(|cx| IssueScreen::recorded(theme, window, cx).closes(close));
         let written = cx.subscribe(&screen, |_, _, _: &Written, _| {});
         self.opened.push(Opened {
             reference: reference.clone(),
@@ -1219,7 +1264,13 @@ impl IssueList {
                 issue,
                 show_scope,
                 show_tracker,
-            } => self.issue(issue, *show_scope, *show_tracker, cx.entity().downgrade()),
+                edges,
+            } => self.issue(
+                issue,
+                (*show_scope, *show_tracker),
+                *edges,
+                cx.entity().downgrade(),
+            ),
             Row::More { host, failed } => {
                 let loading = self.loading_more.as_ref() == Some(host);
                 let label = match (loading, failed) {
@@ -1247,8 +1298,8 @@ impl IssueList {
     fn issue(
         &self,
         issue: &Issue,
-        show_scope: bool,
-        show_tracker: bool,
+        (show_scope, show_tracker): (bool, bool),
+        edges: Edges,
         screen: WeakEntity<Self>,
     ) -> AnyElement {
         let theme = &self.theme;
@@ -1259,32 +1310,18 @@ impl IssueList {
             issue.state.name.clone(),
             icon(glyph, 16., color),
         );
-        let truncated = |text: String| {
-            div()
-                .max_w(px(160.))
-                .truncate()
-                .child(text)
-                .into_any_element()
-        };
-        let mut meta = Vec::new();
-        if !self.tight {
-            if show_tracker {
-                meta.push(truncated(tracker_name(&issue.tracker)));
-            }
-            if show_scope {
-                meta.push(truncated(issue.scope.clone()));
-            }
-            meta.extend(parts::row_labels(
-                theme,
-                &id,
-                &issue.labels,
-                &self.common_labels,
-                3,
-            ));
-            // Every row of "Assigned to me" would show the same person.
-            if self.search.quick() != Some("assigned") {
-                meta.extend(parts::row_assignees(theme, &id, &issue.assignees));
-            }
+        let mut facts = vec![issue.display_key.clone()];
+        facts.extend(issue.author.as_ref().map(|it| it.login.clone()));
+        let now = self.fixed_now.unwrap_or_else(now_ms);
+        facts.push(relative_time(&issue.updated_at, now));
+        facts.extend(show_tracker.then(|| tracker_name(&issue.tracker)));
+        facts.extend(show_scope.then(|| issue.scope.clone()));
+        let room = if self.tight { 1 } else { 3 };
+        let labels = parts::row_labels(theme, &id, &issue.labels, &self.common_labels, room);
+        let mut meta: Vec<_> = labels.into_iter().collect();
+        // Every row of "Assigned to me" would show the same person.
+        if !self.tight && self.search.who != "assigned" {
+            meta.extend(parts::row_assignees(theme, &id, &issue.assignees));
         }
         let comments = (issue.comment_count > 0).then(|| {
             div()
@@ -1301,12 +1338,10 @@ impl IssueList {
                 .into_any_element()
         });
         let lines = RowLines {
-            number: issue.display_key.clone(),
             title: issue.title.clone(),
-            signals: Vec::new(),
-            status: comments,
+            facts,
             meta,
-            age: relative_time(&issue.updated_at, self.fixed_now.unwrap_or_else(now_ms)),
+            side: comments.into_iter().collect(),
             open: self.beside.as_ref() == Some(&issue.reference()),
         };
         let reference = issue.reference();
@@ -1316,6 +1351,7 @@ impl IssueList {
             format!("{} {}", issue.display_key, issue.title),
             glyph.into_any_element(),
             lines,
+            edges,
             move |_, window, cx| {
                 let reference = reference.clone();
                 let _ = screen.update(cx, |this, cx| this.open_beside(reference, window, cx));
@@ -1326,10 +1362,12 @@ impl IssueList {
 
 impl Render for IssueList {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        self.theme = Theme::installed(cx).clone();
+        self.theme = Theme::installed(cx).tracker();
         self.tight = parts::is_tight(window, self.beside.is_some());
         let screen = cx.entity().downgrade();
-        let chips = parts::filter_chips(self.chips(cx), move |_, _, cx| {
+        let chips = self.chips(cx);
+        let filters = chips.len();
+        let chips = parts::filter_chips(&self.theme, chips, move |_, _, cx| {
             let _ = screen.update(cx, |this, cx| {
                 this.change(cx, |search| *search = search.cleared());
             });
@@ -1357,11 +1395,10 @@ impl Render for IssueList {
             .flex()
             .flex_col()
             .gap_3()
-            .pt_6()
-            .pb_4()
-            .child(self.toolbar(cx))
-            .child(self.quick_filters(cx))
-            .child(self.filter_bar(cx))
+            .pt_4()
+            .pb(px(14.))
+            .child(self.toolbar(filters, cx))
+            .child(self.tabs(cx))
             .children(chips)
             .children(alert);
         let list = div()
@@ -1369,22 +1406,17 @@ impl Render for IssueList {
             .flex_col()
             .flex_1()
             .min_w_0()
-            .child(parts::header(parts::ISSUES, self.search.project.as_deref()))
+            .child(parts::header(
+                &self.theme,
+                parts::ISSUES,
+                self.search.project.as_deref(),
+            ))
             .child(parts::column(head))
             .child(div().flex_1().min_h_0().child(self.body(cx)));
         let panel = self.beside.as_ref().and_then(|reference| {
             let opened = self.opened.iter().find(|it| it.reference == *reference)?;
-            let close = cx.listener(|this, _: &ClickEvent, _, cx| {
-                this.beside = None;
-                cx.notify();
-            });
-            Some(parts::beside(
-                &self.theme,
-                window,
-                Some(reference.route()),
-                close,
-                opened.screen.clone(),
-            ))
+            let page = opened.screen.clone();
+            Some(parts::beside(&self.theme, window, page))
         });
         parts::page(&self.theme).child(
             div()

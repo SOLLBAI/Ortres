@@ -1,10 +1,12 @@
 //! Verbatim copy from `apps/web/src/components/issue/IssuesPage.tsx`,
 //! `IssueListFilterPickers.tsx` and `AssignedToFilter.tsx`.
 
+pub const LIST_TABS: &str = "Which issues";
+pub const OPEN_AND_CLOSED: &str = "Open and closed";
+pub const NO_CLOSED_ISSUES: &str = "No closed issues.";
+pub const MENTIONS: &str = "Mentions";
 pub const OPEN: &str = "Open";
 pub const CLOSED: &str = "Closed";
-pub const ALL: &str = "All";
-pub const EVERYONE: &str = "Everyone";
 pub const OPENED_BY_ME: &str = "Opened by me";
 pub const MENTIONING_ME: &str = "Mentioning me";
 pub const ASSIGNED_TO_ME: &str = "Assigned to me";
@@ -31,19 +33,15 @@ pub const LOADING: &str = "Loading…";
 pub const LOAD_MORE: &str = "Load more";
 pub const SEARCH_ISSUES: &str = "Search issues";
 pub const SORT_ISSUES: &str = "Sort issues";
-pub const SORT: &str = "Sort";
 pub const ANYONE: &str = "Anyone";
 pub const TRACKER: &str = "Tracker";
 pub const REFRESH_ISSUES: &str = "Refresh issues";
-pub const STATE: &str = "State";
-pub const INVOLVEMENT: &str = "Involvement";
-pub const PROJECTS: &str = "Projects";
+pub const PROJECTS: &str = "Shown projects";
 pub const SHOW_ALL: &str = "Show all";
-pub const LABELS: &str = "Label";
+pub const LABELS: &str = "Labels";
 pub const ANY: &str = "Any";
 pub const ME: &str = "me";
 pub const ASSIGNED_TO_FILTER: &str = "Assignee";
-pub const ASSIGNED_TO: &str = "Assigned to: {who}";
 pub const SHOWING_LOADED: &str = "{error} Showing the issues that loaded.";
 pub const NOT_CONNECTED: &str = "Not connected to a server";
 pub const NO_PERMISSION: &str = "You don't have permission to read issues.";

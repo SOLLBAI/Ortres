@@ -23,10 +23,9 @@ use super::code;
 use super::detail::model::{
     ChecksState, Reference, Target, host_label, readable_failure, relative_time,
 };
-use super::detail::parts::{checks_look, diff_stat, hinted, icon, outcome_look, state_look};
+use super::detail::parts::{checks_look, hinted, icon, state_look};
 use super::detail::{Loaded, PullRequestScreen, allowed, decode, now_ms};
 use super::timeline::TabList;
-use super::timeline::model::Outcome;
 use crate::live::{self, Live};
 use crate::screens::add_project::{self, Start};
 use crate::shell::route::Route;
@@ -37,8 +36,8 @@ use crate::ui::{
     Alert, AlertVariant, Button, ButtonSize, ButtonVariant, Empty, EmptyMediaVariant, Failed,
     IconButton, InputField, InputSize,
 };
-use model::{Answer, Count, Entry, MAX_PAGE, PAGE, Quick, Role as GroupRole, Search, Sort};
-use parts::{Chip, Choice, Filter, Pick, Project, RowLines};
+use model::{Answer, Count, Entry, MAX_PAGE, PAGE, Role as GroupRole, Search, Sort, Tab};
+use parts::{Chip, Choice, Close, Edges, Filter, Pick, Project, RowLines, ViewTab};
 use strings as copy;
 
 pub const SCREEN_ID: &str = "P3";
@@ -48,7 +47,9 @@ const LIST: &str = "pullRequests.list";
 const STATS: &str = "pullRequests.listStats";
 /// The most pull requests one `listStats` takes.
 const STATS_LIMIT: usize = 500;
-/// The project, the order and the quick filter, which come back on the next visit. A filter of the
+/// The fewest pull requests closed without merging that are asked for at once.
+const UNMERGED: usize = 50;
+/// The project, the order and the tab, which come back on the next visit. A filter of the
 /// menu does not: it would hide new work without saying so (`pullRequestListPreferences.ts`).
 const PREFERENCE: &str = "t3.pullRequests.preferences";
 
@@ -70,15 +71,17 @@ impl Search {
                     .is_none_or(|known| known.iter().any(|it| it.id == *id))
             });
             search.sort = Sort::parse(held["sort"].as_str().unwrap_or_default());
-            if let Some(quick) = held["quick"].as_str().and_then(Quick::parse) {
-                quick.apply(&mut search);
+            if let Some(tab) = held["quick"].as_str().and_then(Tab::parse) {
+                tab.apply(&mut search);
             }
         }
         search
     }
 
     fn remember(&self, cx: &mut App) {
-        let quick = Quick::of(self).unwrap_or(Quick::All).name();
+        // Closed ones would hide new work.
+        let tab = Tab::of(self).filter(|tab| *tab != Tab::Closed);
+        let quick = tab.unwrap_or(Tab::Open).name();
         let held = json!({ "projectId": self.project, "sort": self.sort.name(), "quick": quick });
         // Without the file the list only opens on everything next time.
         let _ = live::save_preferences(cx, &[(PREFERENCE, held)]);
@@ -92,7 +95,7 @@ pub fn render(shell: &mut Shell, window: &mut Window, cx: &mut Context<Shell>) -
     let theme = shell.theme().clone();
     let search = Search::opening(shell.route(), cx);
     let key = format!("{SCREEN_ID}:{}", shell.route().search());
-    let remembered = shell.route().search().is_empty() && Quick::of(&search) != Some(Quick::All);
+    let remembered = shell.route().search().is_empty() && Tab::of(&search) != Some(Tab::Open);
     shell.kept_view(key, window, cx, |window, cx| {
         let mut list = PullRequestList::live(theme, search, window, cx);
         list.remembered = remembered;
@@ -100,10 +103,13 @@ pub fn render(shell: &mut Shell, window: &mut Window, cx: &mut Context<Shell>) -
     })
 }
 
+fn is_conflicting(entry: &Entry) -> bool {
+    entry.state == "open" && entry.mergeability.as_deref() == Some("conflicting")
+}
+
 #[derive(Clone, Debug, PartialEq)]
 enum Row {
-    Heading(GroupRole, usize),
-    Entry(Arc<Entry>),
+    Entry(Arc<Entry>, Edges),
     LoadMore,
     Note(bool, &'static str),
 }
@@ -123,7 +129,9 @@ pub struct PullRequestList {
     epoch: u64,
     authored: Vec<Entry>,
     reviewing: Vec<Entry>,
-    counts: HashMap<Quick, Count>,
+    /// Those closed without merging, for the tab of finished ones; `None` until they came.
+    unmerged: Option<Vec<Entry>>,
+    counts: HashMap<Tab, Count>,
     /// The filter came from the last visit, and gives way to everything when it holds nothing.
     remembered: bool,
     /// How many comments of each pull request are kept on this computer only.
@@ -184,6 +192,7 @@ impl PullRequestList {
             epoch: 0,
             authored: Vec::new(),
             reviewing: Vec::new(),
+            unmerged: None,
             counts: HashMap::new(),
             remembered: false,
             unsent: HashMap::new(),
@@ -282,19 +291,19 @@ impl PullRequestList {
         if self.search == before {
             return;
         }
-        let kept = |it: &Search| (it.project.clone(), it.sort, Quick::of(it));
+        let kept = |it: &Search| (it.project.clone(), it.sort, Tab::of(it));
         // What the person picks ends the wait for the remembered filter.
         self.remembered = false;
         if keeps && kept(&before) != kept(&self.search) {
             self.search.remember(cx);
         }
-        let without_quick = |it: &Search| {
+        let without_tab = |it: &Search| {
             let mut it = it.clone();
             it.sort = Sort::default();
-            Quick::All.apply(&mut it);
+            Tab::Open.apply(&mut it);
             it
         };
-        if without_quick(&before) != without_quick(&self.search) {
+        if without_tab(&before) != without_tab(&self.search) {
             self.counts.clear();
         }
         let sort_only = Search {
@@ -307,6 +316,7 @@ impl PullRequestList {
             self.limit = PAGE;
             self.authored.clear();
             self.reviewing.clear();
+            self.unmerged = None;
             self.load(cx);
         }
         self.rebuild();
@@ -335,7 +345,7 @@ impl PullRequestList {
                     let empty = (this.list.value.as_ref())
                         .is_some_and(|it| it.entries.is_empty() && !it.has_more());
                     if empty {
-                        this.ask(cx, false, |search| Quick::All.apply(search));
+                        this.ask(cx, false, |search| Tab::Open.apply(search));
                         return;
                     }
                     this.remembered = false;
@@ -351,6 +361,10 @@ impl PullRequestList {
 
     /// The viewer's own and requested pull requests, which the first page may not hold.
     fn load_partitions(&mut self, cx: &mut Context<Self>) {
+        if self.search.is_finished() {
+            self.load_unmerged(cx);
+            return;
+        }
         let holds_rows = self
             .list
             .value
@@ -372,16 +386,41 @@ impl PullRequestList {
                     return;
                 }
                 match involvement {
-                    "authored" => this.authored = answer.entries,
+                    "authored" => {
+                        let count = (answer.entries.len(), answer.has_more());
+                        this.counts.insert(Tab::Mine, count);
+                        this.authored = answer.entries;
+                    }
                     _ => {
                         let count = model::reviewing_count(&answer);
-                        this.counts.insert(Quick::NeedsMyReview, count);
+                        this.counts.insert(Tab::NeedsMyReview, count);
                         this.reviewing = answer.entries;
                     }
                 }
                 this.arrived(cx);
             });
         }
+    }
+
+    /// As many of those closed without merging as there can be between the merged ones.
+    fn load_unmerged(&mut self, cx: &mut Context<Self>) {
+        let epoch = self.epoch;
+        let limit = self.limit.max(UNMERGED);
+        let mut payload = self.search.payload(&self.search.involvement, limit, None);
+        payload["state"] = json!("closed");
+        live::call(cx, LIST, payload, move |this, result, cx| {
+            if epoch != this.epoch {
+                return;
+            }
+            match result.and_then(|value| decode::<Answer>(LIST, value)) {
+                Ok(answer) => this.unmerged = Some(answer.entries),
+                Err(error) => {
+                    this.unmerged.get_or_insert_default();
+                    this.list.error = Some(error);
+                }
+            }
+            this.arrived(cx);
+        });
     }
 
     fn load_more(&mut self, cx: &mut Context<Self>) {
@@ -417,6 +456,9 @@ impl PullRequestList {
                         this.limit = this.limit.max(held.entries.len()).min(MAX_PAGE);
                     }
                     this.list.error = None;
+                    if this.search.is_finished() {
+                        this.load_unmerged(cx);
+                    }
                 }
                 Err(error) => this.list.error = Some(error),
             }
@@ -440,8 +482,7 @@ impl PullRequestList {
 
     fn arrived(&mut self, cx: &mut Context<Self>) {
         if let Some(answer) = &self.list.value {
-            self.counts
-                .extend(model::quick_counts(&self.search, answer));
+            self.counts.extend(model::tab_counts(&self.search, answer));
         }
         self.unsent = code::unsent(cx);
         self.load_stats(cx);
@@ -469,6 +510,7 @@ impl PullRequestList {
         let refs: Vec<_> = held
             .chain(&self.authored)
             .chain(&self.reviewing)
+            .chain(self.unmerged.iter().flatten())
             .filter(|entry| entry.additions + entry.deletions == 0)
             .filter(|entry| self.measured.insert(entry.url.clone()))
             .take(STATS_LIMIT)
@@ -507,6 +549,7 @@ impl PullRequestList {
         }
         self.authored.iter_mut().for_each(measure);
         self.reviewing.iter_mut().for_each(measure);
+        self.unmerged.iter_mut().flatten().for_each(measure);
     }
 
     fn rebuild(&mut self) {
@@ -515,7 +558,13 @@ impl PullRequestList {
             return;
         };
         let text = self.search.text();
-        let mut groups = if self.search.involvement == "all" {
+        let mut groups = if self.search.is_finished() {
+            let unmerged = self.unmerged.as_deref().unwrap_or_default();
+            vec![model::Group {
+                role: GroupRole::Others,
+                entries: model::finished(answer, unmerged),
+            }]
+        } else if self.search.wants_partitions() {
             model::group(answer, &self.authored, &self.reviewing)
         } else {
             vec![model::Group {
@@ -523,24 +572,45 @@ impl PullRequestList {
                 entries: answer.entries.clone(),
             }]
         };
+        // What waits for the viewer leads in one order only; in the others it is one list.
+        if self.search.sort != Sort::Blocked {
+            let mut entries: Vec<_> = groups.into_iter().flat_map(|it| it.entries).collect();
+            if self.search.sort == Sort::Updated {
+                entries.sort_by(model::by_recency);
+            }
+            groups = vec![model::Group {
+                role: GroupRole::Others,
+                entries,
+            }];
+        }
         for group in &mut groups {
+            if self.search.conflicts {
+                group.entries.retain(is_conflicting);
+            }
             model::rank(&mut group.entries, &text);
         }
         model::sort_groups(&mut groups, &self.search);
-        let mut rows = Vec::new();
-        for group in groups {
-            if self.search.involvement == "all" {
-                rows.push(Row::Heading(group.role, group.entries.len()));
-            }
-            rows.extend(group.entries.into_iter().map(|it| Row::Entry(Arc::new(it))));
-        }
-        if !rows.is_empty() {
+        let entries: Vec<_> = groups.into_iter().flat_map(|it| it.entries).collect();
+        let end = entries.len();
+        let mut rows: Vec<_> = entries
+            .into_iter()
+            .enumerate()
+            .map(|(index, entry)| {
+                let edges = Edges {
+                    first: index == 0,
+                    last: index + 1 == end,
+                };
+                Row::Entry(Arc::new(entry), edges)
+            })
+            .collect();
+        // The next page may hold the conflicts that this one does not.
+        if !rows.is_empty() || self.search.conflicts && answer.has_more() {
             rows.extend(self.footer(answer));
         }
         self.rows.sync(rows);
         let entries = || {
             self.rows.rows.iter().filter_map(|row| match row {
-                Row::Entry(entry) => Some(entry.as_ref()),
+                Row::Entry(entry, _) => Some(entry.as_ref()),
                 _ => None,
             })
         };
@@ -572,7 +642,7 @@ impl PullRequestList {
         })
     }
 
-    fn filters(&self, cx: &Context<Self>) -> Vec<Option<Filter>> {
+    fn filters(&self, cx: &Context<Self>) -> Vec<Filter> {
         let search = &self.search;
         let entries = self
             .list
@@ -581,40 +651,7 @@ impl PullRequestList {
             .map_or(&[][..], |answer| &answer.entries);
         let one = |value: &Option<String>| vec![value.clone().unwrap_or_default()];
         let mut filters = vec![
-            Some(Filter {
-                label: copy::STATE.into(),
-                choices: vec![
-                    Choice::new("all", copy::ALL, AssetIcon::Layers),
-                    Choice::new("open", copy::OPEN, AssetIcon::GitPullRequestArrow),
-                    Choice::new("closed", copy::CLOSED, AssetIcon::GitPullRequestClosed),
-                    Choice::new("merged", copy::MERGED, AssetIcon::GitMerge),
-                ],
-                values: vec![search.state.clone()],
-                pick: Self::pick(cx, |search, value| search.state = value.to_owned()),
-            }),
-            Some(Filter {
-                label: copy::INVOLVEMENT.into(),
-                choices: vec![
-                    Choice::new("reviewing", copy::REVIEW_REQUESTED, AssetIcon::Eye),
-                    Choice::new("authored", copy::MINE, AssetIcon::PenLine),
-                    Choice::new("all", copy::ALL, AssetIcon::Layers),
-                ],
-                values: vec![search.involvement.clone()],
-                pick: Self::pick(cx, |search, value| search.involvement = value.to_owned()),
-            }),
-            None,
-            Some(Filter {
-                label: copy::ASSIGNED_TO_FILTER.into(),
-                choices: parts::named_choices(
-                    copy::ANYONE,
-                    model::assignees(entries),
-                    search.assigned_to.as_slice(),
-                    AssetIcon::UserRound,
-                ),
-                values: one(&search.assigned_to),
-                pick: Self::pick(cx, |search, value| search.assigned_to = chosen(value)),
-            }),
-            Some(Filter {
+            Filter {
                 label: copy::AUTHOR.into(),
                 choices: parts::named_choices(
                     copy::ANYONE,
@@ -624,8 +661,19 @@ impl PullRequestList {
                 ),
                 values: one(&search.author),
                 pick: Self::pick(cx, |search, value| search.author = chosen(value)),
-            }),
-            Some(Filter {
+            },
+            Filter {
+                label: copy::ASSIGNEE.into(),
+                choices: parts::named_choices(
+                    copy::ANYONE,
+                    model::assignees(entries),
+                    search.assigned_to.as_slice(),
+                    AssetIcon::UserRound,
+                ),
+                values: one(&search.assigned_to),
+                pick: Self::pick(cx, |search, value| search.assigned_to = chosen(value)),
+            },
+            Filter {
                 label: copy::LABELS.into(),
                 choices: parts::named_choices(
                     copy::ALL,
@@ -639,18 +687,8 @@ impl PullRequestList {
                     search.labels.clone()
                 },
                 pick: Self::pick(cx, |search, value| parts::toggle(&mut search.labels, value)),
-            }),
-            Some(Filter {
-                label: copy::DRAFT.into(),
-                choices: vec![
-                    Choice::new("", copy::ALL, AssetIcon::Layers),
-                    Choice::new("only", copy::DRAFTS_ONLY, AssetIcon::GitPullRequestDraft),
-                    Choice::new("hide", copy::HIDE_DRAFTS, AssetIcon::EyeOff),
-                ],
-                values: one(&search.draft),
-                pick: Self::pick(cx, |search, value| search.draft = chosen(value)),
-            }),
-            Some(Filter {
+            },
+            Filter {
                 label: copy::REVIEW.into(),
                 choices: vec![
                     Choice::new("", copy::ALL, AssetIcon::Layers),
@@ -666,8 +704,8 @@ impl PullRequestList {
                 ],
                 values: one(&search.review),
                 pick: Self::pick(cx, |search, value| search.review = chosen(value)),
-            }),
-            Some(Filter {
+            },
+            Filter {
                 label: copy::CHECKS.into(),
                 choices: vec![
                     Choice::new("", copy::ALL, AssetIcon::Layers),
@@ -676,7 +714,26 @@ impl PullRequestList {
                 ],
                 values: one(&search.checks),
                 pick: Self::pick(cx, |search, value| search.checks = chosen(value)),
-            }),
+            },
+            Filter {
+                label: copy::DRAFT.into(),
+                choices: vec![
+                    Choice::new("", copy::ALL, AssetIcon::Layers),
+                    Choice::new("only", copy::DRAFTS_ONLY, AssetIcon::GitPullRequestDraft),
+                    Choice::new("hide", copy::HIDE_DRAFTS, AssetIcon::EyeOff),
+                ],
+                values: one(&search.draft),
+                pick: Self::pick(cx, |search, value| search.draft = chosen(value)),
+            },
+            Filter {
+                label: copy::CONFLICTS.into(),
+                choices: vec![
+                    Choice::new("", copy::ANY, AssetIcon::Layers),
+                    Choice::new("only", copy::ONLY_CONFLICTS, AssetIcon::TriangleAlert),
+                ],
+                values: vec![if search.conflicts { "only" } else { "" }.to_owned()],
+                pick: Self::pick(cx, |search, value| search.conflicts = !value.is_empty()),
+            },
         ];
         let hosts = self
             .list
@@ -690,65 +747,73 @@ impl PullRequestList {
                     .iter()
                     .map(|it| Choice::new(&it.host, &it.host, AssetIcon::Server)),
             );
-            filters.push(Some(Filter {
+            filters.push(Filter {
                 label: copy::HOST.into(),
                 choices,
                 values: one(&search.host),
                 pick: Self::pick(cx, |search, value| search.host = chosen(value)),
-            }));
+            });
         }
         filters
     }
 
-    /// The filters that have no button of their own on the page.
+    /// Every filter in force, and what the list shows when that is no tab.
     fn chips(&self, cx: &Context<Self>) -> Vec<Chip> {
-        let mut search = self.search.clone();
-        // The quick filter in force is seen above the list.
-        if Quick::of(&search).is_some() {
-            Quick::All.apply(&mut search);
-        }
-        let search = &search;
+        let search = &self.search;
         let mut chips = Vec::new();
-        let mut add = |key: &str, label: String, off: Box<dyn Fn(&mut Search)>| {
+        let mut add = |key: String, label: String, off: Box<dyn Fn(&mut Search)>| {
             let remove = Self::pick(cx, move |search, _| off(search));
             chips.push(Chip {
-                key: key.to_owned(),
+                key,
                 label,
                 remove: Rc::new(move |window, cx| remove("", window, cx)),
             });
         };
-        if search.involvement != "all" {
-            let label = match search.involvement.as_str() {
-                "authored" => copy::MINE,
-                _ => copy::REVIEW_REQUESTED,
+        if Tab::of(search).is_none() {
+            let state = match search.state.as_str() {
+                "all" => Some(copy::ALL_STATES),
+                "closed" => Some(copy::NOT_MERGED),
+                "merged" => Some(copy::MERGED),
+                model::FINISHED => Some(copy::CLOSED),
+                _ => None,
             };
-            add(
-                "involvement",
-                label.to_owned(),
-                Box::new(|it| it.involvement = Search::default().involvement),
-            );
-        }
-        if let Some(who) = &search.assigned_to {
-            add(
-                "assigned",
-                copy::ASSIGNED_TO.replace("{who}", who),
-                Box::new(|it| it.assigned_to = None),
-            );
-        }
-        if let Some(draft) = &search.draft {
-            let label = match draft.as_str() {
-                "only" => copy::DRAFTS_ONLY,
-                _ => copy::HIDE_DRAFTS,
+            if let Some(label) = state {
+                let off = |it: &mut Search| it.state = Search::default().state;
+                add("state".to_owned(), label.to_owned(), Box::new(off));
+            }
+            let who = match search.involvement.as_str() {
+                "authored" => Some(copy::MINE),
+                "reviewing" => Some(copy::REVIEW_REQUESTED),
+                _ => None,
             };
-            add("draft", label.to_owned(), Box::new(|it| it.draft = None));
+            if let Some(label) = who {
+                let off = |it: &mut Search| it.involvement = Search::default().involvement;
+                add("involvement".to_owned(), label.to_owned(), Box::new(off));
+            }
         }
-        if let Some(host) = &search.host {
-            add("host", host.clone(), Box::new(|it| it.host = None));
+        for filter in self.filters(cx) {
+            for value in filter.values.iter().filter(|value| !value.is_empty()) {
+                let one = Filter {
+                    values: vec![value.clone()],
+                    ..filter.clone()
+                };
+                let is_label = filter.label == copy::LABELS;
+                let (pick, value) = (filter.pick.clone(), value.clone());
+                chips.push(Chip {
+                    key: format!("{}-{value}", filter.label),
+                    label: parts::filter_label(&one),
+                    // A label is one of several; picking it again takes only that one away.
+                    remove: Rc::new(move |window, cx| {
+                        pick(if is_label { &value } else { "" }, window, cx);
+                    }),
+                });
+            }
         }
         chips
     }
 
-    fn toolbar(&self, cx: &mut Context<Self>) -> Div {
+    fn toolbar(&self, filters: usize, cx: &mut Context<Self>) -> Div {
+        let theme = &self.theme;
         let sorts = [
             (Sort::Ready, copy::MERGE_READINESS, AssetIcon::GitMerge),
             (Sort::Blocked, copy::BLOCKED_ON_ME, AssetIcon::UserLock),
@@ -769,21 +834,27 @@ impl PullRequestList {
         let mut buttons = Vec::new();
         if let Some(projects) = self.projects.as_ref().filter(|it| !it.is_empty()) {
             buttons.push(parts::project_button(
+                theme,
                 projects,
                 self.search.project.as_deref(),
                 Self::pick(cx, |search, value| search.project = chosen(value)),
             ));
         }
         buttons.push(parts::choice_button(
+            theme,
             "list-sort",
             AssetIcon::ArrowDownUp,
-            copy::SORT,
             copy::SORT_PULL_REQUESTS,
             sorts,
             self.search.sort.name().to_owned(),
             Self::pick(cx, |search, value| search.sort = Sort::parse(value)),
         ));
-        buttons.push(self.views_button(cx));
+        buttons.push(parts::filter_button(
+            theme,
+            self.filters(cx),
+            filters,
+            Some(self.views_menu(cx)),
+        ));
         buttons.push(
             IconButton::new("list-refresh", Icon::new(AssetIcon::RefreshCw))
                 .label(copy::REFRESH)
@@ -804,52 +875,43 @@ impl PullRequestList {
         parts::toolbar(field, buttons)
     }
 
-    fn filter_bar(&self, cx: &mut Context<Self>) -> AnyElement {
-        let mut without = self.search.cleared();
-        if let Some(quick) = Quick::of(&self.search) {
-            quick.apply(&mut without);
-        }
-        let clear = (without != self.search).then(|| {
-            cx.listener(move |this, _: &ClickEvent, _, cx| {
-                this.change(cx, |search| *search = without.clone());
-            })
-        });
-        let menu = [
-            copy::INVOLVEMENT,
-            copy::ASSIGNED_TO_FILTER,
-            copy::DRAFT,
-            copy::HOST,
-        ];
-        parts::filter_bar(self.filters(cx), &menu, clear)
-    }
-
-    fn quick_filters(&self, cx: &mut Context<Self>) -> AnyElement {
+    fn tabs(&self, cx: &mut Context<Self>) -> AnyElement {
         let names_reviewers = (self.list.value.as_ref()).is_none_or(|it| it.names_reviewers());
-        let filters = Quick::ALL
+        let tabs = Tab::ALL
             .iter()
-            .filter(|(_, quick)| *quick != Quick::NeedsMyReview || names_reviewers)
-            .map(|(id, quick)| {
-                let name = match quick {
-                    Quick::All => copy::ALL,
-                    Quick::NeedsMyReview => copy::NEEDS_MY_REVIEW,
-                    Quick::NeedsReview => copy::NEEDS_REVIEW,
-                    Quick::ChangesRequested => copy::CHANGES_REQUESTED,
-                    Quick::Approved => copy::APPROVED,
-                    Quick::Mine => copy::MINE,
+            .filter(|(_, tab)| *tab != Tab::NeedsMyReview || names_reviewers)
+            .map(|(id, tab)| {
+                let (label, counted) = match tab {
+                    Tab::Open => (copy::OPEN, false),
+                    Tab::NeedsMyReview => (copy::NEEDS_MY_REVIEW, true),
+                    Tab::Mine => (copy::MINE, true),
+                    Tab::Closed => (copy::CLOSED, false),
                 };
-                (
-                    *id,
-                    model::count_label(name, self.counts.get(quick).copied()),
-                )
+                let count = self.counts.get(tab).copied().filter(|_| counted);
+                ViewTab {
+                    id: *id,
+                    label,
+                    after: parts::tab_count(&self.theme, count),
+                }
             })
             .collect();
-        let current = Quick::of(&self.search).map(Quick::name);
+        let current = Tab::of(&self.search).map(Tab::name);
         let pick = Self::pick(cx, |search, id| {
-            if let Some(quick) = Quick::parse(id) {
-                quick.apply(search);
+            if let Some(tab) = Tab::parse(id) {
+                tab.apply(search);
             }
         });
-        parts::quick_filters(filters, current, pick)
+        parts::view_tabs(
+            &self.theme,
+            "list-tabs",
+            copy::LIST_TABS,
+            tabs,
+            current,
+            pick,
+        )
+        .border_b_1()
+        .border_color(self.theme.colors.border)
+        .into_any_element()
     }
 
     fn body(&mut self, cx: &mut Context<Self>) -> AnyElement {
@@ -906,6 +968,10 @@ impl PullRequestList {
                 parts::ghost(&self.theme, 5, Some(caption))
             };
         };
+        if self.search.is_finished() && self.unmerged.is_none() {
+            let caption = copy::LOADING_PULL_REQUESTS.to_owned();
+            return parts::ghost(&self.theme, 5, Some(caption));
+        }
         let again = Button::new("list-check-again")
             .label(if self.refreshing {
                 copy::CHECKING
@@ -950,25 +1016,21 @@ impl PullRequestList {
             .action(actions.child(clear).child(again))
             .into_any_element();
         }
-        let quick = Quick::of(&self.search).filter(|quick| *quick != Quick::All);
-        let mut others = self.search.clone();
-        Quick::All.apply(&mut others);
-        if let Some(quick) = quick.filter(|_| others.cleared() == others) {
-            let title = match quick {
-                Quick::NeedsMyReview => copy::NOTHING_FOR_ME,
-                Quick::NeedsReview => copy::NOTHING_TO_REVIEW,
-                Quick::ChangesRequested => copy::NO_CHANGES_REQUESTED,
-                Quick::Approved => copy::NOTHING_APPROVED,
-                Quick::Mine | Quick::All => copy::NOTHING_MINE,
+        let tab = Tab::of(&self.search).filter(|tab| *tab != Tab::Open);
+        if let Some(tab) = tab.filter(|_| self.search.cleared() == self.search) {
+            let title = match tab {
+                Tab::NeedsMyReview => copy::NOTHING_FOR_ME,
+                Tab::Closed => copy::NOTHING_CLOSED,
+                Tab::Mine | Tab::Open => copy::NOTHING_MINE,
             };
-            let all = Button::new("list-show-all")
-                .label(copy::SHOW_ALL)
+            let open = Button::new("list-show-open")
+                .label(copy::SHOW_OPEN)
                 .size(ButtonSize::Sm)
                 .on_click(cx.listener(|this, _, _, cx| {
-                    this.change(cx, |search| Quick::All.apply(search));
+                    this.change(cx, |search| Tab::Open.apply(search));
                 }));
-            return empty("list-empty-quick", title.to_owned())
-                .action(actions.child(all).child(again))
+            return empty("list-empty-tab", title.to_owned())
+                .action(actions.child(open).child(again))
                 .into_any_element();
         }
         let filtered = self.search.cleared() != self.search;
@@ -1041,20 +1103,7 @@ impl PullRequestList {
             return gpui_kit::Empty.into_any_element();
         };
         let content = match row {
-            Row::Heading(role, count) => {
-                let (label, glyph) = match role {
-                    GroupRole::Authored => (copy::AUTHORED, AssetIcon::PenLine),
-                    GroupRole::ReviewRequested => (copy::REVIEW_REQUESTED, AssetIcon::Eye),
-                    GroupRole::Others => (copy::OTHERS, AssetIcon::Users),
-                };
-                let heading =
-                    parts::group_heading(&self.theme, glyph, label.to_owned(), Some(*count));
-                div()
-                    .pt(px(if index == 0 { 0. } else { 8. }))
-                    .child(heading)
-                    .into_any_element()
-            }
-            Row::Entry(entry) => self.entry(entry, cx.entity().downgrade()),
+            Row::Entry(entry, edges) => self.entry(entry, *edges, cx.entity().downgrade()),
             Row::LoadMore => div()
                 .flex()
                 .justify_center()
@@ -1072,13 +1121,12 @@ impl PullRequestList {
         parts::column(content).into_any_element()
     }
 
-    fn entry(&self, entry: &Entry, screen: WeakEntity<Self>) -> AnyElement {
+    fn entry(&self, entry: &Entry, edges: Edges, screen: WeakEntity<Self>) -> AnyElement {
         let theme = &self.theme;
         let quiet = theme.colors.muted_foreground;
         let id = format!("{}-{}-{}", entry.host, entry.repository, entry.number);
         let mut look = state_look(theme, &entry.state, entry.is_draft);
-        let is_conflicting =
-            entry.state == "open" && entry.mergeability.as_deref() == Some("conflicting");
+        let is_conflicting = is_conflicting(entry);
         if is_conflicting {
             look.label = copy::CONFLICTS;
         }
@@ -1089,7 +1137,7 @@ impl PullRequestList {
                 .right(px(-4.))
                 .bottom(px(-3.))
                 .rounded_full()
-                .bg(theme.colors.background)
+                .bg(theme.colors.card)
                 .child(icon(
                     AssetIcon::TriangleAlert,
                     10.,
@@ -1105,32 +1153,43 @@ impl PullRequestList {
                 .children(badge),
         );
 
-        let mut signals = Vec::new();
-        if entry.visibility.as_deref() == Some("private") {
-            let lock = icon(AssetIcon::Lock, 12., quiet);
-            signals.push(hinted(format!("row-private-{id}"), copy::PRIVATE, lock));
-        }
         let checks = match entry.checks_state.as_deref() {
-            Some("passing") => Some(ChecksState::Passing),
-            Some("failing") => Some(ChecksState::Failing),
-            Some("pending") => Some(ChecksState::Pending),
+            Some("passing") => Some((ChecksState::Passing, copy::PASSING)),
+            Some("failing") => Some((ChecksState::Failing, copy::FAILING)),
+            Some("pending") => Some((ChecksState::Pending, copy::RUNNING)),
             _ => None,
         };
-        let review = match entry.review_decision.as_deref() {
-            Some("approved") => Some(Outcome::Approved),
-            Some("changes-requested") => Some(Outcome::ChangesRequested),
-            _ => None,
-        };
-        let looks = checks
-            .map(|state| ("checks", checks_look(theme, state)))
-            .into_iter()
-            .chain(review.map(|outcome| ("review", outcome_look(theme, outcome))));
-        for (kind, look) in looks {
-            let mark = icon(look.icon, 14., look.color);
-            signals.push(hinted(format!("row-{kind}-{id}"), look.label, mark));
+        let mut side = Vec::new();
+        if let Some((state, label)) = checks {
+            let look = checks_look(theme, state);
+            side.push(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_1()
+                    .text_color(look.color)
+                    .child(icon(look.icon, 12., look.color))
+                    .child(label)
+                    .into_any_element(),
+            );
         }
+        let review = match entry.review_decision.as_deref() {
+            Some("approved") => Some(copy::APPROVED),
+            Some("changes-requested") => Some(copy::CHANGES_REQUESTED),
+            Some("review-required") => Some(copy::REVIEW_REQUIRED),
+            _ => None,
+        };
+        side.extend(review.map(IntoElement::into_any_element));
 
         let mut meta = Vec::new();
+        if entry.visibility.as_deref() == Some("private") {
+            let lock = icon(AssetIcon::Lock, 12., quiet);
+            let lock = hinted(format!("row-private-{id}"), copy::PRIVATE, lock);
+            meta.push(lock.into_any_element());
+        }
+        let room = if self.tight { 1 } else { 2 };
+        let labels = parts::row_labels(theme, &id, &entry.labels, &self.common_labels, room);
+        meta.extend(labels);
         if let Some(count) = self.unsent.get(&code::review_key(&reference(entry))) {
             meta.push(
                 div()
@@ -1165,33 +1224,21 @@ impl PullRequestList {
             meta.push(div().flex_none().child(name).into_any_element());
         }
         if !self.tight {
-            if self.several_repositories {
-                let name = div().max_w(px(160.)).truncate();
-                meta.push(name.child(entry.repository.clone()).into_any_element());
-            }
-            meta.extend(parts::row_labels(
-                theme,
-                &id,
-                &entry.labels,
-                &self.common_labels,
-                2,
-            ));
-            meta.push(parts::row_author(theme, &id, entry.author.as_ref()));
             meta.extend(parts::row_assignees(theme, &id, &entry.assignees));
         }
 
-        let changed = entry.additions + entry.deletions > 0;
+        let mut facts = vec![format!("#{}", entry.number)];
+        facts.extend(entry.author.as_ref().map(|it| it.login.clone()));
+        let now = self.fixed_now.unwrap_or_else(now_ms);
+        facts.push(relative_time(&entry.updated_at, now));
+        if self.several_repositories {
+            facts.push(entry.repository.clone());
+        }
         let lines = RowLines {
-            number: format!("#{}", entry.number),
             title: entry.title.clone(),
-            signals: signals
-                .into_iter()
-                .map(IntoElement::into_any_element)
-                .collect(),
-            status: changed
-                .then(|| diff_stat(theme, entry.additions, entry.deletions).into_any_element()),
+            facts,
             meta,
-            age: relative_time(&entry.updated_at, self.fixed_now.unwrap_or_else(now_ms)),
+            side,
             open: self.detail_shown && self.beside.as_ref() == Some(&reference(entry).route()),
         };
         let route = reference(entry).route();
@@ -1202,6 +1249,7 @@ impl PullRequestList {
             name,
             glyph.into_any_element(),
             lines,
+            edges,
             move |_, _, cx| {
                 let _ = screen.update(cx, |this, cx| this.open_beside(&route, cx));
             },
@@ -1216,7 +1264,14 @@ impl PullRequestList {
             return;
         };
         let theme = self.theme.clone();
-        let detail = cx.new(|cx| PullRequestScreen::live(theme, Some(target), cx));
+        let list = cx.entity().downgrade();
+        let close: Close = Rc::new(move |_, cx| {
+            let _ = list.update(cx, |this, cx| {
+                this.detail_shown = false;
+                cx.notify();
+            });
+        });
+        let detail = cx.new(|cx| PullRequestScreen::live(theme, Some(target), cx).closes(close));
         self.detail_changes = Some(cx.observe(&detail, |this, detail, cx| {
             let Some((key, count)) = detail.read(cx).unsent() else {
                 return;
@@ -1266,56 +1321,41 @@ impl Kept for PullRequestList {
 
 impl Render for PullRequestList {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        self.theme = Theme::installed(cx).clone();
+        self.theme = Theme::installed(cx).tracker();
         self.tight = parts::is_tight(window, self.detail_shown);
         let chips = self.chips(cx);
         let screen = cx.entity().downgrade();
-        let chips = parts::filter_chips(chips, move |_, _, cx| {
+        let filters = chips.len();
+        let chips = parts::filter_chips(&self.theme, chips, move |_, _, cx| {
             let _ = screen.update(cx, |this, cx| this.clear_filters(cx));
         });
         let head = div()
             .flex()
             .flex_col()
             .gap_3()
-            .pt_6()
-            .pb_4()
-            .child(self.toolbar(cx))
-            .child(self.quick_filters(cx))
-            .child(self.filter_bar(cx))
+            .pt_4()
+            .pb(px(14.))
+            .child(self.toolbar(filters, cx))
+            .child(self.tabs(cx))
             .children(chips)
             .children(self.alert(cx));
-        let toggle = IconButton::new("list-panel", Icon::new(AssetIcon::PanelRight))
-            .label(copy::TOGGLE_PANEL)
-            .variant(ButtonVariant::Ghost)
-            .size(ButtonSize::IconSm)
-            .disabled(self.detail.is_none())
-            .on_click(cx.listener(|this, _, _, cx| this.toggle_panel(cx)));
         let list = div()
             .flex()
             .flex_col()
             .flex_1()
             .min_w_0()
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .pr(px(13.))
-                    .child(div().flex_1().min_w_0().child(parts::header(
-                        parts::PULL_REQUESTS,
-                        self.search.project.as_deref(),
-                    )))
-                    .child(toggle),
-            )
+            .child(parts::header(
+                &self.theme,
+                parts::PULL_REQUESTS,
+                self.search.project.as_deref(),
+            ))
             .child(parts::column(head))
             .child(div().flex_1().min_h_0().child(self.body(cx)));
         let panel = self
             .detail
             .clone()
             .filter(|_| self.detail_shown)
-            .map(|detail| {
-                let close = cx.listener(|this, _: &ClickEvent, _, cx| this.toggle_panel(cx));
-                parts::beside(&self.theme, window, self.beside.clone(), close, detail)
-            });
+            .map(|detail| parts::beside(&self.theme, window, detail));
         let dialog = self.view_dialog(&self.theme.clone(), window, cx);
         parts::page(&self.theme)
             .child(
