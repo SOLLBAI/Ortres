@@ -14,7 +14,7 @@ use super::to_changed_files::{
 use super::{
     GitLabDiffRefs, GitLabLabel, GitLabMergeRequestDetail, GitLabMergeRequestListItem,
     RawDiffRefs, RawDiffRefsEnvelope, RawDiscussion, RawMergeRequest, RawProjectMergeSettings,
-    RawTriggerJob, RawUser, RawViewer, to_actor,
+    RawTriggerJob, RawUser, RawViewer, merge_blocker, to_actor,
 };
 use crate::forge::source_control_gitlab::server_git_lab_merge_request_json_decode_json_result::js_trim;
 use crate::forge::source_control_gitlab::server_git_lab_merge_request_json_pull_request_actor::{
@@ -67,6 +67,12 @@ pub fn decode_merge_request_detail_json(
     raw: &str,
 ) -> Result<GitLabMergeRequestDetail, DecodeFailure> {
     decode::<RawMergeRequest>(raw).map(|raw| to_detail(&raw))
+}
+
+/// `decodeMergeBlockerJson`: why GitLab refuses the merge, when its detailed status says.
+pub fn decode_merge_blocker_json(raw: &str) -> Result<Option<String>, DecodeFailure> {
+    decode::<RawMergeRequest>(raw)
+        .map(|raw| merge_blocker(text(&raw.detailed_merge_status)).map(str::to_owned))
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -692,5 +698,40 @@ mod tests {
         assert_eq!(decoded.raw_count, 4);
         let issues = decode_reference_candidates_json(&raw, "issue").unwrap();
         assert_eq!(issues.items[0].reference, "#5");
+    }
+
+    #[test]
+    fn decodes_why_gitlab_refuses_a_merge_from_its_detailed_status() {
+        let blocker = |status: &str| {
+            let raw = entry_json(json!({ "detailed_merge_status": status })).to_string();
+            decode_merge_blocker_json(&raw).unwrap()
+        };
+        assert_eq!(
+            blocker("discussions_not_resolved").as_deref(),
+            Some("all threads must be resolved first")
+        );
+        assert_eq!(
+            blocker(" DRAFT_STATUS ").as_deref(),
+            Some("this merge request is a draft")
+        );
+        assert_eq!(
+            blocker("not_approved").as_deref(),
+            Some("this merge request needs approval first")
+        );
+        assert_eq!(
+            blocker("need_rebase").as_deref(),
+            Some("this merge request must be rebased first")
+        );
+        assert_eq!(blocker("mergeable"), None);
+        assert_eq!(blocker("not_a_gitlab_status"), None);
+        assert_eq!(
+            detail(json!({ "detailed_merge_status": "discussions_not_resolved" }))
+                .unresolved_threads_block_merge,
+            Some(true)
+        );
+        assert_eq!(
+            detail(json!({ "detailed_merge_status": "mergeable" })).unresolved_threads_block_merge,
+            None
+        );
     }
 }

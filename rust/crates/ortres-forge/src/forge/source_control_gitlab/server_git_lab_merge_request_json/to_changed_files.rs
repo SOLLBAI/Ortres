@@ -417,6 +417,12 @@ pub(super) fn to_detail(raw: &RawMergeRequest) -> GitLabMergeRequestDetail {
             .and_then(Option::as_ref)
             .and_then(|u| u.can_merge)
             != Some(false),
+        unresolved_threads_block_merge: (js_trim(
+            text(&raw.detailed_merge_status).unwrap_or_default(),
+        )
+        .to_lowercase()
+            == "discussions_not_resolved")
+            .then_some(true),
         viewer_can_delete_branch: None,
         viewer_can_edit_labels: None,
         reviewer_ids: reviewers(raw).iter().filter_map(|r| r.id).collect(),

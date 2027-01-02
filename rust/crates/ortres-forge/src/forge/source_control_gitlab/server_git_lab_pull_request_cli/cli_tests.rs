@@ -757,6 +757,66 @@ async fn merges_pinned_to_the_head_the_caller_reviewed_not_the_one_it_reads() {
     assert!((0..mock.count()).all(|index| mock.args(index)[1] != "rebase"));
 }
 
+#[tokio::test]
+async fn explains_a_refused_merge_with_the_rule_gitlab_reports() {
+    let api_calls = Arc::new(Mutex::new(0usize));
+    let seen = api_calls.clone();
+    let mock = Mock::of(move |input| {
+        if input.args[0] == "api" {
+            let mut calls = seen.lock().unwrap();
+            *calls += 1;
+            return if *calls == 1 {
+                reply(diff_refs("head"))
+            } else {
+                reply(merge_request_json(json!({
+                    "merge_status": "can_be_merged",
+                    "detailed_merge_status": "discussions_not_resolved",
+                    "has_conflicts": false,
+                })))
+            };
+        }
+        command_failure(&json!({ "_tag": "VcsProcessExitError" }).to_string())
+    });
+
+    let error = mock
+        .cli
+        .run_merge_request_action(action(PullRequestAction::Merge, None))
+        .await
+        .expect_err("GitLab refuses the merge");
+
+    assert!(matches!(
+        &error,
+        GitLabPullRequestCliError::MutationRefused(_)
+    ));
+    assert_eq!(
+        error.detail(),
+        "GitLab refused it: all threads must be resolved first"
+    );
+    assert_eq!(mock.count(), 3);
+    assert_eq!(mock.path(2), "projects/acme%2Fweb/merge_requests/7");
+}
+
+#[tokio::test]
+async fn does_not_explain_a_merge_that_failed_without_an_exit() {
+    let mock = Mock::of(|input| {
+        if input.args[0] == "api" {
+            reply(diff_refs("head"))
+        } else {
+            command_failure("timeout")
+        }
+    });
+    let error = mock
+        .cli
+        .run_merge_request_action(action(PullRequestAction::Merge, None))
+        .await
+        .expect_err("the merge fails");
+    assert!(!matches!(
+        error,
+        GitLabPullRequestCliError::MutationRefused(_)
+    ));
+    assert_eq!(mock.count(), 2);
+}
+
 const MERGE_CREDITS: &str =
     "Co-authored-by: Ada <ada@example.com>\nCo-authored-by: Claude <noreply@anthropic.com>";
 const CLEAN_MERGE: &str =

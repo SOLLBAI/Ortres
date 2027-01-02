@@ -596,6 +596,8 @@ pub struct ProviderChangeRequestDetail {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub auto_merge_method: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    pub unresolved_threads_block_merge: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub workflow_approvals_required: Option<i64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub merge_queue_removal: Option<PullRequestMergeQueueRemoval>,

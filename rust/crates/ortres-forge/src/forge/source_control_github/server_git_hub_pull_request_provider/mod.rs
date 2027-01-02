@@ -1144,6 +1144,7 @@ impl GitHubPullRequestProvider {
             behind_by,
             auto_merge_enabled: core.detail.auto_merge_enabled,
             auto_merge_method: core.detail.auto_merge_method,
+            unresolved_threads_block_merge: None,
             workflow_approvals_required: read.workflow_approvals_required,
             merge_queue_removal: core.merge_queue_removal,
         })

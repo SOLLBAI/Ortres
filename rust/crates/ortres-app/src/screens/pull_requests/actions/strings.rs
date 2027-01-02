@@ -27,6 +27,7 @@ pub const CONFLICTS_WITH: &str = "Conflicts with {base}";
 pub const READY: &str = "Ready for review";
 pub const TO_DRAFT: &str = "Convert to draft";
 pub const MERGE_NOW: &str = "Merge now";
+pub const RESOLVE_THREADS: &str = "Resolve all threads before merging";
 pub const CONFIRM_MERGE: &str = "Confirm merge?";
 pub const CONFIRM_AUTO_MERGE: &str = "Confirm auto-merge?";
 pub const CONFIRM_CLOSE: &str = "Confirm close?";
