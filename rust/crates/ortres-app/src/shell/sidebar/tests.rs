@@ -10,7 +10,9 @@ use ortres_client::connection::{RpcError, RpcStream};
 use ortres_client::store::{OlderSettled, Row, ShellSnapshot};
 use serde_json::{Value, json};
 
-use super::actions::{encode, has_local_changes, may_remove_worktree, orphaned_worktree, worktree_name};
+use super::actions::{
+    encode, has_local_changes, may_remove_worktree, orphaned_worktree, worktree_name,
+};
 use super::commands::{Op, top_of_pinned_order_key};
 use super::list::{self, Dot, Entry, Settings, View, build, instance_name};
 use super::menu::{Pick, ThreadMenu, thread_entries};
