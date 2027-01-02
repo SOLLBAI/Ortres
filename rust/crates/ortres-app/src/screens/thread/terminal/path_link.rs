@@ -93,8 +93,8 @@ fn quoted_position_after(after: &str) -> Option<String> {
         }
         return None;
     }
-    if after.starts_with('\'') {
-        let rest = after[1..].trim_start();
+    if let Some(rest) = after.strip_prefix('\'') {
+        let rest = rest.trim_start();
         if let Some(rest) = rest.strip_prefix("line") {
             let rest = rest.trim_start().trim_start_matches(':').trim_start();
             let end = rest

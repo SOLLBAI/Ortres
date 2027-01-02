@@ -61,7 +61,8 @@ pub fn samples(chime: Chime) -> Vec<f32> {
     let amplitude = gain(chime);
     for (index, &(frequency, duration_ms)) in notes.iter().enumerate() {
         if index > 0 {
-            out.extend(std::iter::repeat(0.0).take((SAMPLE_RATE * gap_ms / 1_000) as usize));
+            let gap = (SAMPLE_RATE * gap_ms / 1_000) as usize;
+            out.extend(std::iter::repeat_n(0.0, gap));
         }
         let count = (SAMPLE_RATE * duration_ms / 1_000) as usize;
         let attack = ((SAMPLE_RATE * 8 / 1_000) as usize).min(count / 4).max(1);
@@ -135,7 +136,7 @@ fn play_blocking(samples: Arc<Vec<f32>>) {
     };
     let Ok(stream) = build(
         &device,
-        config.clone(),
+        config,
         Arc::clone(&samples),
         Arc::clone(&position),
         Arc::clone(&finished),

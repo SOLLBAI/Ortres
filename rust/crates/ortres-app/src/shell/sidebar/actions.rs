@@ -972,7 +972,7 @@ impl SidebarView {
                                 discarded, window, cx,
                             );
                         });
-                        let _ = sidebar.update(cx, |_, cx| cx.notify());
+                        sidebar.update(cx, |_, cx| cx.notify());
                     });
                 }
             }
