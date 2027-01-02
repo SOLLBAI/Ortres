@@ -105,7 +105,7 @@ async fn renamed(
 async fn thread_update(call: ToolCall) -> ToolOutcome {
     let declared = ["threadId", "action", "title", "clientRequestId"];
     let Some(call) = decoded(&call, "t3_thread_update", &declared, decode) else {
-        return ToolOutcome::ToNode;
+        return ToolOutcome::DeferredTool;
     };
     let named = [call.input.thread_id.as_deref()];
     let run = renamed(

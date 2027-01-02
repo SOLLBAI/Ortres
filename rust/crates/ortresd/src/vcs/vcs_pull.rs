@@ -7,7 +7,7 @@ use serde_json::Value;
 
 use crate::git_command_error::plain_error;
 use crate::git_resolve_pull_request::unresolved_repository;
-use crate::methods::{HandBack, hand_back_because};
+use crate::methods::{Deferred, hand_back_because};
 use crate::vcs_driver_registry::VcsDriverRegistry;
 
 /// `VcsPullInput`, as its decode leaves it; `None` is a payload Node refuses.
@@ -20,7 +20,7 @@ pub fn read_cwd(payload: &Value) -> Option<&str> {
 /// of a folder without a repository, or else the request goes to Node.
 pub async fn without_lease(vcs: &VcsDriverRegistry, cwd: &str) -> Failure {
     match unresolved_repository(vcs, cwd).await {
-        Ok(()) => hand_back_because(HandBack::Lease),
+        Ok(()) => hand_back_because(Deferred::Lease),
         Err(Failure::Fail(cause)) => {
             let mut error = plain_error(
                 "GitWorkflowService.pullCurrentBranch",
@@ -77,7 +77,7 @@ mod tests {
         git(&repository, &["init", "--quiet"]);
         assert_eq!(
             without_lease(&crate::vcs_driver_registry::layer(), &repository).await,
-            hand_back_because(HandBack::Lease)
+            hand_back_because(Deferred::Lease)
         );
     }
 

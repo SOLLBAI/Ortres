@@ -707,6 +707,48 @@ async fn a_released_session_takes_the_stop_of_its_stalled_retry_along() {
 }
 
 #[tokio::test]
+async fn prompt_suggestions_survive_a_restart_and_clear_on_the_next_turn() {
+    let database = crate::sql_client::SqlClient::new(crate::event_sink::test_fixture::database());
+    let world = LayerTest {
+        projections: Some(database.clone()),
+        ..LayerTest::default()
+    }
+    .build();
+    let thread_id = "thread-restart-suggestion";
+    world.create_thread(thread_id).await;
+    let event = serde_json::from_value(suggestion(thread_id, "add tests")).unwrap();
+    world.manager.manager.record_prompt_suggestion(&event).await;
+    drop(world);
+
+    let restarted = LayerTest {
+        projections: Some(database.clone()),
+        ..LayerTest::default()
+    }
+    .build();
+    let expected = json!({ "runId": derive::run(thread_id, 1), "text": "add tests" });
+    let mut received = restarted.manager.subscribe_prompt_suggestion(thread_id);
+    assert_eq!(received.next().await, Some(Some(expected)));
+
+    restarted
+        .manager
+        .manager
+        .clear_prompt_suggestion(thread_id)
+        .await;
+    let mut after = restarted.manager.subscribe_prompt_suggestion(thread_id);
+    assert_eq!(after.next().await, Some(None));
+    drop(restarted);
+
+    // The deletion was stored too.
+    let again = LayerTest {
+        projections: Some(database),
+        ..LayerTest::default()
+    }
+    .build();
+    let mut reads = again.manager.subscribe_prompt_suggestion(thread_id);
+    assert_eq!(reads.next().await, Some(None));
+}
+
+#[tokio::test]
 async fn keeps_the_prompt_suggestions_of_the_threads_updated_last() {
     let world = LayerTest::default().build();
     for thread_id in ["thread-kept", "thread-evicted"] {

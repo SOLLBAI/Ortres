@@ -18,7 +18,7 @@ use super::asset_access::{AssetAccess, GetTurnItem};
 use super::asset_url_rpc::{ActiveProject, AssetContext, CloneState, ThreadFolder, create_url};
 use super::{asset_signer, native_app_icon_resolver, workspace_preview_revisions};
 use crate::auth_server_secret_store::{SecretStoreError, ServerSecretStore};
-use crate::methods::{HandBack, hand_back_because};
+use crate::methods::{Deferred, hand_back_because};
 use crate::project::project_favicon_resolver::ProjectFaviconResolver;
 
 /// Where the server keeps what an asset URL can name.
@@ -229,7 +229,7 @@ pub async fn answer(
     };
     let answered = create_url(&reads, access, resource).await;
     if reads.unread.load(Ordering::SeqCst) {
-        return Err(hand_back_because(HandBack::Db));
+        return Err(hand_back_because(Deferred::Db));
     }
     answered
 }

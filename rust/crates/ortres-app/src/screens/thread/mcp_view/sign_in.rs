@@ -1,4 +1,4 @@
-﻿//! Signs an MCP server in from the notice that says it needs one. The agent keeps the
+//! Signs an MCP server in from the notice that says it needs one. The agent keeps the
 //! credential: the user approves in a browser and pastes back the address it lands on.
 
 use std::collections::{HashMap, HashSet};
@@ -14,8 +14,8 @@ use serde_json::{Value, json};
 
 use super::strings;
 use crate::data::LOCAL_ENVIRONMENT;
-use crate::live::{self, Live};
 use crate::live::commands::holds;
+use crate::live::{self, Live};
 use crate::theme::Theme;
 use crate::ui::dialog::open_with_content;
 use crate::ui::input::input_state;
@@ -121,13 +121,7 @@ fn project_roots(cx: &App) -> Value {
     let projects = snapshot.map_or(&[][..], |snapshot| snapshot.projects.as_slice());
     projects
         .iter()
-        .filter(|project| {
-            project
-                .value()
-                .get("isScratch")
-                .and_then(Value::as_bool)
-                != Some(true)
-        })
+        .filter(|project| project.value().get("isScratch").and_then(Value::as_bool) != Some(true))
         .filter_map(|project| {
             let path = project.str("workspaceRoot")?;
             Some(json!({ "path": path, "title": project.str("title").unwrap_or(path) }))
@@ -434,18 +428,16 @@ mod tests {
     impl Render for Notice {
         fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
             div().size_full().child(
-                action(
-                    SharedString::from("sign-in"),
-                    self.request.clone(),
-                    cx,
-                )
-                .expect("the turn-off action"),
+                action(SharedString::from("sign-in"), self.request.clone(), cx)
+                    .expect("the turn-off action"),
             )
         }
     }
 
     #[gpui_kit::test]
-    fn turning_off_from_the_notice_disables_the_server_and_hides_the_notice(cx: &mut TestAppContext) {
+    fn turning_off_from_the_notice_disables_the_server_and_hides_the_notice(
+        cx: &mut TestAppContext,
+    ) {
         let runtime = tokio::runtime::Builder::new_current_thread()
             .build()
             .unwrap();

@@ -53,7 +53,7 @@ fn answer(path: &str) -> String {
     if path.starts_with("projects/acme%2Fweb/issues/42/notes") {
         return json!([
             {"id": 7, "body": "Repro attached.", "author": {"username": "julius"}, "created_at": "2026-07-02T00:00:00Z"},
-            {"id": 8, "body": "closed", "author": {"username": "theo"}, "created_at": "2026-07-03T00:00:00Z", "system": true},
+            {"id": 8, "body": "unassigned @theo", "author": {"username": "theo"}, "created_at": "2026-07-03T00:00:00Z", "system": true},
             {"id": 9, "body": "added ~7 label", "author": {"username": "theo"}, "created_at": "2026-07-03T00:00:00Z", "system": true},
             {"id": 10, "body": "mentioned in merge request api!51", "author": {"username": "theo"}, "created_at": "2026-07-04T00:00:00Z", "system": true},
         ])
@@ -62,6 +62,22 @@ fn answer(path: &str) -> String {
     if path.starts_with("projects/acme%2Fweb/issues/42/resource_label_events") {
         return json!([{"id": 3, "action": "add", "created_at": "2026-07-01T01:00:00Z", "user": {"username": "theo"}, "label": {"name": "bug"}}])
             .to_string();
+    }
+    if path.starts_with("projects/acme%2Fweb/issues/42/resource_state_events") {
+        let event = json!({"user": {"username": "theo"}, "resource_type": "Issue"});
+        let mut closed = event.clone();
+        closed["id"] = json!(4);
+        closed["state"] = json!("closed");
+        closed["created_at"] = json!("2026-07-01T02:00:00Z");
+        let mut reopened = event.clone();
+        reopened["id"] = json!(5);
+        reopened["state"] = json!("reopened");
+        reopened["created_at"] = json!("2026-07-01T03:00:00Z");
+        let mut closed_later = event;
+        closed_later["id"] = json!(6);
+        closed_later["state"] = json!("closed");
+        closed_later["created_at"] = json!("2026-07-03T00:00:00Z");
+        return json!([closed, reopened, closed_later]).to_string();
     }
     let fix = json!({
         "iid": 50,
@@ -258,6 +274,9 @@ async fn joins_the_details_endpoints_into_the_neutral_issue_shape() {
         [
             (IssueEventKind::Labeled, Some("bug")),
             (IssueEventKind::Closed, None),
+            (IssueEventKind::Reopened, None),
+            (IssueEventKind::Unassigned, Some("theo")),
+            (IssueEventKind::Closed, None),
             (IssueEventKind::Referenced, Some("merge request api!51")),
         ]
     );
@@ -426,7 +445,8 @@ async fn follows_gitlabs_next_page_past_a_short_page_of_notes() {
     let issue = api.get_issue(&target("gitlab.com")).await.unwrap();
     assert_eq!(issue.comments_cursor.as_deref(), Some("2"));
     let ids: Vec<_> = issue.events.iter().map(|event| event.id.as_str()).collect();
-    assert_eq!(ids, ["label-3", "note-300"]);
+    // The state event at the same instant as the old closing note is not shown twice.
+    assert_eq!(ids, ["label-3", "state-4", "state-5", "note-300"]);
 }
 
 #[tokio::test]

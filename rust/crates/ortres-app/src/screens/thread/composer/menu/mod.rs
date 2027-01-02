@@ -46,6 +46,11 @@ const PULL_REQUEST_DELAY_MS: i64 = 180;
 pub enum Choice {
     /// Writes this and a space over what was typed.
     Insert(String),
+    /// Writes the `$name` reference, or with a `:` trigger replaces it with the local skill body.
+    Skill {
+        text: String,
+        path: Option<String>,
+    },
     /// The same, for text that refers to a context record.
     Refer {
         text: String,

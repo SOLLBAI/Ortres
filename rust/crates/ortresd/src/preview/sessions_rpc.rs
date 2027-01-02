@@ -24,7 +24,7 @@ use super::manager::{
     PreviewReportStatusInput, PreviewResizeInput, PreviewSessionSnapshot, PreviewViewportSetting,
 };
 use super::profiles_rpc;
-use crate::methods::{HandBack, hand_back_because, require_scope};
+use crate::methods::{Deferred, hand_back_because, require_scope};
 use crate::node_calls::NodeCalls;
 
 const CLIENT: &str = "preview.";
@@ -114,7 +114,7 @@ pub fn manager() -> Option<PreviewManager> {
 }
 
 fn sessions() -> Result<PreviewManager, Failure> {
-    manager().ok_or_else(|| hand_back_because(HandBack::Gate))
+    manager().ok_or_else(|| hand_back_because(Deferred::Gate))
 }
 
 fn ask_node_before_close(manager: &PreviewManager, node: Arc<NodeCalls>) -> BeforeCloseGuard {

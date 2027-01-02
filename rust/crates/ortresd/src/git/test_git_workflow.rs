@@ -35,7 +35,7 @@ pub async fn execute(git: &str, run: GitRun<'_>) -> Result<GitResult, Value> {
         .await
         .map_err(|failure| match failure {
             GitFailure::Error(error) => error,
-            GitFailure::HandBack => {
+            GitFailure::Deferred => {
                 let detail = "Failed to spawn Git process.";
                 let mut error = context_error(run.operation, run.cwd, &run.args, detail);
                 error["cause"] = missing_program("git");
@@ -174,7 +174,7 @@ impl GitWorkflow for TestGitWorkflow {
             match create_worktree("git", input, options).await {
                 Ok(created) => Ok(created),
                 Err(GitFailure::Error(error)) => Err(error),
-                Err(GitFailure::HandBack) => panic!("createWorktree handed back"),
+                Err(GitFailure::Deferred) => panic!("createWorktree handed back"),
             }
         })
     }
@@ -226,7 +226,7 @@ impl GitWorkflow for TestGitWorkflow {
             let pruned = crate::git_branch_run::prune_worktrees("git", cwd).await;
             pruned.map_err(|failure| match failure {
                 GitFailure::Error(error) => error,
-                GitFailure::HandBack => panic!("pruneWorktrees handed back"),
+                GitFailure::Deferred => panic!("pruneWorktrees handed back"),
             })
         })
     }

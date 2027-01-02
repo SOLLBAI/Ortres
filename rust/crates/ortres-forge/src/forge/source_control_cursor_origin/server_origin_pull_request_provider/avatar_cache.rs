@@ -426,6 +426,7 @@ impl OriginPullRequestProvider {
             stack: None,
             head_sha: None,
             auto_merge_enabled: None,
+            merge_queue: None,
             auto_merge_method: None,
         })
     }
@@ -533,6 +534,7 @@ impl OriginPullRequestProvider {
             base_comparison: None,
             behind_by: None,
             auto_merge_enabled: None,
+            merge_queue: None,
             auto_merge_method: None,
             unresolved_threads_block_merge: None,
             workflow_approvals_required: None,

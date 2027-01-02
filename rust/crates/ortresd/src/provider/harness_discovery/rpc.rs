@@ -9,7 +9,7 @@ use serde_json::Value;
 
 use super::scan::{ScanHost, scan_harnesses};
 use super::scan_desktop_apps::{HarnessDiscoveryInput, HarnessDiscoveryService};
-use crate::methods::{HandBack, hand_back_because};
+use crate::methods::{Deferred, hand_back_because};
 use crate::owned_tables::{now_iso, now_millis};
 
 pub const DISCOVER_HARNESSES: &str = "server.discoverHarnesses";
@@ -64,10 +64,10 @@ pub static DISCOVERY: LazyLock<Arc<HarnessDiscoveryService>> = LazyLock::new(|| 
 });
 
 pub async fn discover(payload: &Value) -> Result<Value, Failure> {
-    let input = read_input(payload).ok_or_else(|| hand_back_because(HandBack::Gate))?;
+    let input = read_input(payload).ok_or_else(|| hand_back_because(Deferred::Gate))?;
     if crate::usage_instances::node_environment().is_none() {
-        return Err(hand_back_because(HandBack::Unsupported));
+        return Err(hand_back_because(Deferred::Unsupported));
     }
     serde_json::to_value(DISCOVERY.discover(input).await)
-        .map_err(|_| hand_back_because(HandBack::Unsupported))
+        .map_err(|_| hand_back_because(Deferred::Unsupported))
 }

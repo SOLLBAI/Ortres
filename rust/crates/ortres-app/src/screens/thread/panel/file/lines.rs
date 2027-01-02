@@ -99,24 +99,26 @@ impl LinesView {
 
     pub(super) fn open_find(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(find) = &self.find {
-            find.input
-                .update(cx, |input, cx| input.focus(window, cx));
+            find.input.update(cx, |input, cx| input.focus(window, cx));
             cx.notify();
             return;
         }
         let input = input_state(window, cx, strings::FIND_IN_FILE);
-        let subscription = cx.subscribe_in(&input, window, |this, input, event, _window, cx| {
-            match event {
-                InputEvent::Change => {
-                    let query = input.read(cx).value().to_string();
-                    this.search_found(query, cx);
-                }
-                InputEvent::PressEnter { shift, .. } => {
-                    this.step_found(if *shift { -1 } else { 1 }, cx);
-                }
-                _ => {}
-            }
-        });
+        let subscription =
+            cx.subscribe_in(
+                &input,
+                window,
+                |this, input, event, _window, cx| match event {
+                    InputEvent::Change => {
+                        let query = input.read(cx).value().to_string();
+                        this.search_found(query, cx);
+                    }
+                    InputEvent::PressEnter { shift, .. } => {
+                        this.step_found(if *shift { -1 } else { 1 }, cx);
+                    }
+                    _ => {}
+                },
+            );
         input.update(cx, |input, cx| input.focus(window, cx));
         self.find = Some(FindIn {
             input,
@@ -144,10 +146,7 @@ impl LinesView {
                 .collect()
         };
         let start = self.at.unwrap_or(0);
-        let at = matches
-            .iter()
-            .position(|line| *line >= start)
-            .unwrap_or(0);
+        let at = matches.iter().position(|line| *line >= start).unwrap_or(0);
         if let Some(find) = &mut self.find {
             find.matches = matches;
             find.at = at;
@@ -349,7 +348,11 @@ impl Render for LinesView {
             } else if find.matches.is_empty() {
                 "0/0".to_owned()
             } else {
-                format!("{}/{}", find.at.min(find.matches.len() - 1) + 1, find.matches.len())
+                format!(
+                    "{}/{}",
+                    find.at.min(find.matches.len() - 1) + 1,
+                    find.matches.len()
+                )
             };
             let view = cx.entity();
             let previous = view.clone();
@@ -485,7 +488,12 @@ mod tests {
         (window, view)
     }
 
-    fn find_text(window: AnyWindowHandle, view: Entity<LinesView>, query: &str, cx: &mut TestAppContext) {
+    fn find_text(
+        window: AnyWindowHandle,
+        view: Entity<LinesView>,
+        query: &str,
+        cx: &mut TestAppContext,
+    ) {
         let find_key = if cfg!(target_os = "macos") {
             "cmd-f"
         } else {

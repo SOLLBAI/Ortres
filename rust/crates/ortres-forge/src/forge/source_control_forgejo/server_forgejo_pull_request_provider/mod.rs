@@ -27,6 +27,7 @@ use crate::server_forgejo_pull_request_json::{
     ForgejoReaction, ForgejoRepository, ForgejoReview, ForgejoReviewComment, ForgejoStatus,
     ForgejoUser, forgejo_actions_run_id, forgejo_actor, forgejo_change_request, forgejo_checks,
     forgejo_comment, forgejo_commit, forgejo_reactions, forgejo_review, forgejo_review_thread,
+    forgejo_team_actor,
 };
 use crate::server_pull_request_provider::provider_diff_file_contents::{
     ProviderCheckLog, ProviderCheckReference, ProviderCheckRerun, ProviderRepositoryRef,
@@ -64,6 +65,8 @@ pub fn capabilities() -> PullRequestCapabilities {
         comment: true,
         actions: vec![
             PullRequestAction::Merge,
+            PullRequestAction::EnableAutoMerge,
+            PullRequestAction::DisableAutoMerge,
             PullRequestAction::Close,
             PullRequestAction::Reopen,
             PullRequestAction::UpdateBranch,
@@ -248,6 +251,8 @@ fn permissions(
     let active = !repo.archived.unwrap_or(false);
     let actions = [
         ("merge", can_write),
+        ("enable-auto-merge", can_write),
+        ("disable-auto-merge", can_write),
         ("close", can_edit),
         ("reopen", can_edit),
         ("update-branch", can_write),
@@ -314,6 +319,7 @@ pub fn forgejo_action_summary(stdout: &str) -> Option<ProviderChangeRequestSumma
         stack: None,
         head_sha: Some(pr.head.sha.clone()).filter(|sha| !js_trim(sha).is_empty()),
         auto_merge_enabled: None,
+        merge_queue: None,
         auto_merge_method: None,
     })
 }
@@ -921,6 +927,23 @@ impl ForgejoPullRequestProvider {
         Ok((state, self.read_checks(at(input), &pr).await?))
     }
 
+    /// Auto merge lives in the issue timeline, which is open ended, so only a complete read can
+    /// tell whether it is scheduled.
+    async fn read_auto_merge(&self, input: At<'_>, number: u64) -> Option<bool> {
+        let path = format!(
+            "{}/timeline",
+            issue_path(input.repository.unwrap_or_default(), number)
+        );
+        match self.page::<ForgejoTimelineEvent>(input, &path).await {
+            Ok((events, truncated)) if !truncated => Some(forgejo_auto_merge_scheduled(&events)),
+            Ok(_) => None,
+            Err(failed) => {
+                tracing::warn!(?failed, "could not read Forgejo auto-merge state");
+                None
+            }
+        }
+    }
+
     pub async fn get_change_request(
         &self,
         input: &ProviderRepositoryRef,
@@ -931,7 +954,16 @@ impl ForgejoPullRequestProvider {
             self.get_repo(at(input)),
             self.viewer_of(at(input)),
         )?;
-        let checks = self.read_checks(at(input), &pr).await?;
+        let auto_merge = async {
+            if pr.state == "open" {
+                self.read_auto_merge(at(input), number).await
+            } else {
+                None
+            }
+        };
+        let (checks, auto_merge_enabled) =
+            tokio::join!(self.read_checks(at(input), &pr), auto_merge);
+        let checks = checks?;
         let viewer_permissions = permissions(&repo, &pr, &viewer);
         let base = change_request(&pr);
         let base_comparison = match pr.merge_base.as_deref().filter(|sha| !sha.is_empty()) {
@@ -973,7 +1005,14 @@ impl ForgejoPullRequestProvider {
                 .requested_reviewers
                 .iter()
                 .flatten()
-                .filter_map(|user| forgejo_actor(Some(user)).map(actor))
+                .filter_map(|user| forgejo_actor(Some(user)))
+                .chain(
+                    pr.requested_reviewers_teams
+                        .iter()
+                        .flatten()
+                        .filter_map(|team| forgejo_team_actor(team.as_ref())),
+                )
+                .map(actor)
                 .collect(),
             checks,
             base_comparison: Some(base_comparison.to_string()),
@@ -987,7 +1026,7 @@ impl ForgejoPullRequestProvider {
                 merge_trains_enabled: None,
             },
             behind_by: None,
-            auto_merge_enabled: None,
+            auto_merge_enabled,
             auto_merge_method: None,
             unresolved_threads_block_merge: None,
             workflow_approvals_required: None,
@@ -1150,7 +1189,7 @@ impl ForgejoPullRequestProvider {
 #[allow(clippy::unwrap_used, clippy::expect_used)]
 mod tests {
     use super::*;
-    use std::sync::Arc;
+    use std::sync::{Arc, Mutex};
 
     fn provider(
         respond: impl Fn(&str) -> Value + Send + Sync + 'static,
@@ -1255,6 +1294,41 @@ mod tests {
         let allowed = detail.merge_capabilities;
         assert!(!allowed.merge && !allowed.squash && !allowed.rebase);
         assert_eq!(allowed.fast_forward, Some(true));
+    }
+
+    #[tokio::test]
+    async fn lists_team_review_requests_alongside_people() {
+        let api = provider(|path| match path.split('?').next().unwrap() {
+            "user" => json!({ "login": "maria" }),
+            "repos/maria/project" => json!({
+                "full_name": "maria/project",
+                "permissions": { "push": true, "admin": true },
+                "allow_merge_commits": true,
+                "allow_squash_merge": true,
+                "allow_rebase": true,
+            }),
+            "repos/maria/project/pulls/3" => {
+                let mut pull = row(3, "open", false);
+                pull["requested_reviewers"] = json!([{ "login": "sam" }]);
+                pull["requested_reviewers_teams"] = json!([
+                    null,
+                    { "name": "Docs", "organization": { "username": "acme" } },
+                    { "name": "Infra" }
+                ]);
+                pull
+            }
+            "repos/maria/project/branches/main" => json!({}),
+            "repos/maria/project/statuses/head-sha" => json!([]),
+            "repos/maria/project/issues/3/timeline" => json!([]),
+            _ => json!([]),
+        });
+        let detail = api.get_change_request(&reference(), 3).await.unwrap();
+        let logins: Vec<String> = detail
+            .reviewers
+            .into_iter()
+            .map(|reviewer| reviewer.login)
+            .collect();
+        assert_eq!(logins, ["sam", "acme/Docs", "Infra"]);
     }
 
     #[tokio::test]

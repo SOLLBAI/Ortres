@@ -38,7 +38,7 @@ enum Tool {
 
 async fn run(call: ToolCall, tool: Tool) -> ToolOutcome {
     let (Some(threads), Some(html)) = (call.host.threads(), call.host.services.html.clone()) else {
-        return ToolOutcome::ToNode;
+        return ToolOutcome::DeferredTool;
     };
     let reads = threads.runtime.threads.as_ref();
     match tool {
@@ -208,7 +208,7 @@ async fn preview(
         optional(arguments, "width", integer),
         optional(arguments, "appearance", appearance),
     ) else {
-        return ToolOutcome::ToNode;
+        return ToolOutcome::DeferredTool;
     };
     if let Err(failure) = check_here(&Access::ReadsAsCaller, scope, threads).await {
         return image_failure(&failure.message);
@@ -226,7 +226,7 @@ async fn preview(
         Err(PreviewError::Stopped { error, said }) => {
             image_failure(&format!("{} Chrome said: {said}", error.message()))
         }
-        Err(PreviewError::ForNode) => ToolOutcome::ToNode,
+        Err(PreviewError::ForNode) => ToolOutcome::DeferredTool,
     }
 }
 
@@ -263,13 +263,13 @@ async fn render(
         title,
         height,
     ) else {
-        return ToolOutcome::ToNode;
+        return ToolOutcome::DeferredTool;
     };
     if let Err(failure) = check_here(&Access::ActsAsCaller, scope, threads).await {
         return failure.into();
     }
     let Some(thread) = &scope.thread else {
-        return ToolOutcome::ToNode;
+        return ToolOutcome::DeferredTool;
     };
     let source = match page_source(page, scope, threads).await {
         Ok(source) => source,

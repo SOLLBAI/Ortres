@@ -271,14 +271,8 @@ fn link_around(line: &[char], at: usize) -> Option<String> {
     // Markdown emphasis that wraps the address belongs to the prose, not the URL.
     let prefix = &word[..from];
     let mut budgets = [
-        (
-            '*',
-            prefix.chars().rev().take_while(|c| *c == '*').count(),
-        ),
-        (
-            '_',
-            prefix.chars().rev().take_while(|c| *c == '_').count(),
-        ),
+        ('*', prefix.chars().rev().take_while(|c| *c == '*').count()),
+        ('_', prefix.chars().rev().take_while(|c| *c == '_').count()),
     ];
     while let Some(last) = link.chars().last() {
         let Some((_, budget)) = budgets.iter_mut().find(|(mark, _)| *mark == last) else {
@@ -442,11 +436,7 @@ mod tests {
         for (line, expected) in cases {
             let chars: Vec<char> = line.chars().collect();
             let at = line[..line.find("https").unwrap()].chars().count() + 4;
-            assert_eq!(
-                link_around(&chars, at).as_deref(),
-                Some(expected),
-                "{line}"
-            );
+            assert_eq!(link_around(&chars, at).as_deref(), Some(expected), "{line}");
         }
     }
 

@@ -13,8 +13,8 @@ use ortres_protocol::Failure;
 use ortres_provider::provider_core::server_id_allocator::{allocate, derive};
 use ortres_shared::server_settings::ServerSettings;
 use ortres_store::payload_scalars::format_iso_millis;
-use ortres_store::shell_snapshot::{get_shell_snapshot, get_thread_shell_by_value};
-use ortres_store::shell_thread_rows::ShellRowOptions;
+use ortres_store::shell_snapshot::get_thread_shell_by_value;
+use ortres_store::shell_thread_rows::get_worktree_cleanup_threads;
 use serde_json::{Value, json};
 use tokio::sync::{OnceCell, watch};
 
@@ -233,13 +233,13 @@ pub(super) async fn node_lease(
     Ok(Box::new(Lease(lease)))
 }
 
-/// Fails with `OrtresdDefer` when the sweep and its report are Node's: the database is newer than
+/// Fails with `ServerOperationUnsupportedError` when the sweep and its report are Node's: the database is newer than
 /// this build, or there is no Git or no terminals here to check against.
 pub async fn ensure_ours(tables: &OwnedTables, caller: Caller) -> Result<(), Failure> {
     tables.ensure_owned(caller).await?;
     if GIT.get().is_none() || !crate::terminal_rpc::TERMINALS.are_here() {
-        return Err(Failure::Die(
-            json!({ "_tag": "OrtresdDefer", "reason": "gate" }),
+        return Err(Failure::Fail(
+            json!({ "_tag": "ServerOperationUnsupportedError", "reason": "gate" }),
         ));
     }
     Ok(())
@@ -274,7 +274,7 @@ impl LiveInputs {
     ) -> Result<T, CleanupError> {
         result.await.map_err(|error| match error {
             GitFailure::Error(error) => CleanupError::Git(error),
-            GitFailure::HandBack => failed("Failed to spawn Git process."),
+            GitFailure::Deferred => failed("Failed to spawn Git process."),
         })
     }
 }
@@ -327,15 +327,10 @@ impl StorageCleanupInputs for LiveInputs {
 
     fn get_shell_snapshot(&self) -> Answer<'_, Vec<Value>> {
         Box::pin(async {
-            let snapshot = self
-                .sql
-                .read(|connection| get_shell_snapshot(connection, &ShellRowOptions::default()))
-                .await;
-            let threads = snapshot.and_then(|snapshot| {
-                let list = |key: &str| snapshot[key].as_array().cloned();
-                Some([list("threads")?, list("archivedThreads")?].concat())
-            });
-            threads.ok_or_else(|| failed("Could not read the threads"))
+            self.sql
+                .read(|connection| get_worktree_cleanup_threads(connection))
+                .await
+                .ok_or_else(|| failed("Could not read the threads"))
         })
     }
 

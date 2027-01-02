@@ -188,9 +188,10 @@ pub fn markdown_extensions(options: MarkdownOptions) -> MarkdownExtensions {
             )
         });
     }
-    extensions.plugin(LinkChipPlugin::with_options(options));
-    extensions.plugin(preview::MarkdownPreviewPlugin);
     extensions
+        .plugin(LinkChipPlugin::with_options(options))
+        .plugin(preview::MarkdownPreviewPlugin)
+}
 
 /// Gives every Markdown view the web's look. Call after each change of the kit's theme,
 /// which installs a look of its own.

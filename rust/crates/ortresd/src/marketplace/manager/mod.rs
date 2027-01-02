@@ -29,7 +29,7 @@ use crate::agent_profiles::agent_profile_service::{
     AgentProfileError, AgentProfileFields, AgentProfileService,
 };
 use crate::auth_server_secret_store::{SecretStoreError, ServerSecretStore};
-use crate::methods::{HandBack, hand_back_because, is_untrimmed};
+use crate::methods::{Deferred, hand_back_because, is_untrimmed};
 use crate::node_calls::NodeCalls;
 use crate::provider::unavailable_provider_snapshot::now_iso;
 use crate::shared_file_turn::{SharedFileTurn, SharedFiles, take_turn};
@@ -54,7 +54,7 @@ const TEST_TO_DISCOVER: &str = "Configuration saved. Test the server to discover
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum MarketplaceFailure {
     Error { detail: String },
-    HandBack(HandBack),
+    Deferred(Deferred),
 }
 
 impl MarketplaceFailure {
@@ -80,7 +80,7 @@ impl From<MarketplaceFailure> for Failure {
             MarketplaceFailure::Error { detail } => {
                 Self::Fail(json!({ "_tag": "MarketplaceError", "detail": detail }))
             }
-            MarketplaceFailure::HandBack(reason) => hand_back_because(reason),
+            MarketplaceFailure::Deferred(reason) => hand_back_because(reason),
         }
     }
 }
@@ -144,7 +144,7 @@ struct LibraryTurn {
 impl LibraryTurn {
     fn written<T>(&mut self, outcome: Outcome<T>) -> Outcome<T> {
         match outcome {
-            Err(MarketplaceFailure::HandBack(_)) if self.wrote => {
+            Err(MarketplaceFailure::Deferred(_)) if self.wrote => {
                 Err(MarketplaceFailure::detail(""))
             }
             outcome => {
@@ -319,7 +319,7 @@ pub fn layer(services: MarketplaceServices) -> Arc<MarketplaceManager> {
 
 impl MarketplaceManager {
     fn library(&self) -> Outcome<&Library> {
-        (self.library.as_ref()).ok_or(MarketplaceFailure::HandBack(HandBack::Unsupported))
+        (self.library.as_ref()).ok_or(MarketplaceFailure::Deferred(Deferred::Unsupported))
     }
 
     async fn read<T: Send + 'static>(
@@ -337,7 +337,7 @@ impl MarketplaceManager {
             Some(_) => return Err(MarketplaceFailure::detail("")),
             None => {
                 let taken = take_turn(self.node.as_ref(), SharedFiles::Library).await;
-                turn.turn = Some(taken.ok_or(MarketplaceFailure::HandBack(HandBack::Lease))?);
+                turn.turn = Some(taken.ok_or(MarketplaceFailure::Deferred(Deferred::Lease))?);
             }
         }
         Ok(())
@@ -462,7 +462,7 @@ impl MarketplaceManager {
                 Ok(Some(credentials))
             }
             Ok(Value::Object(_) | Value::Array(_)) | Err(_) if !ortres_fs::collation::alone() => {
-                Err(MarketplaceFailure::HandBack(HandBack::Unsupported))
+                Err(MarketplaceFailure::Deferred(Deferred::Unsupported))
             }
             Ok(_) | Err(_) => Ok(None),
         }
@@ -562,7 +562,7 @@ impl MarketplaceManager {
             Some("integration") => {
                 missing_required(&item["integration"]["credentials"], &credentials)?;
                 let token = token(Some(&credentials))
-                    .ok_or(MarketplaceFailure::HandBack(HandBack::Unsupported))?;
+                    .ok_or(MarketplaceFailure::Deferred(Deferred::Unsupported))?;
                 let checked = self.run_integration_test(item_id, &token).await?;
                 self.save_secret(item_id, &credentials).await?;
                 account_label = Some(checked.account_label);
@@ -600,7 +600,7 @@ impl MarketplaceManager {
                     .await?;
                 self.install_agent_profile(&item).await
             }
-            _ => return Err(MarketplaceFailure::HandBack(HandBack::Unsupported)),
+            _ => return Err(MarketplaceFailure::Deferred(Deferred::Unsupported)),
         };
         let timestamp = now_iso();
         let assignment = assignment.effective(Some(&item["category"]));
@@ -1107,7 +1107,7 @@ impl MarketplaceManager {
             manager.refresh_stats();
             let first = manager.read(|library| {
                 library.snapshot(&match library.read_state() {
-                    Err(MarketplaceFailure::HandBack(HandBack::Io)) => Map::new(),
+                    Err(MarketplaceFailure::Deferred(Deferred::Io)) => Map::new(),
                     Err(_) if ortres_fs::collation::alone() => Map::new(),
                     state => state?,
                 })

@@ -146,7 +146,7 @@ impl ProviderTurnStartRecords for SqlClient {
                     connection, thread_id, request_id, result_id,
                 )
             });
-            let unreadable = || ControlReadError::read(thread_id, ReadCause::HandBack);
+            let unreadable = || ControlReadError::read(thread_id, ReadCause::Deferred);
             Ok(unpaired.await.ok_or_else(unreadable)?)
         })
     }

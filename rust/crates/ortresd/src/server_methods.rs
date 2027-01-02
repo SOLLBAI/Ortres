@@ -22,7 +22,7 @@ use crate::cloud::npm_release::{self, NpmRelease};
 use crate::cloud::self_update::{self, ServerSelfUpdate, ServerSelfUpdateInput};
 use crate::desktop_update::desktop_app_update::ServerSelfUpdateError;
 use crate::forge::source_control_core::server_discovery::is_vcs_process_spawn_error::HostServices;
-use crate::methods::{HandBack, hand_back, hand_back_because};
+use crate::methods::{Deferred, hand_back, hand_back_because};
 use crate::node_calls::{NodeCallError, NodeCalls};
 use crate::resource_monitor::host_resources::{self, HostResources, HostResourcesInput};
 use crate::resource_monitor::resource_monitor::methods::RequireScope;
@@ -217,7 +217,7 @@ impl ServerMethods {
             .discovery
             .discover()
             .await
-            .map_err(|_| hand_back_because(HandBack::NodeCall))?;
+            .map_err(|_| hand_back_because(Deferred::NodeCall))?;
         wire(&found)
     }
 
@@ -229,7 +229,7 @@ impl ServerMethods {
         let connected = connected.await;
         connected
             .cloned()
-            .map_err(|_| hand_back_because(HandBack::NodeCall))
+            .map_err(|_| hand_back_because(Deferred::NodeCall))
     }
 
     /// The updater and the update asked of it.
@@ -238,7 +238,7 @@ impl ServerMethods {
         payload: Value,
     ) -> Result<(Arc<ServerSelfUpdate>, ServerSelfUpdateInput), Failure> {
         let input =
-            serde_json::from_value(payload).map_err(|_| hand_back_because(HandBack::Gate))?;
+            serde_json::from_value(payload).map_err(|_| hand_back_because(Deferred::Gate))?;
         Ok((self.self_update().await?, input))
     }
 
@@ -253,7 +253,7 @@ impl ServerMethods {
             NPM_RELEASE => {
                 let spec = payload["spec"]
                     .as_str()
-                    .ok_or_else(|| hand_back_because(HandBack::Gate))?;
+                    .ok_or_else(|| hand_back_because(Deferred::Gate))?;
                 match self.npm_release.get(spec).await {
                     Ok(release) => wire(&release),
                     Err(error) => Err(Failure::Fail(json!({
@@ -271,7 +271,7 @@ impl ServerMethods {
             COMMIT_DESKTOP_UPDATE => {
                 let request_id = payload["requestId"]
                     .as_str()
-                    .ok_or_else(|| hand_back_because(HandBack::Gate))?;
+                    .ok_or_else(|| hand_back_because(Deferred::Gate))?;
                 let self_update = self.self_update().await?;
                 // An install that went well ends this process.
                 match self_update
@@ -281,7 +281,7 @@ impl ServerMethods {
                     Err(error) => Err(failed(error)),
                 }
             }
-            _ => Err(hand_back_because(HandBack::Gate)),
+            _ => Err(hand_back_because(Deferred::Gate)),
         }
     }
 }

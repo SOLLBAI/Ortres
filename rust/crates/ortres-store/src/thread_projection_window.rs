@@ -184,7 +184,7 @@ pub enum ThreadSnapshotWindowRead {
     /// `ProjectionStoreReadError` for this thread id.
     ReadError(String),
     /// A row or a case this port does not cover; let Node read it.
-    HandBack,
+    Deferred,
 }
 
 /// `{ schemaVersion, snapshotSequence, projection }`, the projection encoded.
@@ -411,8 +411,8 @@ fn read_canonical_projection_window(
             TurnItemPayload::Item(item) => item,
             TurnItemPayload::ByValue(item) if window.by_value => item,
             TurnItemPayload::Rejected => return Ok(Canonical::ReadError),
-            TurnItemPayload::ByValue(_) | TurnItemPayload::HandBack => {
-                return Ok(Canonical::HandBack);
+            TurnItemPayload::ByValue(_) | TurnItemPayload::Deferred => {
+                return Ok(Canonical::Deferred);
             }
         };
         let item = match (row.work_last_id, row.work_item_count, row.work_last_ordinal) {
@@ -458,7 +458,7 @@ fn read_canonical_projection_window(
         cohort_of("contextHandoffId"),
     )
     else {
-        return Ok(Canonical::HandBack);
+        return Ok(Canonical::Deferred);
     };
     params.push(("cohort_run_ids", ids_json(&run_ids)));
     params.push(("cohort_item_node_ids", ids_json(&item_node_ids)));
@@ -568,13 +568,13 @@ fn read_canonical_projection_window(
         return Ok(Canonical::ReadError);
     }
     let Some(thread) = thread else {
-        return Ok(Canonical::HandBack);
+        return Ok(Canonical::Deferred);
     };
     if outcome.handed_back {
-        return Ok(Canonical::HandBack);
+        return Ok(Canonical::Deferred);
     }
     let Some(messages) = sort_messages_by_turn_item_order(records.messages, &turn_items) else {
-        return Ok(Canonical::HandBack);
+        return Ok(Canonical::Deferred);
     };
     Ok(Canonical::Found(Box::new(CanonicalProjection {
         thread,
@@ -657,7 +657,7 @@ fn read_projection_window(
         Canonical::Found(projection) => *projection,
         Canonical::NotFound => return Ok(Projected::NotFound(thread_id.into())),
         Canonical::ReadError => return Ok(Projected::ReadError(thread_id.into())),
-        Canonical::HandBack => return Ok(Projected::HandBack),
+        Canonical::Deferred => return Ok(Projected::Deferred),
     };
     let fork = inherited_run_fork(&projection.thread).map(|forked_from| {
         (
@@ -669,7 +669,7 @@ fn read_projection_window(
         None => return Ok(local_only(projection)),
         Some((Some(source_thread_id), Some(source_run_id))) => (source_thread_id, source_run_id),
         // The thread codec only lets a run fork through with both ids.
-        Some(_) => return Ok(Projected::HandBack),
+        Some(_) => return Ok(Projected::Deferred),
     };
     if seen_thread_ids.contains(&source_thread_id) {
         return Ok(local_only(projection));
@@ -689,7 +689,7 @@ fn read_projection_window(
 
     let Some(fork_created_at) = str_field(&projection.thread, "createdAt").map(str::to_owned)
     else {
-        return Ok(Projected::HandBack);
+        return Ok(Projected::Deferred);
     };
     let history_anchor = window.history_anchor.as_ref();
     let anchor_belongs_to_source =
@@ -760,7 +760,7 @@ fn read_projection_window(
         )?;
         if let Some(Some(inherited_row_count)) = counted.first().copied() {
             let Ok(inherited_row_count) = usize::try_from(inherited_row_count) else {
-                return Ok(Projected::HandBack);
+                return Ok(Projected::Deferred);
             };
             let Some(visible) = build_visible_turn_items_after_inherited(
                 &projection,
@@ -768,7 +768,7 @@ fn read_projection_window(
                 &source_run_id,
                 inherited_row_count,
             ) else {
-                return Ok(Projected::HandBack);
+                return Ok(Projected::Deferred);
             };
             return Ok(found(projection, visible));
         }
@@ -784,7 +784,7 @@ fn read_projection_window(
     let Some(visible) =
         build_visible_turn_items(&projection, &source, &source_thread_id, &source_run_id)
     else {
-        return Ok(Projected::HandBack);
+        return Ok(Projected::Deferred);
     };
     Ok(found(projection, visible))
 }
@@ -837,7 +837,7 @@ pub fn get_thread_snapshot_window(
         Projected::Found(read) => *read,
         Projected::NotFound(id) => return Ok(ThreadSnapshotWindowRead::ThreadNotFound(id)),
         Projected::ReadError(id) => return Ok(ThreadSnapshotWindowRead::ReadError(id)),
-        Projected::HandBack => return Ok(ThreadSnapshotWindowRead::HandBack),
+        Projected::Deferred => return Ok(ThreadSnapshotWindowRead::Deferred),
     };
     let ReadProjection {
         mut projection,
@@ -861,8 +861,8 @@ pub fn get_thread_snapshot_window(
             TurnItemPayload::Rejected => {
                 return Ok(ThreadSnapshotWindowRead::ReadError(thread_id.into()));
             }
-            TurnItemPayload::ByValue(_) | TurnItemPayload::HandBack => {
-                return Ok(ThreadSnapshotWindowRead::HandBack);
+            TurnItemPayload::ByValue(_) | TurnItemPayload::Deferred => {
+                return Ok(ThreadSnapshotWindowRead::Deferred);
             }
         }
     }
@@ -879,7 +879,7 @@ pub fn get_thread_snapshot_window(
         let mut items = std::mem::take(&mut projection.turn_items);
         items.extend(pending_cards);
         let Some(sorted) = sort_by_ordinal_then_id(items) else {
-            return Ok(ThreadSnapshotWindowRead::HandBack);
+            return Ok(ThreadSnapshotWindowRead::Deferred);
         };
         projection.turn_items = sorted;
     }
@@ -1778,7 +1778,7 @@ mod tests {
                 "error": "ProjectionStoreReadError",
                 "threadId": thread_id,
             }),
-            ThreadSnapshotWindowRead::HandBack => return "hand back".to_owned(),
+            ThreadSnapshotWindowRead::Deferred => return "hand back".to_owned(),
         };
         serde_json::to_string(&value).unwrap()
     }
@@ -2069,7 +2069,7 @@ mod tests {
             .unwrap();
         assert_eq!(
             get_thread_snapshot_window(&connection, "f2", &rows(5)).unwrap(),
-            ThreadSnapshotWindowRead::HandBack
+            ThreadSnapshotWindowRead::Deferred
         );
         let by_value = SnapshotWindowOptions {
             by_value: true,

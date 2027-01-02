@@ -296,8 +296,8 @@ fn read_real_file(
         return unreadable;
     }
     let truncated = size > READ_FILE_MAX_BYTES;
-    match decode(&bytes, truncated) {
-        Some(contents) => ReadFile::Read {
+    match decode_with_encoding(&bytes, truncated) {
+        Some((contents, _encoding)) => ReadFile::Read {
             content_hash: content_hash(&contents),
             relative_path,
             contents,
@@ -313,23 +313,17 @@ pub fn content_hash(contents: &str) -> String {
     format!("{:x}", Sha256::digest(contents.as_bytes()))
 }
 
-/// `new TextDecoder("utf-8", { fatal: true }).decode(bytes, { stream: truncated })`:
-/// drops a leading BOM, and when streaming drops a character the byte limit split.
-/// `None` is Node's binary-file error, as is any NUL byte.
-fn decode(bytes: &[u8], truncated: bool) -> Option<String> {
-    if bytes.contains(&0) {
-        return None;
-    }
-    let bytes = bytes.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(bytes);
-    match std::str::from_utf8(bytes) {
-        Ok(text) => Some(text.to_string()),
-        Err(error) if truncated && error.error_len().is_none() => {
-            std::str::from_utf8(&bytes[..error.valid_up_to()])
-                .ok()
-                .map(str::to_string)
-        }
-        Err(_) => None,
-    }
+/// Decode as UTF-8 first, then a BOM-marked UTF-16 or a common East Asian encoding. `None` is
+/// Node's binary-file error.
+pub fn decode(bytes: &[u8], truncated: bool) -> Option<String> {
+    decode_with_encoding(bytes, truncated).map(|(text, _)| text)
+}
+
+pub fn decode_with_encoding(
+    bytes: &[u8],
+    truncated: bool,
+) -> Option<(String, crate::legacy_encoding::LegacyEncoding)> {
+    crate::legacy_encoding::decode(bytes, truncated)
 }
 
 #[cfg(test)]
@@ -347,6 +341,43 @@ mod tests {
         assert_eq!(decode(b"ab\xE2\x82", true).as_deref(), Some("ab"));
         assert_eq!(decode(b"ab\xFF\xE2", true), None);
         assert_eq!(decode(b"\xED\xA0\x80", false), None);
+    }
+
+    #[test]
+    fn decodes_utf16_with_a_bom() {
+        assert_eq!(decode(b"\xFF\xFEh\x00i\x00", false).as_deref(), Some("hi"));
+        assert_eq!(decode(b"\xFE\xFF\x00h\x00i", false).as_deref(), Some("hi"));
+        assert_eq!(decode(b"\xFF\xFEh\x00i", false), None);
+        assert_eq!(decode(b"\xFF\xFEh\x00i", true).as_deref(), Some("h"));
+        assert_eq!(
+            decode(b"\xFF\xFE\x3D\xD8\x00\xDE", false).as_deref(),
+            Some("😀")
+        );
+    }
+
+    #[test]
+    fn decodes_gbk_and_cp949_without_confusing_korean_for_chinese() {
+        assert_eq!(
+            decode(&[0xC4, 0xE3, 0xBA, 0xC3], false).as_deref(),
+            Some("你好")
+        );
+        let cp949 = [
+            0xB9, 0xE8, 0xC1, 0xA4, 0xB9, 0xF8, 0xC8, 0xA3, 0x2C, 0xB0, 0xC7, 0xC1, 0xB6, 0x20,
+            0x31, 0xC1, 0xB8, 0x20, 0x4F, 0x50, 0x0A, 0x31, 0x30, 0x32, 0x34, 0x31, 0x30, 0x2C,
+            0x37, 0x35, 0x2E, 0x36, 0x36, 0x34, 0x38, 0x0A,
+        ];
+        assert_eq!(
+            decode(&cp949, false).as_deref(),
+            Some("배정번호,건조 1존 OP\n102410,75.6648\n")
+        );
+        assert_eq!(decode(&cp949[0..8], false).as_deref(), Some("배정번호"));
+    }
+
+    #[test]
+    fn keeps_real_binary_files_binary() {
+        assert_eq!(decode(b"h\xC3(", false), None);
+        assert_eq!(decode(&[0xFF, 0xFE, 0x68], true).as_deref(), Some(""));
+        assert_eq!(decode(&[0xFF], false), None);
     }
 
     #[test]

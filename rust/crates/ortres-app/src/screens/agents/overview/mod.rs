@@ -3,10 +3,10 @@
 
 pub mod session;
 mod strings;
-pub mod usage;
 #[cfg(test)]
 #[allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
 mod tests;
+pub mod usage;
 
 use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button as KitButton, ButtonVariants as _};
@@ -531,13 +531,11 @@ impl Overview {
                                     .truncate()
                                     .child(kit::provider_model(workspace.providers(), member)),
                             )
-                            .children(usage::member_usage(member, |id| workspace.thread(id)).map(
-                                |usage| {
-                                    div()
-                                        .flex_none()
-                                        .child(usage::usage_label(usage))
-                                },
-                            )),
+                            .children(
+                                usage::member_usage(member, |id| workspace.thread(id)).map(
+                                    |usage| div().flex_none().child(usage::usage_label(usage)),
+                                ),
+                            ),
                     ),
             )
             .child(kit::status_pill(

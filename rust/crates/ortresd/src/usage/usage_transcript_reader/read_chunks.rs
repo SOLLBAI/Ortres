@@ -46,7 +46,7 @@ pub enum ReadTranscriptFailure {
     /// TypeScript's `null`; caching it as empty would hide usage until size/mtime changes.
     Unreadable,
     /// Node must read this file.
-    HandBack,
+    Deferred,
 }
 
 /// Match ASCII markers as raw bytes: UTF-8 cannot false-match them mid-sequence, and no line string
@@ -119,7 +119,7 @@ impl<State> LineReader<'_, State> {
         let content = line.strip_suffix(&[CARRIAGE_RETURN]).unwrap_or(line);
         let text = String::from_utf8_lossy(content);
         let records =
-            (self.format.parse_line)(&text, state).ok_or(ReadTranscriptFailure::HandBack)?;
+            (self.format.parse_line)(&text, state).ok_or(ReadTranscriptFailure::Deferred)?;
         out.extend(records);
         Ok(())
     }
@@ -166,7 +166,7 @@ impl<State> LineReader<'_, State> {
                     .map_err(|_| ReadTranscriptFailure::Unreadable)?;
                 let projected = streaming.finish();
                 let records = (self.format.parse_projected)(projected.as_ref(), state)
-                    .ok_or(ReadTranscriptFailure::HandBack)?;
+                    .ok_or(ReadTranscriptFailure::Deferred)?;
                 out.extend(records);
                 Ok(())
             }
@@ -739,7 +739,7 @@ mod tests {
         let transcript = Transcript::new(without_milliseconds);
         assert_eq!(
             read_transcript_records(transcript.path.to_str().unwrap(), &claude(), None, None).await,
-            Err(ReadTranscriptFailure::HandBack)
+            Err(ReadTranscriptFailure::Deferred)
         );
     }
 

@@ -35,8 +35,8 @@ pub fn read_timeline_index() -> ReadIndex {
             VisibleIndexRead::ReadError(id) => {
                 return Err(ControlReadError::read(&id, ReadCause::Rejected));
             }
-            VisibleIndexRead::HandBack => {
-                return Err(ControlReadError::read(thread_id, ReadCause::HandBack));
+            VisibleIndexRead::Deferred => {
+                return Err(ControlReadError::read(thread_id, ReadCause::Deferred));
             }
         };
         let rows = rows.into_iter().map(|row| FindIndexRow {
@@ -60,7 +60,7 @@ pub fn resolve_branch_name(git: String) -> ResolveBranchName {
                     let detail = error["detail"].as_str();
                     Err(detail.unwrap_or("Git failed.").to_owned())
                 }
-                Err(GitFailure::HandBack) => Err("Git could not be started.".to_owned()),
+                Err(GitFailure::Deferred) => Err("Git could not be started.".to_owned()),
             }
         })
     })

@@ -282,6 +282,7 @@ pub(super) async fn resume(core: &Arc<Core>, run_id: &str) -> rusqlite::Result<(
 pub(super) async fn interrupt(core: &Core, run_id: &str) -> rusqlite::Result<()> {
     let memory = memory_of(core, run_id).await?;
     keep(core, &memory, run_id, DONE, "", json!("interrupted")).await?;
+    core.mark_cancelled(run_id);
     let driver = core.runs.with(run_id, |live| live.driver.take());
     if let Some(driver) = driver {
         driver.abort();
@@ -293,6 +294,7 @@ pub(super) async fn interrupt(core: &Core, run_id: &str) -> rusqlite::Result<()>
 pub(super) async fn clear(core: &Core, run_id: &str) -> rusqlite::Result<()> {
     core.journal.clear(run_id).await?;
     lock(&core.runs.live).remove(run_id);
+    lock(&core.cancelled_runs).remove(run_id);
     Ok(())
 }
 

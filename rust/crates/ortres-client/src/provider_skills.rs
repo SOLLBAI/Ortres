@@ -73,6 +73,21 @@ pub fn slash_commands<'a>(catalog: &'a Value, shown_skills: &[&Value]) -> Vec<&'
         .collect()
 }
 
+/// `providerSkillInstructions`: the Markdown body of a local skill file, without its frontmatter.
+/// Missing, truncated or bodyless files cannot be pasted as instructions.
+pub fn provider_skill_instructions(file: &Value) -> Option<String> {
+    if file.get("exists") == Some(&Value::Bool(false)) || is_true(file, "truncated") {
+        return None;
+    }
+    let contents = file
+        .get("contents")
+        .and_then(Value::as_str)
+        .unwrap_or_default();
+    let masked = ortres_shared::markdown_frontmatter::mask_markdown_frontmatter(contents);
+    let body = js_trim(&masked).to_owned();
+    (!body.is_empty()).then_some(body)
+}
+
 pub fn skill_label(skill: &Value) -> String {
     let name = text(skill, "name").unwrap_or_default();
     format_provider_skill_display_name(name, text(skill, "displayName"))
@@ -259,6 +274,24 @@ mod tests {
             .into_iter()
             .map(|skill| text(skill, "path").unwrap_or_default().to_owned())
             .collect()
+    }
+
+    #[test]
+    fn local_skill_instructions_mask_frontmatter_and_skip_missing_or_truncated() {
+        let file = json!({ "exists": true, "truncated": false,
+            "contents": "---\nname: review\n---\n\nReview the change.\n" });
+        assert_eq!(
+            provider_skill_instructions(&file).as_deref(),
+            Some("Review the change.")
+        );
+        assert_eq!(
+            provider_skill_instructions(&json!({ "exists": false, "contents": "Body" })),
+            None
+        );
+        assert_eq!(
+            provider_skill_instructions(&json!({ "truncated": true, "contents": "Body" })),
+            None
+        );
     }
 
     #[test]

@@ -555,29 +555,7 @@ impl Composer {
         Banner::new("question", Tone::Neutral, panel)
     }
 
-    /// What a key-down on the question panel does.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub(super) enum QuestionKey {
-    Pick(usize),
-    Advance,
-}
-
-/// Numbers pick an option and Enter advances. Repeats of a held key do nothing.
-pub(super) fn question_key(event: &KeyDownEvent, count: usize) -> Option<QuestionKey> {
-    if event.is_held {
-        return None;
-    }
-    let digit = event.keystroke.key.parse::<usize>().ok();
-    if !event.keystroke.modifiers.modified()
-        && let Some(option) = digit.and_then(|digit| digit.checked_sub(1))
-        && option < count
-    {
-        return Some(QuestionKey::Pick(option));
-    }
-    (event.keystroke.key == "enter").then_some(QuestionKey::Advance)
-}
-
-/// The agent's words as Markdown, with its line breaks kept.
+    /// The agent's words as Markdown, with its line breaks kept.
     fn prose(&self, id: String, text: &str) -> TextView {
         let options = MarkdownOptions {
             cwd: self.cwd(),
@@ -687,4 +665,26 @@ pub(super) fn question_key(event: &KeyDownEvent, count: usize) -> Option<Questio
             }))
             .into_any_element()
     }
+}
+
+/// What a key-down on the question panel does.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(super) enum QuestionKey {
+    Pick(usize),
+    Advance,
+}
+
+/// Numbers pick an option and Enter advances. Repeats of a held key do nothing.
+pub(super) fn question_key(event: &KeyDownEvent, count: usize) -> Option<QuestionKey> {
+    if event.is_held {
+        return None;
+    }
+    let digit = event.keystroke.key.parse::<usize>().ok();
+    if !event.keystroke.modifiers.modified()
+        && let Some(option) = digit.and_then(|digit| digit.checked_sub(1))
+        && option < count
+    {
+        return Some(QuestionKey::Pick(option));
+    }
+    (event.keystroke.key == "enter").then_some(QuestionKey::Advance)
 }

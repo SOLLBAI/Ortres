@@ -281,7 +281,7 @@ fn says_that_ortresd_signs_nobody_in() {
     setup.want("nobody-signs-in");
     let server = setup.start();
     let reason = failure(&server);
-    assert!(reason.contains("without Node"), "{reason}");
+    assert!(reason.contains("cannot sign this app in"), "{reason}");
     std::thread::sleep(Duration::from_secs(2));
     assert_eq!(setup.records("server").len(), 1);
 }
@@ -473,9 +473,7 @@ mod fake {
         }
         let port = u16::try_from(envelope["port"].as_u64().unwrap()).unwrap();
         let listener = TcpListener::bind(("127.0.0.1", port)).unwrap();
-        say(&format!(
-            "Serving the web app at http://127.0.0.1:{port} without Node."
-        ));
+        say(&format!("Serving the web app at http://127.0.0.1:{port}."));
         if wants(&home, "nobody-signs-in") {
             say("Nobody can sign in here yet, so only the web page itself loads.");
         }

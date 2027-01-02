@@ -28,7 +28,7 @@ fn projection_error(thread_id: &str, cause: ControlReadError) -> OrchestratorErr
 
 /// The search is Node's.
 fn handed_back(thread_id: &str) -> OrchestratorError {
-    let cause = ControlReadError::read(thread_id, ReadCause::HandBack);
+    let cause = ControlReadError::read(thread_id, ReadCause::Deferred);
     projection_error(thread_id, cause)
 }
 

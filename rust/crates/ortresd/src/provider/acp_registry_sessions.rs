@@ -196,7 +196,8 @@ impl AcpRegistrySessions {
       JOIN orchestration_v2_projection_threads AS thread ON thread.thread_id = provider.thread_id
       WHERE provider.driver = ?
         AND provider.provider_instance_id = ?
-        AND json_extract(provider.payload_json, '$.nativeThreadRef.nativeId') = ?
+        AND (CASE WHEN json_valid(provider.payload_json)
+          THEN json_extract(provider.payload_json, '$.nativeThreadRef.nativeId') END) = ?
         AND thread.deleted_at IS NULL
       ORDER BY thread.updated_at DESC
       LIMIT 1

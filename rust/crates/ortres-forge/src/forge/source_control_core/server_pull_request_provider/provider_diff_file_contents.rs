@@ -1,6 +1,6 @@
 #![allow(dead_code, clippy::result_large_err)]
 
-//! Port of `packages/source-control-core/src/server/PullRequestProvider.ts` lines 306â€“710 (X898).
+//! Port of `packages/source-control-core/src/server/PullRequestProvider.ts` lines 306–710 (X898).
 //!
 //! Type declarations and the provider API contract. Effect operations become Rust `Result`
 //! returns; optional provider methods keep their optionality through default trait methods.

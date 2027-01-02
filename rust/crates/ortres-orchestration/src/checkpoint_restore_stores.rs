@@ -4,7 +4,9 @@
 use std::fmt;
 use std::io;
 
-use ortres_store::checkpoint_context::get_checkpoint_context;
+use ortres_store::checkpoint_context::{
+    get_checkpoint_context, get_restore_isolation_paths as read_restore_isolation_paths,
+};
 use ortres_store::control_reads::ControlReadError;
 use ortres_store::control_reads::contexts::get_thread_provider_context;
 use ortres_store::project_store::{ProjectStoreV2Error, get_project};
@@ -15,8 +17,8 @@ use ortres_store::thread_records::{ProjectionRecordField, ProjectionRecordFilter
 use serde_json::Value;
 
 use crate::checkpoint_restore_safety::{
-    CheckpointContext, ProviderSession, ProviderThread, RestoreSafetyStores, ShellSnapshot,
-    Subagent, ThreadRecords, ThreadRecordsFilter, ThreadShell,
+    CheckpointContext, ProviderSession, ProviderThread, RestoreIsolationPaths, RestoreSafetyStores,
+    ShellSnapshot, Subagent, ThreadRecords, ThreadRecordsFilter, ThreadShell,
 };
 use crate::sql_client::SqlClient;
 
@@ -202,6 +204,22 @@ impl RestoreSafetyStores for SqlClient {
             .await
             .map_err(RestoreSafetyStoreError::Project)?;
         Ok(project.map(|project| project.workspace_root))
+    }
+
+    async fn get_restore_isolation_paths(
+        &self,
+    ) -> Result<Option<Vec<RestoreIsolationPaths>>, Self::Error> {
+        let rows = self
+            .read(|connection| read_restore_isolation_paths(connection))
+            .await?;
+        Ok(Some(
+            rows.into_iter()
+                .map(|row| RestoreIsolationPaths {
+                    thread_id: row.thread_id,
+                    paths: row.paths,
+                })
+                .collect(),
+        ))
     }
 }
 

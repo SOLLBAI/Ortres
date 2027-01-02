@@ -290,7 +290,7 @@ async fn takes_only_what_the_contract_takes_unchanged() {
     assert!(!is_local(&notification, &session));
 
     let refused = within(answer(&json!({}), None, ChatGptAuthClient::live()).collect::<Vec<_>>());
-    assert_eq!(refused.await, [Err(hand_back_because(HandBack::Gate))]);
+    assert_eq!(refused.await, [Err(hand_back_because(Deferred::Gate))]);
 }
 
 #[test]

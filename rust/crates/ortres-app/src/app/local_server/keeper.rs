@@ -451,8 +451,7 @@ impl Keeper {
                 }
                 Some(Said::NobodySignsIn) => {
                     return Err(Ended::ForGood(
-                        "This version of the server cannot sign this app in without Node"
-                            .to_owned(),
+                        "This version of the server cannot sign this app in".to_owned(),
                     ));
                 }
                 Some(Said::Migrating) => {
@@ -554,7 +553,7 @@ mod tests {
     #[test]
     fn picks_out_what_the_servers_say() {
         assert!(matches!(
-            understand("Serving the web app at http://127.0.0.1:1 without Node."),
+            understand("Serving the web app at http://127.0.0.1:1."),
             Some(Said::Serving)
         ));
         assert!(matches!(

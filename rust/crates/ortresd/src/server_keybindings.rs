@@ -23,7 +23,7 @@ use crate::keybindings_config::{
 };
 use crate::keybindings_file::{decode_rule, keybindings_state, read_config_text};
 use crate::lenient_json::parse_lenient_json;
-use crate::methods::{HandBack, hand_back_because, require_scope};
+use crate::methods::{Deferred, hand_back_because, require_scope};
 use crate::node_calls::NodeCalls;
 use crate::shared_file_turn::{SharedFiles, StillHeld, take_turn};
 
@@ -118,7 +118,7 @@ async fn answer(
     path: PathBuf,
     payload: &Value,
 ) -> Result<Value, Failure> {
-    let change = Change::read(tag, payload).ok_or_else(|| hand_back_because(HandBack::Gate))?;
+    let change = Change::read(tag, payload).ok_or_else(|| hand_back_because(Deferred::Gate))?;
     if let Some(answer) = node.ask_here(tag, payload) {
         return answer
             .await
@@ -132,7 +132,7 @@ async fn answer(
     tokio::spawn(async move {
         let turn = take_turn(Some(&node), SharedFiles::Keybindings)
             .await
-            .ok_or_else(|| hand_back_because(HandBack::Lease))?;
+            .ok_or_else(|| hand_back_because(Deferred::Lease))?;
         let still_held = turn.still_held();
         let answer = tokio::task::spawn_blocking(move || apply(&change, &path, &still_held)).await;
         turn.release().await;
@@ -143,7 +143,7 @@ async fn answer(
 }
 
 fn unsupported() -> Failure {
-    hand_back_because(HandBack::Unsupported)
+    hand_back_because(Deferred::Unsupported)
 }
 
 fn apply(change: &Change, path: &Path, still_held: &StillHeld) -> Result<Value, Failure> {
@@ -160,10 +160,10 @@ fn apply(change: &Change, path: &Path, still_held: &StillHeld) -> Result<Value, 
     text.push('\n');
     let state = keybindings_state(Some(&text)).ok_or_else(unsupported)?;
     if !still_held() {
-        return Err(hand_back_because(HandBack::Lease));
+        return Err(hand_back_because(Deferred::Lease));
     }
     // Node may run a failed write again: the same change on its own result changes nothing.
-    write_file_string_atomically(path, &text).map_err(|_| hand_back_because(HandBack::Io))?;
+    write_file_string_atomically(path, &text).map_err(|_| hand_back_because(Deferred::Io))?;
     Ok(json!({ "keybindings": state.keybindings_json(), "issues": state.issues }))
 }
 

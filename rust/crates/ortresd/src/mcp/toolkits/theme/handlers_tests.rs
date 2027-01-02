@@ -78,11 +78,11 @@ async fn says_why_it_was_not() {
     }
     let unreadable = Exit::Success(json!({ "outcome": "unreadable" }));
     let outcome = answered(mine(), unreadable).await;
-    assert!(matches!(outcome, ToolOutcome::ToNode));
+    assert!(matches!(outcome, ToolOutcome::DeferredTool));
 
     let unconnected = NodeCalls::default();
     let outcome = apply(&unconnected, mine()).await;
-    assert!(matches!(outcome, ToolOutcome::ToNode));
+    assert!(matches!(outcome, ToolOutcome::DeferredTool));
     let nothing = failure(apply(&unconnected, json!({})).await);
     assert_eq!(
         nothing.1,

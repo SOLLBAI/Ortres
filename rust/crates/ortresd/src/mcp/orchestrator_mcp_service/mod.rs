@@ -82,7 +82,7 @@ pub enum OrchestratorMcpError {
     /// What `Effect.orDie` or a throw ends with. For the log, not for the agent.
     Defect(String),
     /// Only Node can answer this call. Returned only before the first write.
-    ToNode,
+    DeferredTool,
 }
 
 impl From<OrchestratorMcpFailure> for OrchestratorMcpError {

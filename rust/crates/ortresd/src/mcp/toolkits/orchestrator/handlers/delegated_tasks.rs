@@ -27,7 +27,7 @@ fn outcome(tool: &str, answer: Result<Value, OrchestratorMcpError>) -> ToolOutco
     match answer {
         Ok(result) => ToolOutcome::Success(result),
         Err(OrchestratorMcpError::Failure(failure)) => failure.into(),
-        Err(OrchestratorMcpError::ToNode) => ToolOutcome::ToNode,
+        Err(OrchestratorMcpError::DeferredTool) => ToolOutcome::DeferredTool,
         Err(OrchestratorMcpError::Defect(error)) => {
             tracing::error!(tool, %error, "an MCP tool call failed");
             ToolOutcome::Defect
@@ -57,7 +57,7 @@ async fn delegate_task(call: ToolCall) -> ToolOutcome {
     ];
     let input = DelegateTaskInput::decode(&call.arguments).filter(|_| call.takes_only(&declared));
     let (Some(input), Some((service, running))) = (input, service(&call)) else {
-        return ToolOutcome::ToNode;
+        return ToolOutcome::DeferredTool;
     };
     let answer = async {
         service.acts_as_caller(&call.scope).await?;
@@ -71,7 +71,7 @@ async fn task_status(call: ToolCall) -> ToolOutcome {
     let task_id = task_id.map(js_trim).filter(|id| !id.is_empty());
     let task_id = task_id.filter(|_| call.takes_only(&["taskId"]));
     let (Some(task_id), Some((service, _))) = (task_id, service(&call)) else {
-        return ToolOutcome::ToNode;
+        return ToolOutcome::DeferredTool;
     };
     let answer = async {
         service.acts_as_caller(&call.scope).await?;
@@ -84,7 +84,7 @@ async fn task_cancel(call: ToolCall) -> ToolOutcome {
     let declared = ["taskId", "reason", "clientRequestId"];
     let input = TaskCancelInput::decode(&call.arguments).filter(|_| call.takes_only(&declared));
     let (Some(input), Some((service, _))) = (input, service(&call)) else {
-        return ToolOutcome::ToNode;
+        return ToolOutcome::DeferredTool;
     };
     let answer = async {
         service.acts_as_caller(&call.scope).await?;

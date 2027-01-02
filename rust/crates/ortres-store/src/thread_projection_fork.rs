@@ -307,7 +307,7 @@ mod tests {
                 "error": "ProjectionStoreReadError",
                 "threadId": thread_id,
             }),
-            ThreadProjectionRead::HandBack => return "hand back".to_owned(),
+            ThreadProjectionRead::Deferred => return "hand back".to_owned(),
         };
         serde_json::to_string(&value).unwrap()
     }
@@ -374,7 +374,7 @@ mod tests {
             .unwrap();
         assert_eq!(
             read_thread_projection(&connection, "f2").unwrap(),
-            ThreadProjectionRead::HandBack
+            ThreadProjectionRead::Deferred
         );
     }
 

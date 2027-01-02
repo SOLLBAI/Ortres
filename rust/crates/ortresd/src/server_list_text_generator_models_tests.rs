@@ -329,7 +329,7 @@ async fn refuses_what_it_cannot_follow() {
             "apiKey": api_key,
         } })
     };
-    let handed_back = |answer: Result<Value, Failure>, reason: HandBack| {
+    let handed_back = |answer: Result<Value, Failure>, reason: Deferred| {
         assert_eq!(answer, Err(hand_back_because(reason)));
     };
     let home = Home::new(NOTHING_SAVED);
@@ -337,7 +337,7 @@ async fn refuses_what_it_cannot_follow() {
     let managed = home.service(true);
     handed_back(
         managed.handle(&draft("golden-key")).await,
-        HandBack::Unsupported,
+        Deferred::Unsupported,
     );
     let service = home.service(false);
 
@@ -345,7 +345,7 @@ async fn refuses_what_it_cannot_follow() {
     home.write("{}");
     handed_back(
         service.handle(&draft("golden-key")).await,
-        HandBack::Unsupported,
+        Deferred::Unsupported,
     );
     assert_eq!(seen.lock().expect("log").len(), 0);
 
@@ -353,10 +353,10 @@ async fn refuses_what_it_cannot_follow() {
     home.write(NOTHING_SAVED);
     let mut accented = draft("golden-key");
     accented["config"]["baseUrl"] = json!(format!("http://{address}/accented"));
-    handed_back(service.handle(&accented).await, HandBack::Locale);
+    handed_back(service.handle(&accented).await, Deferred::Locale);
     // Node sends the paid test, so it must not have gone out from here as well.
     accented["test"] = json!(true);
     seen.lock().expect("log").clear();
-    handed_back(service.handle(&accented).await, HandBack::Locale);
+    handed_back(service.handle(&accented).await, Deferred::Locale);
     assert_eq!(*seen.lock().expect("log"), ["GET /accented/models node"]);
 }

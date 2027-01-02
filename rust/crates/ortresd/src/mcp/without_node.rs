@@ -1,5 +1,5 @@
 //! What `/mcp` says of a call that no tool here took, on a server without Node. Nothing is written
-//! by then ([`ToolOutcome::ToNode`]), so such a call can also run once more with its arguments as
+//! by then ([`ToolOutcome::DeferredTool`]), so such a call can also run once more with its arguments as
 //! Node decodes them.
 
 use axum::http::StatusCode;

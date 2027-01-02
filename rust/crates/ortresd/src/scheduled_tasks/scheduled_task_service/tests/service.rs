@@ -535,7 +535,7 @@ async fn treats_a_next_run_at_corrupted_before_the_dispatch_re_read_as_not_due_i
         .await;
     let ran = service
         .inner
-        .run_task(listed, Trigger::Scheduled, None)
+        .run_task(listed, Trigger::Scheduled, None, None)
         .await
         .unwrap();
     assert_eq!(ran.thread_id, None);

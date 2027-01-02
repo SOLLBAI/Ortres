@@ -994,7 +994,10 @@ async fn arguments_node_would_refuse_go_to_node() {
     ] {
         let arguments = params.as_object().expect("params").clone();
         let outcome = run(&harness, &scope(THREAD_ID), tool, arguments).await;
-        assert!(matches!(outcome, ToolOutcome::ToNode), "{tool} {params}");
+        assert!(
+            matches!(outcome, ToolOutcome::DeferredTool),
+            "{tool} {params}"
+        );
     }
 }
 

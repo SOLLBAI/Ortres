@@ -263,9 +263,11 @@ fn the_maximize_shortcut_opens_a_closed_panel_full_size_and_restores_its_width(
     let width = opened.panel.read_with(cx, |panel, _| panel.tabs.width);
     assert!(!opened.panel.read_with(cx, |panel, _| panel.is_open()));
     opened.press(shortcut, cx);
-    assert!(opened.panel.read_with(cx, |panel, _| {
-        panel.is_open() && panel.tabs.maximized
-    }));
+    assert!(
+        opened
+            .panel
+            .read_with(cx, |panel, _| { panel.is_open() && panel.tabs.maximized })
+    );
     opened.press(shortcut, cx);
     assert!(opened.panel.read_with(cx, |panel, _| {
         panel.is_open() && !panel.tabs.maximized && panel.tabs.width == width
@@ -393,9 +395,21 @@ fn selecting_diff_rows_copies_code_without_markers(cx: &mut TestAppContext) {
     let from = first.center();
     let to = last.center();
     let mut at = gpui_kit::VisualTestContext::from_window(window.into(), cx);
-    at.simulate_mouse_down(from, gpui_kit::MouseButton::Left, gpui_kit::Modifiers::default());
-    at.simulate_mouse_move(to, gpui_kit::MouseButton::Left, gpui_kit::Modifiers::default());
-    at.simulate_mouse_up(to, gpui_kit::MouseButton::Left, gpui_kit::Modifiers::default());
+    at.simulate_mouse_down(
+        from,
+        gpui_kit::MouseButton::Left,
+        gpui_kit::Modifiers::default(),
+    );
+    at.simulate_mouse_move(
+        to,
+        gpui_kit::MouseButton::Left,
+        gpui_kit::Modifiers::default(),
+    );
+    at.simulate_mouse_up(
+        to,
+        gpui_kit::MouseButton::Left,
+        gpui_kit::Modifiers::default(),
+    );
     draw(cx);
     let copy = if cfg!(target_os = "macos") {
         "cmd-c"
@@ -415,9 +429,8 @@ fn selecting_diff_rows_keeps_them_after_scrolling_away(cx: &mut TestAppContext) 
         apply_to_gpui_kit(&Theme::light(), cx);
     });
     let added: String = (0..200).map(|line| format!("+line {line}\n")).collect();
-    let patch = format!(
-        "diff --git a/a.rs b/a.rs\n--- a/a.rs\n+++ b/a.rs\n@@ -0,0 +1,200 @@\n{added}"
-    );
+    let patch =
+        format!("diff --git a/a.rs b/a.rs\n--- a/a.rs\n+++ b/a.rs\n@@ -0,0 +1,200 @@\n{added}");
     let document = Arc::new(diff::patch::Document::read(vec![
         diff::patch::tests::section(&patch),
     ]));
@@ -446,9 +459,21 @@ fn selecting_diff_rows_keeps_them_after_scrolling_away(cx: &mut TestAppContext) 
     let from = first.center();
     let to = last.center();
     let mut at = gpui_kit::VisualTestContext::from_window(window.into(), cx);
-    at.simulate_mouse_down(from, gpui_kit::MouseButton::Left, gpui_kit::Modifiers::default());
-    at.simulate_mouse_move(to, gpui_kit::MouseButton::Left, gpui_kit::Modifiers::default());
-    at.simulate_mouse_up(to, gpui_kit::MouseButton::Left, gpui_kit::Modifiers::default());
+    at.simulate_mouse_down(
+        from,
+        gpui_kit::MouseButton::Left,
+        gpui_kit::Modifiers::default(),
+    );
+    at.simulate_mouse_move(
+        to,
+        gpui_kit::MouseButton::Left,
+        gpui_kit::Modifiers::default(),
+    );
+    at.simulate_mouse_up(
+        to,
+        gpui_kit::MouseButton::Left,
+        gpui_kit::Modifiers::default(),
+    );
     view.update(cx, |view, cx| view.scroll_to_row(150, cx));
     draw(cx);
     assert!(
@@ -463,10 +488,7 @@ fn selecting_diff_rows_keeps_them_after_scrolling_away(cx: &mut TestAppContext) 
     cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string(String::new()));
     cx.simulate_keystrokes(window.into(), copy);
     let selected = cx.read_from_clipboard().and_then(|item| item.text());
-    assert_eq!(
-        selected.as_deref(),
-        Some("line 0\nline 1\nline 2")
-    );
+    assert_eq!(selected.as_deref(), Some("line 0\nline 1\nline 2"));
 }
 
 #[gpui_kit::test]

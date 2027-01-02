@@ -307,6 +307,7 @@ fn summary(pr: &AzureDevOpsPullRequest) -> ProviderChangeRequestSummary {
         stack: None,
         head_sha: None,
         auto_merge_enabled: None,
+        merge_queue: None,
         auto_merge_method: None,
     }
 }
@@ -853,6 +854,7 @@ impl AzureDevOpsPullRequestProvider {
             base_comparison: None,
             behind_by: None,
             auto_merge_enabled: Some(pr.auto_merge_enabled),
+            merge_queue: None,
             auto_merge_method: pr.auto_merge_method.clone(),
             unresolved_threads_block_merge: None,
             workflow_approvals_required: None,
@@ -1142,6 +1144,7 @@ impl AzureDevOpsPullRequestProvider {
             .map_err(fail("runAction"))?;
         Ok(left.map(|pr| ProviderChangeRequestSummary {
             auto_merge_enabled: Some(pr.auto_merge_enabled),
+            merge_queue: None,
             auto_merge_method: pr.auto_merge_method.clone(),
             ..summary(&pr)
         }))

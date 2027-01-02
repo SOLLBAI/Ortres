@@ -37,7 +37,10 @@ fn report_from(value: &Value) -> Option<Usage> {
     let used = value.get("usedTokens")?.as_f64()?;
     Some(Usage {
         used_tokens: used.max(0.),
-        max_tokens: value.get("maxTokens").and_then(Value::as_f64).filter(|max| *max > 0.),
+        max_tokens: value
+            .get("maxTokens")
+            .and_then(Value::as_f64)
+            .filter(|max| *max > 0.),
     })
 }
 
@@ -68,8 +71,8 @@ pub fn thread_usage(thread: &Value) -> Option<Usage> {
             })
             .collect();
         let active = field_str(thread, "activeProviderThreadId");
-        if let Some((_, _, usage)) = active
-            .and_then(|active| reports.iter().find(|(id, _, _)| *id == Some(active)))
+        if let Some((_, _, usage)) =
+            active.and_then(|active| reports.iter().find(|(id, _, _)| *id == Some(active)))
         {
             return Some(*usage);
         }
@@ -152,10 +155,7 @@ pub fn usage_label(usage: Usage) -> String {
     match usage.percent() {
         Some(percent) => {
             let max = usage.max_tokens.unwrap_or_default();
-            format!(
-                "{short} / {} ({percent:.0}%)",
-                context_tokens(max)
-            )
+            format!("{short} / {} ({percent:.0}%)", context_tokens(max))
         }
         None => short,
     }

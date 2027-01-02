@@ -178,8 +178,8 @@ async fn leaves_a_newer_database_to_node() {
         .await;
     assert_eq!(
         refused,
-        Err(Failure::Die(
-            json!({ "_tag": "OrtresdDefer", "reason": "db" })
+        Err(Failure::Fail(
+            json!({ "_tag": "ServerOperationUnsupportedError", "reason": "db" })
         ))
     );
     assert!(host.get().is_none());
@@ -400,7 +400,7 @@ async fn does_nothing_and_hands_requests_back_before_it_is_activated() {
     };
     assert_eq!(
         exit,
-        Exit::die(json!({ "_tag": "OrtresdDefer", "reason": "db" }))
+        Exit::fail(json!({ "_tag": "ServerOperationUnsupportedError", "reason": "db" }))
     );
 }
 

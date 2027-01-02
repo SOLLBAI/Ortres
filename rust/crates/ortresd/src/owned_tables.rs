@@ -5,11 +5,11 @@
 //!
 //! Who owns the tables is decided once per run, by whether the database opens at the migration
 //! this build knows. A newer build's database does not, and then Node keeps them for good: a
-//! request is answered with `OrtresdDefer`, and Node runs it on its own connection. Before that
+//! request is answered with `ServerOperationUnsupportedError`, and Node runs it on its own connection. Before that
 //! decision a client's request is only handed back, since Node may still be migrating. Node asks
 //! only after its migrations, so its first request decides.
 
-use crate::methods::{HandBack, hand_back_because};
+use crate::methods::{Deferred, hand_back_because};
 use ortres_db::{Database, OpenError, WritableDatabase};
 use ortres_orchestration::sql_client::SqlClient;
 use ortres_protocol::Failure;
@@ -90,7 +90,7 @@ pub fn now_iso() -> String {
 }
 
 fn defer() -> Failure {
-    hand_back_because(HandBack::Db)
+    hand_back_because(Deferred::Db)
 }
 
 fn defect(message: &str) -> Failure {
@@ -163,7 +163,7 @@ impl OwnedTables {
     }
 
     /// Connections of its own for a service that writes tables of this process, asked for by
-    /// Node. Fails with `OrtresdDefer` when the database is Node's to write.
+    /// Node. Fails with `ServerOperationUnsupportedError` when the database is Node's to write.
     pub async fn connect(&self) -> Result<SqlClient, Failure> {
         self.ensure_owned(Caller::Node).await?;
         let location = self.location(Caller::Node).await?;
@@ -178,7 +178,7 @@ impl OwnedTables {
         .map_err(|join| defect(&join.to_string()))?
     }
 
-    /// Fails with `OrtresdDefer` unless these tables are ortresd's.
+    /// Fails with `ServerOperationUnsupportedError` unless these tables are ortresd's.
     pub async fn ensure_owned(&self, caller: Caller) -> Result<(), Failure> {
         self.with_owner(caller, |_| Ok(())).await
     }
@@ -419,7 +419,7 @@ mod tests {
     use serde_json::json;
 
     fn deferred() -> Failure {
-        Failure::Die(json!({ "_tag": "OrtresdDefer", "reason": "db" }))
+        Failure::Fail(json!({ "_tag": "ServerOperationUnsupportedError", "reason": "db" }))
     }
 
     fn sql(error: rusqlite::Error) -> Failure {

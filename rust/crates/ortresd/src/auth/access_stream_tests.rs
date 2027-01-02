@@ -241,10 +241,10 @@ async fn hands_the_request_to_node_when_node_does_not_follow() {
     let fixture = fixture();
     let feed = futures::stream::pending().boxed();
     let mut stream = subscribe(access(&fixture, feed, Duration::ZERO));
-    let Some(Err(Failure::Die(defect))) = stream.next().await else {
-        panic!("expected a hand back");
+    let Some(Err(Failure::Fail(error))) = stream.next().await else {
+        panic!("expected a typed error");
     };
-    assert_eq!(defect["_tag"], "OrtresdDefer");
+    assert_eq!(error["_tag"], "ServerOperationUnsupportedError");
     assert!(stream.next().await.is_none());
 }
 

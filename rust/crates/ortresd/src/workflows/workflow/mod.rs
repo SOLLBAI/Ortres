@@ -271,6 +271,12 @@ pub struct RunContext {
     pub in_flight: InFlight,
     /// Have the engine see the agent turn behind the open wait of this name through, and wake it.
     pub watch_turn: Arc<dyn Fn(String) -> BoxFuture<'static, Result<(), Cause>> + Send + Sync>,
+    /// Take a slot in a named pool of this workflow; dropping the ticket frees it.
+    pub pool: Arc<
+        dyn Fn(String) -> BoxFuture<'static, Result<super::step_services::PoolTicket, Cause>>
+            + Send
+            + Sync,
+    >,
     pub instance: Arc<dyn WorkflowInstance>,
     pub clock: Clock,
     /// Waits between the tries of a step.
@@ -405,17 +411,28 @@ const DEFAULT_RETRY: StepRetry = StepRetry {
 
 /// Refuses an option `step` or `step.try` does not take, in the options as the file wrote them.
 pub fn check_step_options(what: &str, options: &Value) -> Result<(), String> {
-    check_options(what, Some(options), &["returns", "retry"])?;
+    check_options(what, Some(options), &["returns", "retry", "pool"])?;
     check_options(
         &format!("{what}'s retry"),
         options.get("retry"),
         &["times", "schedule"],
-    )
+    )?;
+    if let Some(pool) = options.get("pool") {
+        let valid = pool.as_str().is_some_and(|pool| !pool.trim().is_empty());
+        if !valid {
+            return Err(format!(
+                "{what}'s pool is the name of a pool the workflow declares, as in pool: \"browser\"."
+            ));
+        }
+    }
+    Ok(())
 }
 
 pub struct StepOptions<A> {
     pub returns: Codec<A>,
     pub retry: Option<StepRetry>,
+    /// The workflow pool this step takes a slot from while it runs.
+    pub pool: Option<String>,
 }
 
 /// What a step does, called once per try.
@@ -482,6 +499,7 @@ pub async fn step_try<A: Send + 'static>(
     let options = StepOptions {
         returns: attempt_of(options.returns),
         retry: options.retry,
+        pool: options.pool,
     };
     let settle = |tried: Result<A, Cause>| {
         Ok(match tried {
@@ -502,10 +520,18 @@ async fn step_as<A: Send + 'static, X: Send + 'static>(
     code: StepCode<X>,
     settle: impl FnOnce(Result<X, Cause>) -> Result<A, Cause> + Send + 'static,
 ) -> Result<A, Cause> {
-    let StepOptions { returns, retry } = options;
+    let StepOptions {
+        returns,
+        retry,
+        pool,
+    } = options;
     let execute = {
         let (run, name, returns) = (run.clone(), name.to_owned(), returns.clone());
         async move {
+            let _slot = match &pool {
+                Some(pool) => Some((run.pool)(pool.clone()).await?),
+                None => None,
+            };
             let retry = retry.unwrap_or(DEFAULT_RETRY);
             let value = settle(tries(&run, &name, &retry, &code).await)?;
             // A value that does not encode fails the step, so it is never marked done first.

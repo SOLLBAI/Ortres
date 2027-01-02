@@ -4,7 +4,9 @@
 //! thread row is missing; any SQLite error or row Node would reject or trim is
 //! `None`, for Node to answer.
 
-use crate::control_reads::{ControlReadError, ReadCause, in_read_transaction};
+use std::collections::BTreeMap;
+
+use crate::control_reads::{ControlReadError, ReadCause, control_read_error, in_read_transaction};
 use crate::payload_scalars::is_untrimmed;
 use rusqlite::types::ValueRef;
 use rusqlite::{Connection, Row};
@@ -97,9 +99,68 @@ pub fn get_checkpoint_context(
         |connection| match read_checkpoint_context(connection, thread_id) {
             Some(Some(context)) => Ok(context),
             Some(None) => Err(ControlReadError::thread_not_found(thread_id)),
-            None => Err(ControlReadError::read(thread_id, ReadCause::HandBack)),
+            None => Err(ControlReadError::read(thread_id, ReadCause::Deferred)),
         },
     )
+}
+
+/// Paths one thread can write in, for narrowing the restore isolation check before loading any
+/// thread one by one.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct RestoreIsolationPaths {
+    pub thread_id: String,
+    pub paths: Vec<String>,
+}
+
+/// `getRestoreIsolationPaths` over the database: worktree paths, checkpoint scope folders and the
+/// folders of non-stopped, non-shared provider sessions, in one read transaction.
+pub fn get_restore_isolation_paths(
+    connection: &Connection,
+) -> Result<Vec<RestoreIsolationPaths>, ControlReadError> {
+    const READ: &str = "restore-isolation-paths";
+    in_read_transaction(connection, READ, |connection| {
+        let mut statement = connection
+            .prepare(
+                "SELECT thread_id, path FROM (
+                   SELECT thread_id,
+                     CASE WHEN json_valid(payload_json)
+                       THEN json_extract(payload_json, '$.worktreePath') END AS path
+                   FROM orchestration_v2_projection_threads
+                   WHERE deleted_at IS NULL AND json_valid(payload_json)
+                   UNION ALL
+                   SELECT thread_id,
+                     CASE WHEN json_valid(payload_json)
+                       THEN json_extract(payload_json, '$.cwd') END AS path
+                   FROM orchestration_v2_projection_checkpoint_scopes
+                   WHERE json_valid(payload_json)
+                   UNION ALL
+                   SELECT binding.thread_id AS thread_id,
+                     CASE WHEN json_valid(session.payload_json)
+                       THEN json_extract(session.payload_json, '$.cwd') END AS path
+                   FROM orchestration_v2_projection_provider_sessions AS session
+                   JOIN orchestration_v2_projection_provider_session_bindings AS binding
+                     ON binding.provider_session_id = session.provider_session_id
+                   WHERE session.status != 'stopped'
+                     AND json_valid(session.payload_json)
+                     AND (CASE WHEN json_valid(session.payload_json)
+                       THEN json_extract(session.payload_json, '$.capabilities.sessions.supportsMultipleProviderThreadsPerSession') END) IS NOT 1
+                 )
+                 WHERE path IS NOT NULL AND path != ''
+                 ORDER BY thread_id",
+            )
+            .map_err(control_read_error(READ))?;
+        let mut rows = statement.query([]).map_err(control_read_error(READ))?;
+        let mut grouped: BTreeMap<String, Vec<String>> = BTreeMap::new();
+        while let Some(row) = rows.next().map_err(control_read_error(READ))? {
+            let thread_id: String = row.get(0).map_err(control_read_error(READ))?;
+            let path: String = row.get(1).map_err(control_read_error(READ))?;
+            grouped.entry(thread_id).or_default().push(path);
+        }
+        Ok(grouped
+            .into_iter()
+            .map(|(thread_id, paths)| RestoreIsolationPaths { thread_id, paths })
+            .collect())
+    })
 }
 
 fn read_runs(connection: &Connection, thread_id: &str) -> Option<Vec<ContextRun>> {
@@ -439,7 +500,7 @@ INSERT INTO orchestration_v2_projection_checkpoints VALUES ('c4','t1','s-repo','
             .unwrap();
         assert!(matches!(
             get_checkpoint_context(&connection, "t1"),
-            Err(ControlReadError::Read(error)) if matches!(error.cause, ReadCause::HandBack)
+            Err(ControlReadError::Read(error)) if matches!(error.cause, ReadCause::Deferred)
         ));
     }
 

@@ -132,7 +132,7 @@ fn candidate(row: CandidateRow) -> Result<Option<Value>, ProjectionStoreSetupErr
     let thread = decode_thread(row.payload_json)?;
     let item = match decode_turn_item_payload(&readable(row.failure_payload_json)) {
         TurnItemPayload::Item(item) | TurnItemPayload::ByValue(item) => item,
-        TurnItemPayload::Rejected | TurnItemPayload::HandBack => return Err(rejected()),
+        TurnItemPayload::Rejected | TurnItemPayload::Deferred => return Err(rejected()),
     };
     let failure = match &item["failure"] {
         Value::Null => None,

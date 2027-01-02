@@ -154,7 +154,7 @@ fn detail(result: Result<Value, Failure>) -> String {
 }
 
 fn hands_back(result: &Result<Value, Failure>) -> bool {
-    matches!(result, Err(Failure::Die(defect)) if defect["_tag"] == "OrtresdDefer")
+    matches!(result, Err(Failure::Fail(error)) if error["_tag"] == "ServerOperationUnsupportedError")
 }
 
 #[tokio::test]

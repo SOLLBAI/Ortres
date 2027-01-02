@@ -455,7 +455,7 @@ fn masked(value: Value) -> Value {
 }
 
 fn deferred(failure: &Failure) -> bool {
-    matches!(failure, Failure::Die(defect) if defect["_tag"] == "OrtresdDefer")
+    matches!(failure, Failure::Fail(error) if error["_tag"] == "ServerOperationUnsupportedError")
 }
 
 #[tokio::test(start_paused = true)]

@@ -69,3 +69,5 @@ pub const MESSAGE: &str = "Message {name}";
 pub const CHANGE_PROJECT: &str = "Change project";
 pub const SEND: &str = "Send";
 pub const NOT_STARTED: &str = "Could not start the session";
+
+pub const OPEN_PARENT: &str = "Open parent";

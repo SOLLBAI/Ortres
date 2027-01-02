@@ -130,7 +130,7 @@ impl EventPump {
                 return noted.await.map_err(|cause| self.event_stream_error(cause));
             }
             ProviderAdapterV2Event::PromptSuggestionUpdated(suggestion) => {
-                manager.prompt_suggestions.update(suggestion);
+                manager.record_prompt_suggestion(suggestion).await;
                 return Ok(());
             }
             _ => {}

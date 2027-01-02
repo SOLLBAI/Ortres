@@ -126,14 +126,14 @@ async fn writes_only_while_it_holds_nodes_lock() {
         &payload,
     )
     .await;
-    assert_eq!(refused, Err(hand_back_because(HandBack::Lease)));
+    assert_eq!(refused, Err(hand_back_because(Deferred::Lease)));
     assert_eq!(files.read(), saved);
 
     let change = Change::read(REMOVE_KEYBINDING, &payload).unwrap();
     let lapsed: StillHeld = Arc::new(|| false);
     assert_eq!(
         apply(&change, &files.path(), &lapsed),
-        Err(hand_back_because(HandBack::Lease))
+        Err(hand_back_because(Deferred::Lease))
     );
     assert_eq!(files.read(), saved);
 }

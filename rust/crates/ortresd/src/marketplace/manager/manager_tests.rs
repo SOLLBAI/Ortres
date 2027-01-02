@@ -184,7 +184,7 @@ fn installation(snapshot: &Value, item_id: &str) -> Value {
 fn detail<T: std::fmt::Debug>(outcome: Outcome<T>) -> String {
     match outcome.unwrap_err() {
         MarketplaceFailure::Error { detail } => detail,
-        MarketplaceFailure::HandBack(reason) => panic!("handed back: {reason:?}"),
+        MarketplaceFailure::Deferred(reason) => panic!("handed back: {reason:?}"),
     }
 }
 
@@ -483,7 +483,7 @@ async fn refuses_to_overwrite_a_state_file_it_cannot_parse() {
     setup.write("marketplace-state.json", corrupt);
     assert_eq!(
         setup.install("mcp:memory", &[]).await,
-        Err(MarketplaceFailure::HandBack(HandBack::Io))
+        Err(MarketplaceFailure::Deferred(Deferred::Io))
     );
     assert_eq!(setup.read("marketplace-state.json"), corrupt);
     assert!(!setup.library("mcp.json").exists());
@@ -497,7 +497,7 @@ async fn refuses_to_overwrite_an_mcp_json_it_cannot_parse() {
     setup.write("mcp.json", corrupt);
     assert_eq!(
         setup.install("mcp:memory", &[]).await,
-        Err(MarketplaceFailure::HandBack(HandBack::Io))
+        Err(MarketplaceFailure::Deferred(Deferred::Io))
     );
     assert_eq!(setup.read("mcp.json"), corrupt);
 }
@@ -513,7 +513,7 @@ async fn leaves_files_javascript_would_rewrite_differently_to_node() {
         setup.write("mcp.json", config);
         assert_eq!(
             setup.install("mcp:memory", &[]).await,
-            Err(MarketplaceFailure::HandBack(HandBack::Unsupported)),
+            Err(MarketplaceFailure::Deferred(Deferred::Unsupported)),
             "{config}"
         );
         assert_eq!(setup.read("mcp.json"), config);
@@ -929,7 +929,7 @@ async fn hands_back_without_a_catalog() {
         fetch_stats: Arc::new(|| Box::pin(async { None })),
         node: None,
     });
-    let handed_back = Err(MarketplaceFailure::HandBack(HandBack::Unsupported));
+    let handed_back = Err(MarketplaceFailure::Deferred(Deferred::Unsupported));
     assert_eq!(setup.install("mcp:memory", &[]).await, handed_back);
     let first = setup.marketplace.stream_changes().next().await;
     assert_eq!(first, Some(handed_back));
@@ -1011,7 +1011,7 @@ async fn nothing_is_handed_back_once_the_library_was_written() {
     let unreadable = |library: &Library| library.read_state().map(|_| ());
     setup.write("marketplace-state.json", "{ not valid json");
     let first = setup.marketplace.with_library_write(&mut turn, unreadable);
-    let handed_back = Err(MarketplaceFailure::HandBack(HandBack::Io));
+    let handed_back = Err(MarketplaceFailure::Deferred(Deferred::Io));
     assert_eq!(first.await, handed_back);
     let write = |_: &Library| Ok(());
     (setup.marketplace.with_library_write(&mut turn, write).await).unwrap();
@@ -1024,7 +1024,7 @@ async fn hands_back_with_the_library_untouched_when_node_keeps_its_lock() {
     let node = FakeNode::new();
     node.refuse(true);
     let setup = Setup::beside(Some(Arc::clone(&node.calls)), catalog());
-    let refused = Err(MarketplaceFailure::HandBack(HandBack::Lease));
+    let refused = Err(MarketplaceFailure::Deferred(Deferred::Lease));
     assert_eq!(setup.install("mcp:memory", &[]).await, refused);
     assert!(!setup.library("mcp.json").exists());
     assert!(!setup.library("marketplace-state.json").exists());

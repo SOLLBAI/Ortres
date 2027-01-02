@@ -102,6 +102,7 @@ fn flow(name: &str, version: i64, says: Option<String>) -> Option<Flow> {
         payload: ANY_JSON.clone(),
         returns: ANY_JSON.clone(),
         resume_after: Some(Vec::new()),
+        pools: None,
         triggers: Vec::new(),
         asks: None,
         on_end: None,

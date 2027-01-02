@@ -4,19 +4,18 @@ use std::collections::HashSet;
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::sync::{LazyLock, Mutex, PoisonError};
 
+use gpui_kit::base::Theme;
 use gpui_kit::base::markdown_ast::Node as MdastNode;
 use gpui_kit::base::text::{
     MarkdownExtensions, MarkdownNode, MarkdownParseContext, MarkdownPlugin, TextView,
 };
-use gpui_kit::base::Theme;
 use gpui_kit::component::IconName;
 use gpui_kit::*;
 
 use super::code_block::{code_block_copy_payload, code_block_heading};
 use crate::ui::{Button, ButtonSize, ButtonVariant};
 
-static PREVIEWING: LazyLock<Mutex<HashSet<String>>> =
-    LazyLock::new(|| Mutex::new(HashSet::new()));
+static PREVIEWING: LazyLock<Mutex<HashSet<String>>> = LazyLock::new(|| Mutex::new(HashSet::new()));
 
 #[derive(Clone)]
 struct PreviewCode {
@@ -78,11 +77,7 @@ impl MarkdownPlugin for MarkdownPreviewPlugin {
         "ortres-markdown-preview"
     }
 
-    fn parse(
-        &self,
-        node: &MdastNode,
-        _cx: &MarkdownParseContext<'_>,
-    ) -> Option<MarkdownNode> {
+    fn parse(&self, node: &MdastNode, _cx: &MarkdownParseContext<'_>) -> Option<MarkdownNode> {
         let MdastNode::Code(code) = node else {
             return None;
         };

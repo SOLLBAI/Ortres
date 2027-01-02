@@ -568,10 +568,22 @@ mod tests {
 
     #[test]
     fn steps_by_platform_g_and_shift_g_only_while_find_is_open() {
-        assert_eq!(key_step("g", false, false, false, true, true, true), Some(1));
-        assert_eq!(key_step("g", false, false, true, true, true, true), Some(-1));
-        assert_eq!(key_step("g", true, false, false, false, false, true), Some(1));
-        assert_eq!(key_step("g", true, false, true, false, false, true), Some(-1));
+        assert_eq!(
+            key_step("g", false, false, false, true, true, true),
+            Some(1)
+        );
+        assert_eq!(
+            key_step("g", false, false, true, true, true, true),
+            Some(-1)
+        );
+        assert_eq!(
+            key_step("g", true, false, false, false, false, true),
+            Some(1)
+        );
+        assert_eq!(
+            key_step("g", true, false, true, false, false, true),
+            Some(-1)
+        );
         assert_eq!(key_step("g", false, false, false, true, true, false), None);
         assert_eq!(key_step("g", true, false, false, false, true, true), None);
         assert_eq!(key_step("g", false, false, false, false, false, true), None);

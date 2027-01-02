@@ -206,7 +206,10 @@ fn both_issue_editors_keep_their_drafts(cx: &mut TestAppContext) {
             title.update(cx, |title, cx| title.set_value("Half title", window, cx));
             screen.body = None;
             screen.edit_body(window, cx);
-            assert_eq!(screen.title.as_ref().unwrap().0.read(cx).value(), "Half title");
+            assert_eq!(
+                screen.title.as_ref().unwrap().0.read(cx).value(),
+                "Half title"
+            );
         })
         .unwrap();
 }

@@ -18,7 +18,7 @@ use crate::acp_registry_catalog::NodeLease;
 use crate::acp_registry_management::{
     DELETE_TAGS, failure, no_turn, read_session_id, to_its_end, trimmed,
 };
-use crate::methods::{HandBack, hand_back_because, require_scope};
+use crate::methods::{Deferred, hand_back_because, require_scope};
 use crate::node_calls::NodeCalls;
 use crate::owned_tables::now_millis;
 use crate::project::agent_session_importer::inputs::ImportProjects;
@@ -186,7 +186,7 @@ pub fn routes(router: Router, scopes: &Arc<Vec<String>>, node: &Arc<NodeCalls>) 
     router.unary(IMPORT, move |payload, _| {
         let (scopes, node) = (Arc::clone(&scopes), Arc::clone(&node));
         async move {
-            let gate = || hand_back_because(HandBack::Gate);
+            let gate = || hand_back_because(Deferred::Gate);
             require_scope(&scopes, required_scope(IMPORT).ok_or_else(gate)?)?;
             let input = read(&payload).ok_or_else(gate)?;
             let threads = run::running().map_err(|_| gate())?;

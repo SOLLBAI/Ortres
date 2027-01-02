@@ -44,6 +44,14 @@ pub struct ShellSnapshot {
     pub archived_threads: Vec<ThreadShell>,
 }
 
+/// Paths one other thread can write in, gathered by one query so unrelated threads are not read
+/// one by one.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct RestoreIsolationPaths {
+    pub thread_id: String,
+    pub paths: Vec<String>,
+}
+
 /// `getCheckpointContext` subset.
 #[derive(Debug, Clone, Default)]
 pub struct CheckpointContext {
@@ -119,6 +127,13 @@ pub trait RestoreSafetyStores: Send + Sync {
         &self,
         project_id: &str,
     ) -> impl Future<Output = Result<Option<String>, Self::Error>> + Send;
+    /// Paths every other thread can write in from one query. `None` when the store cannot narrow
+    /// them and every thread must be checked.
+    fn get_restore_isolation_paths(
+        &self,
+    ) -> impl Future<Output = Result<Option<Vec<RestoreIsolationPaths>>, Self::Error>> + Send {
+        std::future::ready(Ok(None))
+    }
 }
 
 fn is_unfinished(status: &str) -> bool {
@@ -164,6 +179,31 @@ async fn real_path(value: &str) -> io::Result<Option<PathBuf>> {
         Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
         Err(error) => Err(error),
     }
+}
+
+async fn cached_real_path(
+    cache: &mut HashMap<String, Option<PathBuf>>,
+    target: &str,
+) -> io::Result<Option<PathBuf>> {
+    if let Some(cached) = cache.get(target) {
+        return Ok(cached.clone());
+    }
+    let resolved = real_path(target).await?;
+    cache.insert(target.to_owned(), resolved.clone());
+    Ok(resolved)
+}
+
+async fn project_workspace_root<S: RestoreSafetyStores>(
+    stores: &S,
+    roots: &mut HashMap<String, Option<String>>,
+    project_id: &str,
+) -> Result<Option<String>, S::Error> {
+    if let Some(root) = roots.get(project_id) {
+        return Ok(root.clone());
+    }
+    let root = stores.get_project_workspace_root(project_id).await?;
+    roots.insert(project_id.to_owned(), root.clone());
+    Ok(root)
 }
 
 /// Storage cleanup may have removed the worktree; rollback recreates it.
@@ -365,11 +405,57 @@ pub async fn is_checkpoint_restore_isolated<S: RestoreSafetyStores>(
         .iter()
         .map(|candidate| (candidate.id.as_str(), *candidate))
         .collect();
+    let isolation_paths = stores.get_restore_isolation_paths().await?;
+    let narrowing = isolation_paths.is_some();
+    let mut paths_by_thread: HashMap<&str, &[String]> = HashMap::new();
+    if let Some(rows) = &isolation_paths {
+        for row in rows {
+            paths_by_thread.insert(row.thread_id.as_str(), row.paths.as_slice());
+        }
+    }
     let mut ancestor_providers = HashMap::new();
-    let mut checked_paths = HashSet::new();
+    let mut project_roots: HashMap<String, Option<String>> = HashMap::new();
+    let mut checked_paths: HashMap<String, Option<PathBuf>> = HashMap::new();
     for other_thread in threads {
         if other_thread.id == thread_id || other_thread.deleted_at.is_some() {
             continue;
+        }
+        if narrowing {
+            let mut candidate_paths: Vec<String> = Vec::new();
+            if let Some(path) = &other_thread.worktree_path {
+                candidate_paths.push(path.clone());
+            }
+            if let Some(paths) = paths_by_thread.get(other_thread.id.as_str()) {
+                candidate_paths.extend(paths.iter().cloned());
+            }
+            if other_thread.worktree_path.is_none() {
+                let Some(workspace_root) = project_workspace_root(
+                    stores,
+                    &mut project_roots,
+                    other_thread.project_id.as_str(),
+                )
+                .await?
+                else {
+                    return Ok(false);
+                };
+                candidate_paths.push(workspace_root);
+            }
+            let mut touches = false;
+            for candidate in &candidate_paths {
+                let Some(other_cwd) = cached_real_path(&mut checked_paths, candidate).await? else {
+                    continue;
+                };
+                if restored
+                    .iter()
+                    .any(|folder| contains(folder, &other_cwd) || contains(&other_cwd, folder))
+                {
+                    touches = true;
+                    break;
+                }
+            }
+            if !touches {
+                continue;
+            }
         }
         // An idle side chat that only answered questions never touched the shared worktree.
         if other_thread.side_chat
@@ -423,30 +509,28 @@ pub async fn is_checkpoint_restore_isolated<S: RestoreSafetyStores>(
                 .map(|session| session.cwd),
         );
         if other_thread.worktree_path.is_none() {
-            let Some(workspace_root) = stores
-                .get_project_workspace_root(&other_thread.project_id)
-                .await?
+            let Some(workspace_root) = project_workspace_root(
+                stores,
+                &mut project_roots,
+                other_thread.project_id.as_str(),
+            )
+            .await?
             else {
                 return Ok(false);
             };
             paths.push(workspace_root);
         }
         for candidate in paths {
+            let Some(other_cwd) = cached_real_path(&mut checked_paths, &candidate).await? else {
+                continue;
+            };
             // A cwd that only encloses a managed worktree does not own that separate checkout;
             // another thread's own worktree still does.
             let owns_enclosed = !managed_worktree
                 || other_thread.worktree_path.as_deref() == Some(candidate.as_str());
-            let key = (owns_enclosed, candidate.clone());
-            if checked_paths.contains(&key) {
-                continue;
-            }
-            checked_paths.insert(key);
-            let other_cwd = real_path(&candidate).await?;
-            if let Some(other_cwd) = other_cwd
-                && restored.iter().any(|folder| {
-                    contains(folder, &other_cwd) || (owns_enclosed && contains(&other_cwd, folder))
-                })
-            {
+            if restored.iter().any(|folder| {
+                contains(folder, &other_cwd) || (owns_enclosed && contains(&other_cwd, folder))
+            }) {
                 return Ok(false);
             }
         }
@@ -457,6 +541,8 @@ pub async fn is_checkpoint_restore_isolated<S: RestoreSafetyStores>(
 #[cfg(test)]
 #[allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
 mod tests {
+    use std::sync::Mutex;
+
     use serde_json::json;
 
     use super::*;
@@ -494,6 +580,10 @@ mod tests {
         sessions: Vec<ProviderSession>,
         workspace_root: Option<String>,
         records: Records,
+        isolation_paths: Option<Vec<RestoreIsolationPaths>>,
+        loaded_context: Mutex<Vec<String>>,
+        loaded_sessions: Mutex<Vec<String>>,
+        project_reads: Mutex<Vec<String>>,
     }
 
     impl Stores {
@@ -505,6 +595,10 @@ mod tests {
                 sessions: Vec::new(),
                 workspace_root: None,
                 records: Box::new(|_, _| panic!("unexpected getThreadRecords")),
+                isolation_paths: None,
+                loaded_context: Mutex::default(),
+                loaded_sessions: Mutex::default(),
+                project_reads: Mutex::default(),
             }
         }
     }
@@ -528,16 +622,43 @@ mod tests {
             Ok((self.records)(thread_id, filter))
         }
 
-        async fn get_checkpoint_context(&self, _: &str) -> Result<CheckpointContext, io::Error> {
+        async fn get_checkpoint_context(
+            &self,
+            thread_id: &str,
+        ) -> Result<CheckpointContext, io::Error> {
+            self.loaded_context
+                .lock()
+                .unwrap()
+                .push(thread_id.to_owned());
             Ok(self.context.clone())
         }
 
-        async fn get_provider_sessions(&self, _: &str) -> Result<Vec<ProviderSession>, io::Error> {
+        async fn get_provider_sessions(
+            &self,
+            thread_id: &str,
+        ) -> Result<Vec<ProviderSession>, io::Error> {
+            self.loaded_sessions
+                .lock()
+                .unwrap()
+                .push(thread_id.to_owned());
             Ok(self.sessions.clone())
         }
 
-        async fn get_project_workspace_root(&self, _: &str) -> Result<Option<String>, io::Error> {
+        async fn get_project_workspace_root(
+            &self,
+            project_id: &str,
+        ) -> Result<Option<String>, io::Error> {
+            self.project_reads
+                .lock()
+                .unwrap()
+                .push(project_id.to_owned());
             Ok(self.workspace_root.clone())
+        }
+
+        async fn get_restore_isolation_paths(
+            &self,
+        ) -> Result<Option<Vec<RestoreIsolationPaths>>, io::Error> {
+            Ok(self.isolation_paths.clone())
         }
     }
 
@@ -1008,5 +1129,103 @@ mod tests {
             .unwrap();
             assert_eq!(result, isolated, "{name}");
         }
+    }
+
+    #[tokio::test]
+    async fn does_not_load_other_threads_that_cannot_touch_the_restored_paths() {
+        let folder = TempFolder::new("t3-v2-restore-narrow-");
+        let worktree = folder.0.join("worktree");
+        let elsewhere = folder.0.join("elsewhere");
+        std::fs::create_dir_all(&worktree).unwrap();
+        std::fs::create_dir_all(&elsewhere).unwrap();
+        let worktree_path = text(&worktree);
+        let elsewhere_path = text(&elsewhere);
+        let mut stores = Stores::with(vec![
+            ThreadShell {
+                id: "unrelated".to_owned(),
+                project_id: "project-a".to_owned(),
+                worktree_path: Some(elsewhere_path.clone()),
+                ..ThreadShell::default()
+            },
+            ThreadShell {
+                id: "sharing-scope".to_owned(),
+                project_id: "project-a".to_owned(),
+                worktree_path: Some(elsewhere_path.clone()),
+                ..ThreadShell::default()
+            },
+        ]);
+        stores.isolation_paths = Some(vec![
+            RestoreIsolationPaths {
+                thread_id: "unrelated".to_owned(),
+                paths: vec![elsewhere_path],
+            },
+            RestoreIsolationPaths {
+                thread_id: "sharing-scope".to_owned(),
+                paths: vec![worktree_path.clone()],
+            },
+        ]);
+        stores.context.checkpoint_scope_cwds = vec![worktree_path.clone()];
+        let result = is_checkpoint_restore_isolated(
+            "current",
+            Some(&worktree_path),
+            &worktree_path,
+            &[],
+            &stores,
+        )
+        .await
+        .unwrap();
+        assert!(!result);
+        assert_eq!(
+            *stores.loaded_context.lock().unwrap(),
+            vec!["sharing-scope".to_owned()]
+        );
+        assert_eq!(
+            *stores.loaded_sessions.lock().unwrap(),
+            vec!["sharing-scope".to_owned()]
+        );
+    }
+
+    #[tokio::test]
+    async fn reads_each_project_root_once() {
+        let folder = TempFolder::new("t3-v2-restore-roots-");
+        let worktree = folder.0.join("worktree");
+        let elsewhere = folder.0.join("elsewhere");
+        std::fs::create_dir_all(&worktree).unwrap();
+        std::fs::create_dir_all(&elsewhere).unwrap();
+        let worktree_path = text(&worktree);
+        let mut stores = Stores::with(vec![
+            ThreadShell {
+                id: "first".to_owned(),
+                project_id: "project-a".to_owned(),
+                ..ThreadShell::default()
+            },
+            ThreadShell {
+                id: "second".to_owned(),
+                project_id: "project-a".to_owned(),
+                ..ThreadShell::default()
+            },
+            ThreadShell {
+                id: "third".to_owned(),
+                project_id: "project-b".to_owned(),
+                ..ThreadShell::default()
+            },
+        ]);
+        stores.workspace_root = Some(text(&elsewhere));
+        stores.isolation_paths = Some(Vec::new());
+        let result = is_checkpoint_restore_isolated(
+            "current",
+            Some(&worktree_path),
+            &worktree_path,
+            &[],
+            &stores,
+        )
+        .await
+        .unwrap();
+        assert!(result);
+        assert_eq!(
+            *stores.project_reads.lock().unwrap(),
+            vec!["project-a".to_owned(), "project-b".to_owned()]
+        );
+        assert!(stores.loaded_context.lock().unwrap().is_empty());
     }
 }

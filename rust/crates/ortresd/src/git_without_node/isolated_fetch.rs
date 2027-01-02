@@ -106,7 +106,7 @@ impl Fetching<'_> {
         }
         (execute_git(self.git, &run).await).map_err(|failure| match failure {
             GitFailure::Error(error) => message_of(&error),
-            GitFailure::HandBack => format!("Git could not be started for {operation}"),
+            GitFailure::Deferred => format!("Git could not be started for {operation}"),
         })
     }
 

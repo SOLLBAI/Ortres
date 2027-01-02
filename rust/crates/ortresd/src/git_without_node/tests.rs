@@ -20,7 +20,7 @@ use crate::forge::source_control_core::server_discovery::{
     SourceControlApiDiscoverySpec, SourceControlProviderDiscoverySpec,
 };
 use crate::forge::source_control_definitions::registry::built_in_source_control_definitions;
-use crate::methods::{HandBack, hand_back_because};
+use crate::methods::{Deferred, hand_back_because};
 use crate::owned_tables::testing::{TASK_FOLDERS, TestTables, tables};
 use crate::project::project_service::test_fixture::temp_directory;
 use crate::server_source_control_provider::{
@@ -777,7 +777,7 @@ fn kept_busy(busy: &'static str) -> Arc<VcsState> {
 
 #[tokio::test]
 async fn a_lock_that_stays_busy_is_told_apart_from_a_git_that_did_not_start() {
-    let busy = Err(hand_back_because(HandBack::Busy));
+    let busy = Err(hand_back_because(Deferred::Busy));
     let mut create = new_branch("/made-up", "side");
     let created = create_ref(&kept_busy("config"), "no-such-git", &create).await;
     assert_eq!(created, busy);

@@ -11,7 +11,7 @@ use ortres_shared::js_text::js_trim;
 use serde_json::{Map, Value, json};
 
 use crate::auth_utils::base64_url_encode;
-use crate::methods::{HandBack, hand_back_because};
+use crate::methods::{Deferred, hand_back_because};
 use crate::secrets::secret_host::SECRETS;
 use crate::server_secret_resolver::SecretResolver;
 use crate::server_settings::{SECRET_REDACTED, SettingsClient, answer_from_file, get_settings};
@@ -151,20 +151,20 @@ impl ServerListTextGeneratorModels {
     }
 
     pub async fn handle(&self, payload: &Value) -> Result<Value, Failure> {
-        let unsupported = || hand_back_because(HandBack::Unsupported);
+        let unsupported = || hand_back_because(Deferred::Unsupported);
         if !self.answers {
             return Err(unsupported());
         }
-        let input = parse_input(payload).ok_or_else(|| hand_back_because(HandBack::Gate))?;
+        let input = parse_input(payload).ok_or_else(|| hand_back_because(Deferred::Gate))?;
         if !ortres_fs::collation::ported() {
-            return Err(hand_back_because(HandBack::Locale));
+            return Err(hand_back_because(Deferred::Locale));
         }
         // Refused before anything is sent.
         (self.get_settings)().await.ok_or_else(unsupported)?;
         match self.text_generators.list_models(input).await {
             Ok(listed) => {
                 if !sorts_like_node(&listed.models) {
-                    return Err(hand_back_because(HandBack::Locale));
+                    return Err(hand_back_because(Deferred::Locale));
                 }
                 serde_json::to_value(listed).map_err(|_| unsupported())
             }

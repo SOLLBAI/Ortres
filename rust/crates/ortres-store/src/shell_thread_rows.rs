@@ -542,6 +542,65 @@ fn read_row(row: &rusqlite::Row<'_>) -> Option<ShellThreadRow> {
 }
 
 /// `selectShellThreadRows`. `None` when SQLite fails or a column has an unexpected type.
+/// The threads the worktree cleanup sweep reads: active and archived threads with a worktree path
+/// and other members of their lineage, limited to the fields the sweep uses.
+pub fn get_worktree_cleanup_threads(connection: &Connection) -> Option<Vec<serde_json::Value>> {
+    let mut statement = connection
+        .prepare(
+            r#"
+  WITH valid AS (
+    SELECT thread_id, payload_json
+    FROM orchestration_v2_projection_threads
+    WHERE deleted_at IS NULL AND json_valid(payload_json)
+  ),
+  worktree_roots(root) AS (
+    SELECT DISTINCT json_extract(payload_json, '$.lineage.rootThreadId')
+    FROM valid
+    WHERE json_extract(payload_json, '$.worktreePath') IS NOT NULL
+  )
+  SELECT json_object(
+    'id', json_extract(t.payload_json, '$.id'),
+    'projectId', json_extract(t.payload_json, '$.projectId'),
+    'title', json_extract(t.payload_json, '$.title'),
+    'branch', json_extract(t.payload_json, '$.branch'),
+    'worktreePath', json_extract(t.payload_json, '$.worktreePath'),
+    'status', json_extract(t.payload_json, '$.status'),
+    'activeRunId', json_extract(t.payload_json, '$.activeRunId'),
+    'pendingBackgroundTasks', json_extract(t.payload_json, '$.pendingBackgroundTasks'),
+    'pendingRuntimeRequest', json_extract(t.payload_json, '$.pendingRuntimeRequest'),
+    'usageLimitResetAt', json_extract(t.payload_json, '$.usageLimitResetAt'),
+    'lastErrorClass', json_extract(t.payload_json, '$.lastErrorClass'),
+    'archivedAt', json_extract(t.payload_json, '$.archivedAt'),
+    'settledOverride', json_extract(t.payload_json, '$.settledOverride'),
+    'settledAt', json_extract(t.payload_json, '$.settledAt'),
+    'updatedAt', json_extract(t.payload_json, '$.updatedAt'),
+    'latestRunId', json_extract(t.payload_json, '$.latestRunId'),
+    'latestRunCompletedAt', json_extract(t.payload_json, '$.latestRunCompletedAt'),
+    'limitRecovery', json_extract(t.payload_json, '$.limitRecovery'),
+    'createdAt', json_extract(t.payload_json, '$.createdAt'),
+    'latestUserMessageAt', json_extract(t.payload_json, '$.latestUserMessageAt'),
+    'latestRunRequestedAt', json_extract(t.payload_json, '$.latestRunRequestedAt'),
+    'latestRunStartedAt', json_extract(t.payload_json, '$.latestRunStartedAt'),
+    'lineage', json_extract(t.payload_json, '$.lineage'),
+    'pinnedAt', json_extract(t.payload_json, '$.pinnedAt')
+  )
+  FROM valid t
+  WHERE json_extract(t.payload_json, '$.worktreePath') IS NOT NULL
+    OR json_extract(t.payload_json, '$.lineage.rootThreadId') IN (
+      SELECT root FROM worktree_roots WHERE root IS NOT NULL
+    )
+"#,
+        )
+        .ok()?;
+    let mut rows = statement.query([]).ok()?;
+    let mut threads = Vec::new();
+    while let Some(row) = rows.next().ok()? {
+        let json: String = row.get(0).ok()?;
+        threads.push(serde_json::from_str(&json).ok()?);
+    }
+    Some(threads)
+}
+
 pub fn select_shell_thread_rows(
     connection: &Connection,
     options: &ShellRowOptions,
@@ -955,5 +1014,41 @@ INSERT INTO orchestration_v2_projection_provider_threads (provider_thread_id, th
             select_shell_thread_rows(&connection, &ShellRowOptions::default()),
             None
         );
+    }
+
+    #[test]
+    fn worktree_cleanup_query_reads_only_worktree_families_and_skips_unreadable_payloads() {
+        let connection = database();
+        connection
+            .execute_batch(
+                r#"
+          INSERT INTO orchestration_v2_projection_threads (
+            thread_id, project_id, title, default_provider, runtime_mode, interaction_mode,
+            created_at, updated_at, archived_at, deleted_at, payload_json, provider_instance_id
+          ) VALUES (
+            'bad', 'p1', 'Bad', 'codex', 'full-access', 'default',
+            '2026-01-01T00:00:00.000Z', '2026-01-01T00:00:00.000Z',
+            '2026-01-02T00:00:00.000Z', NULL, 'not json', 'codex'
+          )
+        "#,
+            )
+            .unwrap();
+        let threads = get_worktree_cleanup_threads(&connection).unwrap();
+        let mut ids: Vec<&str> = threads
+            .iter()
+            .filter_map(|thread| thread["id"].as_str())
+            .collect();
+        ids.sort_unstable();
+        assert_eq!(ids, ["a", "b", "d"]);
+        assert_eq!(threads[0]["worktreePath"], "C:\\Work\\Repo\\");
+        let keys: Vec<&str> = threads[0]
+            .as_object()
+            .unwrap()
+            .keys()
+            .map(String::as_str)
+            .collect();
+        assert!(keys.contains(&"lineage"));
+        assert!(!keys.contains(&"forkedFrom"));
+        assert!(!keys.contains(&"pullRequests"));
     }
 }

@@ -1,4 +1,4 @@
-﻿//! `git.preparePullRequestThread`: the handler of `apps/server/src/ws.ts`, `ensureGit` and the
+//! `git.preparePullRequestThread`: the handler of `apps/server/src/ws.ts`, `ensureGit` and the
 //! checkout lease of `GitWorkflowService.ts`, and `preparePullRequestThread` of `GitManager.ts`.
 //! It makes branches and worktrees in the user's repository: whatever must be left to Node is
 //! left to it before the first write.
@@ -31,7 +31,7 @@ use crate::git_worktree_run::{
     reads_project_file,
 };
 use crate::list_refs::{has_project_vcs_config, trim_ascii};
-use crate::methods::{HandBack, hand_back_because};
+use crate::methods::{Deferred, hand_back_because};
 use crate::nested_defect::{caused_by, defect};
 use crate::pull_request::pull_request_review_guide_service::change_request_head_ref;
 use crate::server_source_control_host::SourceControlGitRemoteBranch;
@@ -249,6 +249,10 @@ fn manager_error(operation: &str, cwd: &str, detail: &str) -> Value {
 
 fn strings(values: &[&str]) -> Vec<String> {
     values.iter().map(|value| (*value).to_owned()).collect()
+}
+
+fn is_commit_sha(value: &str) -> bool {
+    (7..=64).contains(&value.len()) && value.chars().all(|character| character.is_ascii_hexdigit())
 }
 
 fn canonicalize_existing_path(value: &str) -> String {
@@ -510,6 +514,61 @@ impl Request {
             .fetch_remote_branch(&self.remote_branch(cwd, &name), &self.local_branch)
             .await?;
         Ok(())
+    }
+
+    /// A closed or merged pull request's source branch can move on without it, so its branch
+    /// starts at the commit the host recorded, not at a tip.
+    async fn materialize_settled_head(&self, head_sha: &str) -> Result<String, Fault> {
+        let cwd = self.input.cwd.as_str();
+        let mut head = self.git().resolve_commit(cwd, head_sha).await.ok();
+        if head.is_none() {
+            let fetched = async {
+                let git_ref = self.change_request_head_ref(cwd).await?;
+                self.git().fetch_ref_commit(cwd, &git_ref).await?;
+                Ok::<_, Fault>(())
+            };
+            let _ = fetched.await;
+            head = self.git().resolve_commit(cwd, head_sha).await.ok();
+        }
+        if head.is_none() {
+            let fetched = async {
+                let repository = head_repository(&self.pull_request);
+                if repository.is_none() && self.pull_request.is_cross_repository == Some(true) {
+                    return Ok(());
+                }
+                let remote = match repository {
+                    Some(repository) => self.fork_remote(cwd, repository).await?.name,
+                    None => self.git().resolve_primary_remote_name(cwd).await?,
+                };
+                let remote = self.remote_branch(cwd, &remote);
+                self.git().fetch_remote_tracking_branch(&remote).await?;
+                Ok::<_, Fault>(())
+            };
+            let _ = fetched.await;
+            head = self.git().resolve_commit(cwd, head_sha).await.ok();
+        }
+        let Some(commit) = head else {
+            return Err(Fault::Git(manager_error(
+                OPERATION,
+                cwd,
+                &format!(
+                    "Pull request #{} is no longer open, and the commit it ended on is gone from its host, so it can't be checked out.",
+                    self.pull_request.number
+                ),
+            )));
+        };
+        self.git()
+            .create_branch(cwd, &self.local_branch, &commit)
+            .await?;
+        Ok(commit)
+    }
+
+    fn settled_head_sha(&self) -> Option<String> {
+        if self.pull_request.state == "open" {
+            return None;
+        }
+        let head_sha = js_trim(self.pull_request.head_sha.as_deref()?);
+        is_commit_sha(head_sha).then(|| head_sha.to_owned())
     }
 
     /// `materializePullRequestHeadBranch`.
@@ -784,7 +843,7 @@ impl Request {
             let Some(Ok(listed)) = listed else {
                 return Err(match wrote || ortres_fs::collation::alone() {
                     true => self.not_prepared(),
-                    false => hand_back_because(HandBack::Unsupported),
+                    false => hand_back_because(Deferred::Unsupported),
                 });
             };
             for branch in listed["refs"].as_array().into_iter().flatten() {
@@ -854,7 +913,7 @@ impl Request {
             create_worktree_claimed(self.git().executable(), input, options, &lock, claim)
                 .await
                 .map_err(|cause| match (cause, wrote) {
-                    (GitFailure::HandBack, _) if wrote || ortres_fs::collation::alone() => {
+                    (GitFailure::Deferred, _) if wrote || ortres_fs::collation::alone() => {
                         self.not_prepared()
                     }
                     (cause, _) => crate::vcs_write::failure(cause),
@@ -995,7 +1054,7 @@ impl Request {
             true => Ok(()),
             // Git did not start, as `parsers_may_differ` never holds without Node.
             false if ortres_fs::collation::alone() => Err(self.not_prepared()),
-            false => Err(hand_back_because(HandBack::Unsupported)),
+            false => Err(hand_back_because(Deferred::Unsupported)),
         }
     }
 
@@ -1040,7 +1099,13 @@ impl Request {
             });
         }
 
-        self.materialize().await?;
+        let settled_commit = match self.settled_head_sha() {
+            Some(head_sha) => Some(self.materialize_settled_head(&head_sha).await?),
+            None => None,
+        };
+        if settled_commit.is_none() {
+            self.materialize().await?;
+        }
         let fetched = self.find_local_head_branch(true).await?;
         if let Some(prepared) = self.answer_for_checkout(fetched.as_ref(), root).await? {
             return Ok(prepared);
@@ -1051,10 +1116,18 @@ impl Request {
             .await
             .map_err(Fault::Git)?;
         self.run_setup_script(&path).await;
+        let on_head = match &settled_commit {
+            None => true,
+            Some(commit) => self
+                .git()
+                .resolve_commit(&path, "HEAD")
+                .await
+                .is_ok_and(|head| head == *commit),
+        };
         Ok(Prepared {
             branch,
             worktree_path: Some(path),
-            on_head: true,
+            on_head,
         })
     }
 }
@@ -1100,7 +1173,7 @@ async fn prepare(
                 let error = manager_error(OPERATION, &cwd, NOT_AFTER_WRITES);
                 return Err(Fault::Git(error).into());
             }
-            return Err(hand_back_because(HandBack::Unsupported));
+            return Err(hand_back_because(Deferred::Unsupported));
         }
     }
     let pull_request = handle
@@ -1183,7 +1256,7 @@ async fn run(
     if !ortres_fs::collation::alone()
         && std::env::vars_os().any(|(key, _)| key.eq_ignore_ascii_case("GIT_CONFIG_COUNT"))
     {
-        return Err(hand_back_because(HandBack::Unsupported));
+        return Err(hand_back_because(Deferred::Unsupported));
     }
     let cwd = input.cwd.clone();
     if input.local {

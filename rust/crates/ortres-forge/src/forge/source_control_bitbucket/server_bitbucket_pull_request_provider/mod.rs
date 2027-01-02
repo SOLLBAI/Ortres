@@ -420,6 +420,7 @@ fn to_action_summary(pull_request: BitbucketPullRequest) -> ProviderChangeReques
         stack: None,
         head_sha: pull_request.head_sha.filter(|sha| !sha.is_empty()),
         auto_merge_enabled: None,
+        merge_queue: None,
         auto_merge_method: None,
     }
 }
@@ -900,6 +901,7 @@ impl BitbucketPullRequestProvider {
             base_comparison: None,
             behind_by: None,
             auto_merge_enabled: None,
+            merge_queue: None,
             auto_merge_method: None,
             unresolved_threads_block_merge: None,
             workflow_approvals_required: None,

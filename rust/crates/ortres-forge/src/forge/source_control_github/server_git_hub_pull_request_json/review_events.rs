@@ -276,6 +276,12 @@ pub struct GitHubPullRequestDetail {
         skip_serializing_if = "Option::is_none"
     )]
     pub auto_merge_method: Option<PullRequestMergeMethod>,
+    #[serde(
+        rename = "mergeQueue",
+        default,
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub merge_queue: Option<crate::server_pull_request_provider::PullRequestMergeQueueEntry>,
 }
 
 /// `GitHubWorkflowRunApproval`.
@@ -456,6 +462,10 @@ pub struct PullRequestActionSummary {
     pub author: Option<ActorFields>,
     pub head_ref_oid: String,
     pub auto_merge_request: Option<AutoMergeRequest>,
+    #[serde(default)]
+    pub is_in_merge_queue: Option<bool>,
+    #[serde(default)]
+    pub merge_queue_entry: Option<crate::server_git_hub_pull_request_json::MergeQueueEntryFields>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -493,6 +503,12 @@ pub struct ProviderChangeRequestSummary {
         skip_serializing_if = "Option::is_none"
     )]
     pub auto_merge_method: Option<PullRequestMergeMethod>,
+    #[serde(
+        rename = "mergeQueue",
+        default,
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub merge_queue: Option<crate::server_pull_request_provider::PullRequestMergeQueueEntry>,
 }
 
 pub fn to_pull_request_action_summary(
@@ -516,8 +532,12 @@ pub fn to_pull_request_action_summary(
         closed_at: trimmed(raw.closed_at.as_deref()),
         author: to_actor(raw.author.as_ref()),
         head_sha: raw.head_ref_oid.clone(),
-        auto_merge_enabled: raw.auto_merge_request.is_some(),
+        auto_merge_enabled: raw.auto_merge_request.is_some() || raw.is_in_merge_queue == Some(true),
         auto_merge_method,
+        merge_queue: crate::server_git_hub_pull_request_json::merge_queue_entry(
+            raw.is_in_merge_queue,
+            raw.merge_queue_entry.as_ref(),
+        ),
     })
 }
 
