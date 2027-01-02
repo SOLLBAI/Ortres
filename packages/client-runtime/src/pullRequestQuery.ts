@@ -15,19 +15,122 @@ const CHECKS_VALUES: Record<string, PullRequestListFilters["checks"]> = {
   failing: "failing",
 };
 
-const QUERY_TOKEN = /(?:[^\s"]|"[^"]*")+/g;
+const WHITESPACE = /\s/u;
 const MAX_QUALIFIER_VALUES = 10;
 const MAX_QUALIFIER_LENGTH = 200;
 const MAX_TEXT_LENGTH = 200;
 
+function quotedEnd(raw: string, open: number): number | null {
+  let index = open + 1;
+  while (index < raw.length) {
+    if (raw[index] === "\\") {
+      let slashesEnd = index;
+      while (raw[slashesEnd] === "\\") slashesEnd += 1;
+      if (raw[slashesEnd] === '"' && (slashesEnd - index) % 2 === 1) {
+        index = slashesEnd + 1;
+        continue;
+      }
+      index = slashesEnd;
+      continue;
+    }
+    if (raw[index] === '"') return index + 1;
+    index += 1;
+  }
+  return null;
+}
+
+function decodeQuoted(raw: string, start: number, end: number): string {
+  let result = "";
+  let index = start;
+  while (index < end) {
+    if (raw[index] !== "\\") {
+      result += raw[index];
+      index += 1;
+      continue;
+    }
+    let slashesEnd = index;
+    while (slashesEnd < end && raw[slashesEnd] === "\\") slashesEnd += 1;
+    const slashes = slashesEnd - index;
+    if (slashes % 2 === 1 && slashesEnd < end && raw[slashesEnd] === '"') {
+      result += `${"\\".repeat(slashes - 1)}"`;
+      index = slashesEnd + 1;
+    } else {
+      result += "\\".repeat(slashes);
+      index = slashesEnd;
+    }
+  }
+  return result;
+}
+
+function queryTokens(raw: string): string[] {
+  const tokens: string[] = [];
+  let index = 0;
+  while (index < raw.length) {
+    while (index < raw.length && WHITESPACE.test(raw[index]!)) index += 1;
+    if (index >= raw.length) break;
+    const start = index;
+    while (index < raw.length && !WHITESPACE.test(raw[index]!)) {
+      if (raw[index] === '"') index = quotedEnd(raw, index) ?? raw.length;
+      else index += 1;
+    }
+    tokens.push(raw.slice(start, index));
+  }
+  return tokens;
+}
+
 function qualifierValue(raw: string): string {
-  return raw.replaceAll('"', "").trim();
+  let result = "";
+  let index = 0;
+  while (index < raw.length) {
+    if (raw[index] !== '"') {
+      result += raw[index];
+      index += 1;
+      continue;
+    }
+    const end = quotedEnd(raw, index);
+    if (end === null) {
+      result += raw.slice(index + 1);
+      break;
+    }
+    result += decodeQuoted(raw, index + 1, end - 1);
+    index = end;
+  }
+  return result.trim();
 }
 
 function splitQualifierList(raw: string): string[] {
-  return (raw.match(/(?:[^,"]|"[^"]*")+/g) ?? [])
-    .map((part) => qualifierValue(part))
-    .filter((part) => part.length > 0);
+  const parts: string[] = [];
+  let start = 0;
+  let index = 0;
+  while (index < raw.length) {
+    if (raw[index] === '"') {
+      index = quotedEnd(raw, index) ?? raw.length;
+      continue;
+    }
+    if (raw[index] === ",") {
+      parts.push(raw.slice(start, index));
+      start = index + 1;
+    }
+    index += 1;
+  }
+  parts.push(raw.slice(start));
+  return parts.map(qualifierValue).filter((part) => part.length > 0);
+}
+
+function textWord(token: string): string {
+  return token.startsWith('"') && quotedEnd(token, 0) === token.length
+    ? qualifierValue(token)
+    : token;
+}
+
+/** The words a local list matches: quoted phrases lose their quote marks and empty ones are dropped. */
+export function pullRequestSearchText(raw: string): string {
+  const words: string[] = [];
+  for (const token of queryTokens(raw)) {
+    const word = textWord(token);
+    if (word.length > 0) words.push(word);
+  }
+  return words.join(" ").trim();
 }
 
 /** `me` and `@me` both name the viewer; logins are case-insensitive. */
@@ -54,7 +157,7 @@ export function parsePullRequestQuery(raw: string): {
   let draft: PullRequestListFilters["draft"];
   let review: PullRequestListFilters["review"];
   let checks: PullRequestListFilters["checks"];
-  for (const [token] of raw.matchAll(QUERY_TOKEN)) {
+  for (const token of queryTokens(raw)) {
     const qualifier = /^(-?)([A-Za-z][A-Za-z0-9_-]*):(.*)$/.exec(token);
     const value = qualifier === null ? "" : qualifierValue(qualifier[3] ?? "");
     const negated = qualifier?.[1] === "-";
@@ -118,7 +221,9 @@ export function parsePullRequestQuery(raw: string): {
           continue;
         }
     }
-    text.push(token);
+    // Hosts search the text as words or quote it whole, so a phrase's own quotes would be searched.
+    const word = textWord(token);
+    if (word.length > 0) text.push(word);
   }
   return {
     text: text.join(" ").slice(0, MAX_TEXT_LENGTH).trim(),
@@ -151,8 +256,7 @@ export function applyPullRequestDraftFilterChange(
     query:
       typedDraft === undefined
         ? query
-        : [...query.matchAll(QUERY_TOKEN)]
-            .map(([token]) => token)
+        : queryTokens(query)
             .filter((token) => parsePullRequestQuery(token).filters.draft === undefined)
             .join(" "),
     filters: next,

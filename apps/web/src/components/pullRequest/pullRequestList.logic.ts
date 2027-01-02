@@ -23,6 +23,7 @@ import type {
 } from "@ortres/contracts";
 
 import { isStalePullRequestReply } from "@ortres/client-runtime/pull-request-reply";
+import { pullRequestSearchText } from "@ortres/client-runtime/pull-request-query";
 import { toSortableTimestamp } from "@ortres/client-runtime/state/thread-sort";
 import type { PullRequestListSort } from "./pullRequestListPreferences";
 
@@ -272,12 +273,26 @@ function isAuthoredByViewer(entry: ScopedEntry, viewers: PullRequestViewers): bo
   return viewer !== null && normalize(entry.author?.login) === viewer;
 }
 
+function pullRequestRowText(entry: PullRequestListEntry): string {
+  return `#${entry.number} ${entry.title} ${entry.repository} ${entry.headBranch} ${entry.author?.login ?? ""}`.toLowerCase();
+}
+
+function hasRawQuoteSyntax(query: string): boolean {
+  return query.includes('"') || query.includes("\\");
+}
+
+export function matchesPullRequestText(entry: PullRequestListEntry, text: string): boolean {
+  const needle = text.trim().toLowerCase();
+  return needle.length === 0 || pullRequestRowText(entry).includes(needle);
+}
+
 export function matchesPullRequestQuery(entry: PullRequestListEntry, query: string): boolean {
-  const normalizedQuery = query.trim().toLowerCase();
-  if (normalizedQuery.length === 0) return true;
-  return `#${entry.number} ${entry.title} ${entry.repository} ${entry.headBranch} ${entry.author?.login ?? ""}`
-    .toLowerCase()
-    .includes(normalizedQuery);
+  if (!hasRawQuoteSyntax(query)) return matchesPullRequestText(entry, query);
+  const rowText = pullRequestRowText(entry);
+  const literal = query.trim().toLowerCase();
+  if (literal.length === 0 || rowText.includes(literal)) return true;
+  const unquoted = pullRequestSearchText(query).toLowerCase();
+  return unquoted.length === 0 || rowText.includes(unquoted);
 }
 
 export function filterPullRequestsByInvolvement<Entry extends ScopedEntry>(
@@ -800,9 +815,7 @@ export function resolveSelectedEnvironmentId<Id extends string>(
   return knownEnvironmentIds.has(namedEnvironmentId) ? namedEnvironmentId : fallbackEnvironmentId;
 }
 
-/** Host search also matches bodies and commits absent from visible row fields. */
-export function scorePullRequestMatch(entry: PullRequestListEntry, query: string): number {
-  const needle = query.trim().toLowerCase();
+function scorePullRequestNeedle(entry: PullRequestListEntry, needle: string): number {
   if (needle.length === 0) return 0;
   const number = needle.replace(/^#/u, "");
   if (String(entry.number) === number) return 100;
@@ -817,6 +830,16 @@ export function scorePullRequestMatch(entry: PullRequestListEntry, query: string
   if (entry.repository.toLowerCase().includes(needle)) return 40;
   if (terms.some((term) => title.includes(term))) return 30;
   return 10;
+}
+
+/** Host search also matches bodies and commits absent from visible row fields. */
+export function scorePullRequestMatch(entry: PullRequestListEntry, query: string): number {
+  const literal = scorePullRequestNeedle(entry, query.trim().toLowerCase());
+  if (!hasRawQuoteSyntax(query)) return literal;
+  return Math.max(
+    literal,
+    scorePullRequestNeedle(entry, pullRequestSearchText(query).toLowerCase()),
+  );
 }
 
 export function rankPullRequestMatches<Entry extends PullRequestListEntry>(

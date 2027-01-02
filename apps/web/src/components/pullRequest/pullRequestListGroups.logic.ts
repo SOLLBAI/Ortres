@@ -11,7 +11,7 @@ import {
   filterPullRequestsByInvolvement,
   groupPullRequestsByInvolvement,
   matchesPullRequestFilters,
-  matchesPullRequestQuery,
+  matchesPullRequestText,
   partitionPullRequestsWithPriority,
   pullRequestEntryKey,
   pullRequestEntryViewer,
@@ -78,13 +78,13 @@ export function pullRequestGroups({
     // Filter text locally while results are pending or when the host has no text search.
     const matched = narrowedEntries.filter(
       (entry) =>
-        (answeredLocally && searchingHosts.has(entry.host)) || matchesPullRequestQuery(entry, text),
+        (answeredLocally && searchingHosts.has(entry.host)) || matchesPullRequestText(entry, text),
     );
     // Host search matches whole words, so it can miss loaded rows a partial word matches here.
     // Those follow the host's ranked answer rather than reshuffling it.
     const listed = new Set(matched.map(pullRequestEntryKey));
     const missed = narrowRows(baseline ?? []).filter(
-      (entry) => !listed.has(pullRequestEntryKey(entry)) && matchesPullRequestQuery(entry, text),
+      (entry) => !listed.has(pullRequestEntryKey(entry)) && matchesPullRequestText(entry, text),
     );
     return missed.length === 0 ? matched : [...matched, ...rankPullRequestMatches(missed, text)];
   })();

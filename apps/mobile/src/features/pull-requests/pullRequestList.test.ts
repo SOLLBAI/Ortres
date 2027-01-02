@@ -294,6 +294,23 @@ describe("mobile PR scan and filters", () => {
       ).map((row) => row.number),
     ).toEqual([1]);
   });
+  // regression: #5171 a quoted search phrase kept its quote marks and hid matching rows
+  it("finds a locally filtered row by a quoted phrase", () => {
+    const rows = [
+      entry(1, { title: "Add the welcome wizard" }),
+      entry(2, { title: "Unrelated work" }),
+      entry(3, { title: 'fix say "hi" there' }),
+      entry(4, { title: 'say "hi", there' }),
+    ];
+    const search = (query: string) =>
+      filterPullRequestList(rows, DEFAULT_PR_LIST_CONTROLS, {}, query, new Set(["github.com"])).map(
+        (row) => row.number,
+      );
+    expect(search('"welcome wizard"')).toEqual([1]);
+    expect(search(String.raw`"say \"hi\" there"`)).toContain(3);
+    expect(search(String.raw`"say \"hi\", there"`)).toEqual([4]);
+    expect(search("welcome wizard")).toEqual([1]);
+  });
   it("does not label unsupported review summaries as reviewed or match text locally on host-search results", () => {
     expect(
       filterPullRequestList(

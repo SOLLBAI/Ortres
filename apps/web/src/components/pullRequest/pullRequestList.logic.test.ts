@@ -16,6 +16,8 @@ import {
   findProjectForRepository,
   findScopedProject,
   mergePullRequestLists,
+  matchesPullRequestQuery,
+  matchesPullRequestText,
   pullRequestEntryKey,
   appendPullRequestListPage,
   pullRequestListCarryScope,
@@ -165,6 +167,37 @@ describe("pull request involvement filtering", () => {
     expect(
       filterPullRequestsByInvolvement(mixed, VIEWERS, "authored").map((item) => item.number),
     ).toEqual([1]);
+  });
+});
+
+describe("local pull request search", () => {
+  // regression: #5171 a quoted search phrase was matched with its quote marks still on
+  it("matches a quoted phrase against row text and leaves unquoted search as it was", () => {
+    const titled = entry({ number: 1, title: "Add the welcome wizard" });
+    const other = entry({ number: 2, title: "Unrelated work" });
+
+    expect(matchesPullRequestQuery(titled, '"welcome wizard"')).toBe(true);
+    expect(matchesPullRequestQuery(other, '"welcome wizard"')).toBe(false);
+    expect(matchesPullRequestText(titled, "welcome wizard")).toBe(true);
+    expect(matchesPullRequestQuery(titled, "welcome wizard")).toBe(true);
+    expect(matchesPullRequestQuery(titled, "welcome  wizard")).toBe(false);
+  });
+
+  it("matches literal quotes read from a raw query or already parsed search text", () => {
+    const quoted = entry({ number: 1, title: `say "hi" there` });
+    const unquoted = entry({ number: 2, title: "say hi there" });
+
+    expect(matchesPullRequestQuery(quoted, String.raw`"say \"hi\" there"`)).toBe(true);
+    expect(matchesPullRequestQuery(quoted, String.raw`"say \"hi\", there"`)).toBe(false);
+    expect(matchesPullRequestQuery(quoted, 'say "hi" there')).toBe(true);
+    expect(matchesPullRequestText(quoted, 'say "hi" there')).toBe(true);
+    expect(matchesPullRequestText(unquoted, 'say "hi" there')).toBe(false);
+    expect(
+      matchesPullRequestQuery(
+        entry({ number: 3, title: `say "hi", there` }),
+        String.raw`"say \"hi\", there"`,
+      ),
+    ).toBe(true);
   });
 });
 
