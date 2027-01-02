@@ -196,9 +196,25 @@ impl Core {
                     }
                 }
                 let next = next_scheduled_run_at(&trigger.schedule, DateTime(now), &self.zone);
-                if let Some(next) = next {
-                    self.store.trigger_set(&id, &format_iso(next.0)?).await?;
-                }
+                let Some(next) = next else {
+                    continue;
+                };
+                let next_text = match format_iso(next.0) {
+                    Ok(text) => text,
+                    Err(_) => {
+                        // One schedule's time far outside any calendar cannot hold back the rest.
+                        let mut warned = lock(&self.unrepresentable_schedules);
+                        if warned.insert(id.clone()) {
+                            drop(warned);
+                            tracing::warn!(
+                                trigger = id,
+                                "A scheduled workflow's next run time is out of range"
+                            );
+                        }
+                        continue;
+                    }
+                };
+                self.store.trigger_set(&id, &next_text).await?;
             }
         }
         Ok(())
