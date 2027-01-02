@@ -109,10 +109,28 @@ it("keeps the commit scope of a PR diff permalink", () => {
   const sha = "a".repeat(40);
   expect(pullRequestLinkCommit(`${url}/commits/${sha}#diff-abcR5`)).toBe(sha);
   expect(pullRequestLinkCommit(`${forgejo}/commits/${sha}#diff-abcR5`)).toBe(sha);
+  expect(pullRequestLinkCommit(`${url}/changes/${sha}#diff-abcR5`)).toBe(sha);
   expect(pullRequestLinkCommit(`${url}/files#diff-abcR5`)).toBeNull();
   expect(pullRequestLinkCommit(`${gitlab}/diffs?commit_id=${sha}#${"b".repeat(40)}`)).toBe(sha);
   expect(pullRequestLinkCommit(`${gitlab}/diffs?commit_id=main`)).toBeNull();
   expect(pullRequestLinkCommit(`${gitlab}?commit_id=${sha}`)).toBeNull();
+});
+
+it("reads Bitbucket tabs, commits and single-commit links on pull-requests paths", () => {
+  const bitbucket = "https://bitbucket.org/owner/repo/pull-requests/7";
+  const sha = "d".repeat(40);
+  expect(parsePullRequestAnchor(`${bitbucket}/diff`)).toEqual({ kind: "code" });
+  expect(parsePullRequestAnchor(`${bitbucket}/commits`)).toEqual({ kind: "commits" });
+  expect(parsePullRequestAnchor(`${bitbucket}/commits/${sha}`)).toEqual({ kind: "code" });
+  expect(pullRequestLinkCommit(`${bitbucket}/commits/${sha}`)).toBe(sha);
+});
+
+it("reads Azure DevOps pull request tabs from the _a query", () => {
+  const azure = "https://dev.azure.com/org/project/_git/repo/pullrequest/7";
+  expect(parsePullRequestAnchor(`${azure}?_a=files`)).toEqual({ kind: "code" });
+  expect(parsePullRequestAnchor(`${azure}?_a=files#unknown`)).toEqual({ kind: "code" });
+  expect(parsePullRequestAnchor(`${azure}?_a=commits`)).toEqual({ kind: "commits" });
+  expect(parsePullRequestAnchor(`${azure}?_a=overview`)).toBeNull();
 });
 
 it("reads GitLab file and line anchors, letting a removed old line win", () => {
