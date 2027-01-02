@@ -288,8 +288,9 @@ mod tests {
 
     #[test]
     fn leaves_every_history_it_does_not_know() {
-        let newer =
-            refused("INSERT INTO effect_sql_migrations (migration_id, name) VALUES (145, 'Next')");
+        let newer = refused(
+            "INSERT INTO effect_sql_migrations (migration_id, name) SELECT MAX(migration_id) + 1, 'Next' FROM effect_sql_migrations",
+        );
         assert!(newer.contains("from a newer version"), "{newer}");
         let none = refused("DROP TABLE effect_sql_migrations");
         assert!(none.contains("no migration history"), "{none}");
@@ -299,11 +300,12 @@ mod tests {
             "UPDATE effect_sql_migrations SET name = 'OrchestrationV2' WHERE migration_id = 53",
         );
         assert!(preview.contains("preview"), "{preview}");
-        let older_gap =
-            refused("DELETE FROM effect_sql_migrations WHERE migration_id IN (120, 144)");
+        let older_gap = refused(
+            "DELETE FROM effect_sql_migrations WHERE migration_id IN (120, (SELECT MAX(migration_id) FROM effect_sql_migrations))",
+        );
         assert!(older_gap.contains("from 121_"), "{older_gap}");
         let older_preview = refused(
-            "DELETE FROM effect_sql_migrations WHERE migration_id = 144;
+            "DELETE FROM effect_sql_migrations WHERE migration_id = (SELECT MAX(migration_id) FROM effect_sql_migrations);
              UPDATE effect_sql_migrations SET name = 'OrchestrationV2' WHERE migration_id = 53",
         );
         assert!(

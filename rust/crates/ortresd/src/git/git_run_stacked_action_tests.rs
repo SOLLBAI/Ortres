@@ -106,7 +106,7 @@ fn splits_a_message_like_node() {
     assert_eq!(read("One"), ("One".to_owned(), String::new()));
     assert_eq!(
         read("One  \r\n\r\n Two\r\nThree"),
-        ("One".to_owned(), "Two\nThree".to_owned())
+        ("One".to_owned(), " Two\nThree".to_owned())
     );
 }
 

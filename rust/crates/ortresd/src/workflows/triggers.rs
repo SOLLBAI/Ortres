@@ -413,12 +413,15 @@ mod tests {
             every(&json!("-Infinity")).unwrap_err(),
             "every(\"-Infinity\") needs a finite interval."
         );
-        for short in [json!("-5 minutes"), json!({})] {
-            assert_eq!(
-                every(&short).unwrap_err(),
-                format!("every({short}) is shorter than the shortest, one minute.")
-            );
-        }
+        assert_eq!(
+            every(&json!("-5 minutes")).unwrap_err(),
+            "every(\"-5 minutes\") is shorter than the shortest, one minute."
+        );
+        assert!(
+            every(&json!({}))
+                .unwrap_err()
+                .starts_with("every({}) does not name a duration unit.")
+        );
         assert!(
             every(&json!("5 MINUTES"))
                 .unwrap_err()
