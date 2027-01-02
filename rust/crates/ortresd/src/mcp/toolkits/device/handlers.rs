@@ -491,8 +491,24 @@ impl Devices<'_> {
             ));
         }
         let is_booted = |device: &&&Value| device.get("booted") == Some(&Value::Bool(true));
-        let booted = candidates.iter().find(is_booted);
-        Ok((*booted.unwrap_or(first)).clone())
+        // Another thread's open session holds the device; this thread's own does not.
+        let in_use = |device: &&&Value| {
+            items(state, "sessions").iter().any(|session| {
+                text(session, "threadId") != Some(self.thread_id)
+                    && text(session, "hostId") == text(device, "hostId")
+                    && text(session, "deviceId") == text(device, "id")
+            })
+        };
+        let chosen = candidates
+            .iter()
+            .find(|device| is_booted(device) && !in_use(device))
+            .or_else(|| candidates.iter().find(|device| !in_use(device)));
+        let Some(chosen) = chosen else {
+            return Err(refused(
+                "Every device is already in use by another thread. Call device_list to see which are open.",
+            ));
+        };
+        Ok((*chosen).clone())
     }
 
     async fn device_with_id(
