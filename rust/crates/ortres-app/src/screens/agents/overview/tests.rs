@@ -164,6 +164,12 @@ fn a_team_picture_can_be_removed_and_has_no_ready_made_icons(cx: &mut TestAppCon
     cx.update(|window, cx| {
         window.render_frame(cx);
         assert!(window.try_find("avatar-🦊").is_none());
+    });
+    // The two buttons show under the pointer only.
+    let over = cx.update(|window, _| window.find("team-picture-change").bounds().center());
+    cx.simulate_mouse_move(over, None, Modifiers::default());
+    cx.update(|window, cx| {
+        window.render_frame(cx);
         window.click("team-picture-remove", cx);
     });
     cx.run_until_parked();
