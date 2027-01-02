@@ -101,6 +101,45 @@ async fn a_stop_that_loses_the_race_to_the_result_is_owed() {
     assert_eq!(owed(&world).await, (json!(false), json!(1)));
 }
 
+/// A cancel confirmed here already told the parent; only a task that ends on its own wakes it.
+#[tokio::test]
+async fn a_cancel_from_here_records_the_task_without_waking_the_parent() {
+    let (world, run) = working().await;
+    for id in ["x", "y"] {
+        world
+            .dispatch(&remote_request(&run, id, json!({})))
+            .await
+            .unwrap();
+    }
+    world.ended("a", 1, "completed").await;
+    world.settled().await;
+    let cancelled = on_task(
+        "delegated_task.remote.complete",
+        "cancel-x",
+        json!({"status": "cancelled", "result": "Cancelled.", "stoppedThere": "stopped"}),
+    );
+    world.dispatch(&cancelled).await.unwrap();
+    let task = world.task(&task_id("remote:x")).await;
+    assert_eq!(task["status"], "cancelled");
+    assert_eq!(task["completionDelivery"]["state"], "disposed");
+    assert!(world.take_continuations().is_empty());
+
+    let done = json!({
+        "type": "delegated_task.remote.complete",
+        "commandId": "done-y",
+        "parentThreadId": "a",
+        "taskId": task_id("remote:y"),
+        "status": "completed",
+        "result": "Done",
+    });
+    world.dispatch(&done).await.unwrap();
+    world.settled().await;
+    let task = world.task(&task_id("remote:y")).await;
+    assert_eq!(task["status"], "completed");
+    assert_eq!(task["completionDelivery"]["state"], "claimed");
+    assert_eq!(world.take_continuations().len(), 1);
+}
+
 /// A finished task there may be followed up after the parent's turn, as a child here is; any other
 /// request needs a turn that works.
 #[tokio::test]
