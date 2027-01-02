@@ -90,9 +90,23 @@ pub async fn start(
         || host_power_monitor::make(None).snapshot(),
         |sample| sample.power,
     ));
+    let platform_power = options
+        .desktop_bootstrap
+        .as_ref()
+        .and_then(|given| given.host_fd)
+        .is_none();
     let following = tokio::spawn(async move {
+        let mut platform_tick = tokio::time::interval(std::time::Duration::from_secs(15));
+        platform_tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
         loop {
             tokio::select! {
+                _ = platform_tick.tick(), if platform_power => {
+                    if let Ok(Some(snapshot)) =
+                        tokio::task::spawn_blocking(host_power_monitor::platform_snapshot).await
+                    {
+                        policy.report_host_power(snapshot);
+                    }
+                }
                 changed = changes.changed() => {
                     if changed.is_err() {
                         return;
