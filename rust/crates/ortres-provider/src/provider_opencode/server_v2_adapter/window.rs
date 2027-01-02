@@ -585,7 +585,12 @@ impl OpenCode2Session {
         self.emit_text(state, turn, &block, kind, update, completed, None);
     }
 
-    fn on_tool_started(&self, state: &Arc<ThreadState>, turn: &Arc<ActiveTurn>, data: &Value) {
+    pub(super) fn on_tool_started(
+        &self,
+        state: &Arc<ThreadState>,
+        turn: &Arc<ActiveTurn>,
+        data: &Value,
+    ) {
         let (id, name) = (text_at(data, "id"), text_at(data, "name"));
         turn.fields().closing_text = None;
         match name.as_str() {
@@ -603,7 +608,12 @@ impl OpenCode2Session {
         }
     }
 
-    fn on_tool_called(&self, state: &Arc<ThreadState>, turn: &Arc<ActiveTurn>, data: &Value) {
+    pub(super) fn on_tool_called(
+        &self,
+        state: &Arc<ThreadState>,
+        turn: &Arc<ActiveTurn>,
+        data: &Value,
+    ) {
         let id = text_at(data, "id");
         if let Some(call) = call_of(state, turn, data) {
             let input = data.get("input");
@@ -627,7 +637,7 @@ impl OpenCode2Session {
         self.emit_tool(state, turn, &id, WorkStatus::Running, None);
     }
 
-    async fn on_tool_success(
+    pub(super) async fn on_tool_success(
         self: &Arc<Self>,
         state: &Arc<ThreadState>,
         turn: &Arc<ActiveTurn>,
@@ -748,7 +758,7 @@ impl OpenCode2Session {
         self.sync_roster_ancestors(state);
     }
 
-    fn on_tool_failed(
+    pub(super) fn on_tool_failed(
         self: &Arc<Self>,
         state: &Arc<ThreadState>,
         turn: &Arc<ActiveTurn>,

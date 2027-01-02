@@ -1051,6 +1051,96 @@ async fn keeps_a_turn_open_after_a_reconnect() {
     run.finish().await;
 }
 
+// TS: "replayed tools follow the live rules"
+#[tokio::test]
+async fn replayed_tools_follow_the_live_rules() {
+    let question = json!({
+        "type": "tool",
+        "id": "call_question",
+        "name": "question",
+        "executed": true,
+        "state": {
+            "status": "completed",
+            "input": { "questions": [{ "question": "Pick one" }] },
+            "content": [{ "type": "text", "text": "Picked" }],
+            "metadata": {},
+        },
+    });
+    let shell = json!({
+        "type": "tool",
+        "id": "call_shell",
+        "name": "shell",
+        "executed": true,
+        "state": {
+            "status": "completed",
+            "input": { "command": "sleep 600" },
+            "content": [{ "type": "text", "text": "Launched" }],
+            "metadata": { "shellID": "sh_replayed" },
+        },
+    });
+    let aborted = json!({
+        "type": "tool",
+        "id": "call_aborted",
+        "name": "edit",
+        "executed": true,
+        "state": {
+            "status": "error",
+            "input": { "path": "notes.txt" },
+            "content": [],
+            "metadata": {},
+            "error": { "type": "aborted", "message": "The tool was cancelled." },
+        },
+    });
+    let answer = assistant(
+        "msg_assistant_replayed",
+        2,
+        json!([
+            { "type": "text", "text": "Working" },
+            question,
+            shell,
+            aborted,
+        ]),
+    );
+    let history = json!([
+        idle("msg_idle_replayed", 3),
+        answer,
+        said(PROMPT_ID, 1, "hi"),
+    ]);
+    let entries = all([
+        prompt_recorded(),
+        recovered(Vec::new(), &[SESSION], history),
+        vec![
+            out("shell.output", json!({ "id": "sh_replayed" })),
+            reply(
+                "shell.output",
+                located(json!({ "output": "", "cursor": 0, "size": 0, "truncated": false })),
+            ),
+        ],
+    ]);
+    let (run, thread) = Run::resumed(entries, Options::default()).await;
+    run.start(turn_input(&thread)).await.unwrap();
+    let events = run.ended(1).await;
+    let item_of = |native_id: &str| {
+        rows(&events, "turn_item.updated")
+            .into_iter()
+            .filter_map(|mut event| {
+                let item = event["turnItem"].take();
+                item["nativeItemRef"]["nativeId"]
+                    .as_str()
+                    .is_some_and(|id| id.ends_with(native_id))
+                    .then_some(item)
+            })
+            .next_back()
+    };
+    assert!(item_of("call_question").is_none());
+    assert_eq!(item_of("sh_replayed").unwrap()["status"], json!("running"));
+    assert_eq!(
+        item_of("call_aborted").unwrap()["status"],
+        json!("interrupted")
+    );
+    run.finish().await;
+}
+
 // TS: "continues a reply still streaming at reconnect from the text already shown"
 #[tokio::test]
 async fn continues_a_reply_still_streaming_at_reconnect() {
