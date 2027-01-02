@@ -586,7 +586,7 @@ impl<H: ClaudeSessionHost> ClaudeSessionRuntime<H> {
 
     /// `owedWakeTasksForNativeThread`: tasks the thread still lists although the roster dropped
     /// them, because their end has not reached the agent.
-    pub(super) fn owed_wake_tasks(&self, native_thread_id: &str) -> Vec<Value> {
+    pub fn owed_wake_tasks(&self, native_thread_id: &str) -> Vec<Value> {
         self.last_provider_thread
             .get(native_thread_id)
             .and_then(|thread| thread.get("pendingBackgroundTasks"))

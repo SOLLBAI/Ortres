@@ -7,14 +7,16 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 use futures::StreamExt;
+use ortres_provider::provider_core::server_provider_adapter::ProviderAdapterV2SessionRuntime;
+use ortres_store::thread_records::records::ThreadRecords;
 use ortres_store::thread_records::{ProjectionRecordField, ProjectionRecordFilter};
 use serde_json::{Value, json};
 
 use crate::background_projections::BackgroundProjections;
-use crate::orchestrator::helpers::text;
+use crate::orchestrator::helpers::{find, text};
 use crate::orchestrator::scope::{self, Scope, ScopeRef};
-use crate::provider_session_manager::ProviderSessionClock;
 use crate::provider_session_manager::fibers::{Fiber, FiberScope};
+use crate::provider_session_manager::{ProviderSessionClock, ProviderSessionManagerV2Shape};
 use crate::pull_request_sync_reactor::support::{Failure, fork_parked, log_skipped};
 use crate::pull_request_sync_reactor::{BackgroundOrchestrator, ServerActivation};
 use crate::run_execution_service::RunExecutionServerSettings;
@@ -38,6 +40,7 @@ pub struct IdleCompactionServices {
     pub projections: Arc<dyn BackgroundProjections>,
     pub settings: Arc<dyn RunExecutionServerSettings>,
     pub clock: Arc<dyn ProviderSessionClock>,
+    pub provider_sessions: Option<Arc<dyn ProviderSessionManagerV2Shape>>,
     pub activation: ServerActivation,
 }
 
@@ -154,6 +157,9 @@ impl IdleCompactionServices {
                 self.clock.sleep(Duration::from_millis(wait_ms)).await;
                 continue;
             }
+            if window.has_native_background_work && self.background_wake_owed(&records).await {
+                return Ok(());
+            }
             let command = json!({
                 "type": "message.dispatch",
                 // One compaction per completed run, even across duplicate events.
@@ -170,6 +176,29 @@ impl IdleCompactionServices {
             self.orchestrator.dispatch(command).await?;
             return Ok(());
         }
+    }
+
+    /// An owed wake is about to start its own run; a `/compact` now would get ahead of it.
+    async fn background_wake_owed(&self, records: &ThreadRecords) -> bool {
+        let Some(sessions) = &self.provider_sessions else {
+            return false;
+        };
+        let Some(provider_thread) = find(
+            &records.provider_threads,
+            text(&records.thread, "activeProviderThreadId"),
+        ) else {
+            return false;
+        };
+        let Some(session_id) = text(provider_thread, "providerSessionId") else {
+            return false;
+        };
+        let Ok(Some(session)) = sessions.get(session_id).await else {
+            return false;
+        };
+        let Some(owed) = session.owes_background_wake(provider_thread.clone()) else {
+            return false;
+        };
+        owed.await
     }
 }
 

@@ -85,6 +85,10 @@ pub async fn start(
         projections: sql.clone(),
         settings: settings.clone(),
         clock: Arc::clone(clock),
+        provider_sessions: Some(Arc::clone(&runtime.provider_sessions)
+            as Arc<
+                dyn ortres_orchestration::provider_session_manager::ProviderSessionManagerV2Shape,
+            >),
         activation: None,
     });
     let questions = DelegatedTaskQuestionReactor::new(DelegatedTaskQuestionServices {

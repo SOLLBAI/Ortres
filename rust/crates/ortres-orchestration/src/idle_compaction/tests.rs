@@ -172,6 +172,7 @@ async fn run_service(
         projections: world.clone(),
         settings: world.clone(),
         clock: world.clock.clone(),
+        provider_sessions: None,
         activation: None,
     });
     service.start();
@@ -265,6 +266,75 @@ async fn loads_history_only_for_eligible_idle_compaction() {
             "{settings}"
         );
     }
+}
+
+#[test]
+fn a_background_command_allows_compaction_while_scheduled_work_does_not() {
+    let base = records(10 * MINUTE_MS);
+    assert!(
+        !idle_compaction_window(&base, NOW_MS)
+            .unwrap()
+            .has_native_background_work
+    );
+
+    let mut command = base.clone();
+    command.turn_items.push(json!({
+        "id": "item-1",
+        "type": "command_execution",
+        "status": "running",
+        "runId": "run-1",
+        "input": "sleep 9",
+    }));
+    let window =
+        idle_compaction_window(&command, NOW_MS).expect("compacts while a background command runs");
+    assert!(window.has_native_background_work);
+
+    let mut scheduled = base.clone();
+    scheduled.provider_threads[0]["pendingBackgroundTasks"] = json!([{
+        "taskId": "claude-scheduled-wakeup",
+        "description": "Scheduled wakeup",
+        "kind": "background_task",
+    }]);
+    assert_eq!(idle_compaction_window(&scheduled, NOW_MS), None);
+
+    let mut cron = base.clone();
+    cron.provider_threads[0]["pendingBackgroundTasks"] = json!([{
+        "taskId": "claude-session-cron:daily",
+        "description": "Scheduled job",
+        "kind": "command",
+    }]);
+    assert_eq!(idle_compaction_window(&cron, NOW_MS), None);
+
+    let mut task = base;
+    task.provider_threads[0]["pendingBackgroundTasks"] = json!([{
+        "taskId": "task-1",
+        "description": "Build",
+        "kind": "command",
+    }]);
+    let window = idle_compaction_window(&task, NOW_MS)
+        .expect("compacts while a background command task runs");
+    assert!(window.has_native_background_work);
+}
+
+#[tokio::test]
+async fn compacts_an_idle_thread_with_a_background_command() {
+    let settings = json!({
+        "idleCompaction": "beforeCacheExpires",
+        "providerInstances": { "claudeAgent": { "driver": "claudeAgent", "enabled": true } },
+    });
+    let mut records = records(10 * MINUTE_MS);
+    records.turn_items.push(json!({
+        "id": "item-1",
+        "type": "command_execution",
+        "status": "running",
+        "runId": "run-1",
+        "input": "sleep 9",
+    }));
+    let ended = completed(&records.runs[0]);
+    let world = run_service(records, settings, vec![ended], 9 * MINUTE_MS).await;
+    let dispatched = world.dispatched.lock().unwrap().clone();
+    assert_eq!(dispatched.len(), 1);
+    assert_eq!(dispatched[0]["text"], "/compact");
 }
 
 #[tokio::test]
