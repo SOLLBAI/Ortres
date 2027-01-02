@@ -60,20 +60,34 @@ fn log(opened: &Opened, cx: &mut VisualTestContext) -> Vec<Value> {
 }
 
 #[gpui_kit::test]
-fn the_way_to_the_first_message_hides_no_message(cx: &mut TestAppContext) {
+fn the_chat_jump_buttons_stack_beside_the_messages(cx: &mut TestAppContext) {
     let (opened, cx) = open(|_| {}, cx);
     cx.simulate_resize(size(px(600.), px(320.)));
+    opened.chat.update(cx, |chat, cx| {
+        chat.rows.state.scroll_to(ListOffset {
+            item_ix: 1,
+            offset_in_item: px(0.),
+        });
+        cx.notify();
+    });
     for _ in 0..3 {
         opened.chat.update(cx, |_, cx| cx.notify());
         cx.update(|window, cx| window.render_frame(cx));
     }
-    let end = opened.chat.read_with(cx, |chat, _| {
-        let list = &chat.rows.state;
-        assert!(list.max_offset_for_scrollbar().y > px(0.));
-        list.viewport_bounds().bottom()
+    let viewport = opened.chat.read_with(cx, |chat, _| {
+        assert!(chat.rows.state.max_offset_for_scrollbar().y > px(0.));
+        chat.rows.state.viewport_bounds()
     });
-    let button = cx.update(|window, _| window.find("chat-first").bounds());
-    assert!(button.top() >= end, "{button:?} {end:?}");
+    let (up, down) = cx.update(|window, _| {
+        (
+            window.find("chat-first").bounds(),
+            window.find("chat-latest").bounds(),
+        )
+    });
+    assert_eq!(up.right(), down.right());
+    assert!(up.bottom() < down.top());
+    assert!(up.left() >= viewport.right());
+    assert!(down.left() >= viewport.right());
 }
 
 #[gpui_kit::test]

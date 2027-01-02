@@ -86,13 +86,18 @@ impl Chat {
             self.rows.state.clone(),
             cx.processor(|this, index: usize, _, cx| this.row(index, cx)),
         );
-        pane.child(rows.w_full().flex_1().min_h(crate::ui::LEAST_LIST_HEIGHT))
-            .children(self.jumps(theme, cx))
+        pane.flex_row()
+            .child(
+                rows.flex_1()
+                    .min_w_0()
+                    .h_full()
+                    .min_h(crate::ui::LEAST_LIST_HEIGHT),
+            )
+            .children(self.jumps(cx))
     }
 
-    /// To the first message, and back to the latest with a count of the new ones. They have a line
-    /// of their own below the messages, as they would hide the buttons of a message under them.
-    fn jumps(&self, theme: &Theme, cx: &Context<Self>) -> Option<Div> {
+    /// Keep the jumps beside the message viewport so they cannot cover a message's actions.
+    fn jumps(&self, cx: &Context<Self>) -> Option<Div> {
         let state = &self.rows.state;
         let at_top = state.logical_scroll_top().item_ix == 0
             && state.logical_scroll_top().offset_in_item <= px(0.);
@@ -135,18 +140,19 @@ impl Chat {
                 .on_click(latest)
                 .into_any_element(),
         });
-        let line = div()
-            .flex_none()
-            .h(px(36.))
-            .px_4()
-            .flex()
-            .items_center()
-            .justify_end()
-            .gap(px(6.))
-            .text_color(theme.colors.foreground)
-            .children(up)
-            .children(down);
-        Some(line)
+        Some(
+            div()
+                .flex_none()
+                .flex()
+                .flex_col()
+                .items_end()
+                .justify_end()
+                .pr_4()
+                .pb_1()
+                .gap(px(6.))
+                .children(up)
+                .children(down),
+        )
     }
 
     fn row(&self, index: usize, cx: &mut Context<Self>) -> AnyElement {
