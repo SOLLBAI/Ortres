@@ -80,6 +80,10 @@ harness = false
 name = "blur"
 harness = false
 
+[[test]]
+name = "look"
+harness = false
+
 [features]
 # Only the `shots` program needs the driver; the app is built without it.
 shots = ["gpui-kit/driver-in-release"]
