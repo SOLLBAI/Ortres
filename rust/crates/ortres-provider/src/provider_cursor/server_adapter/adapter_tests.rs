@@ -2310,6 +2310,54 @@ async fn fills_a_cursor_task_child_from_its_saved_steps_where_live_updates_fell_
     );
 }
 
+#[tokio::test]
+async fn keeps_saved_cursor_task_steps_without_call_ids_as_separate_child_items() {
+    let saved_read = |path: &str| json!({ "type": "read", "args": { "path": path } });
+    let (events, child_thread_id) = run_cursor_task_turn(
+        vec![],
+        json!([
+            { "toolCall": { "readToolCall": {
+                "args": { "path": "one.json" },
+                "result": { "success": {} },
+            } } },
+            { "toolCall": { "readToolCall": {
+                "args": { "path": "two.json" },
+                "result": { "success": {} },
+            } } },
+            { "type": "toolCall", "message": saved_read("three.json") },
+            { "type": "toolCall", "message": saved_read("four.json") },
+            read_step("1", "five.json"),
+        ]),
+    )
+    .await;
+    let mut item_ids_by_title = BTreeMap::new();
+    for event in of_type(&events, "turn_item.updated") {
+        let item = &event["turnItem"];
+        if item["threadId"] != child_thread_id || item["type"] != "dynamic_tool" {
+            continue;
+        }
+        item_ids_by_title.insert(
+            item["title"].as_str().unwrap_or_default().to_owned(),
+            item["id"].as_str().unwrap_or_default().to_owned(),
+        );
+    }
+    assert_eq!(
+        item_ids_by_title
+            .keys()
+            .map(String::as_str)
+            .collect::<Vec<_>>(),
+        [
+            "Read five.json",
+            "Read four.json",
+            "Read one.json",
+            "Read three.json",
+            "Read two.json",
+        ]
+    );
+    let unique: std::collections::HashSet<&String> = item_ids_by_title.values().collect();
+    assert_eq!(unique.len(), 5);
+}
+
 // adapter.test.ts:2445
 #[tokio::test]
 async fn keeps_the_last_256_kib_of_streamed_shell_output_when_the_result_carries_none() {
