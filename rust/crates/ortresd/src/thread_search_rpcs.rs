@@ -22,6 +22,7 @@ use std::cmp::Ordering;
 use std::collections::{HashMap, HashSet};
 
 use ortres_fs::collation::{Unsortable, ascii_sortable};
+use ortres_shared::date_parse::date_parse;
 use ortres_shared::js_text::{is_js_space, locale_compare};
 use ortres_shared::palette_search::{
     MessageSearchHit, RankMessageOptions, ThreadOpenPick, ThreadOpenStats, ThreadSearchOptions,
@@ -195,22 +196,20 @@ fn thread_open_stats(value: &Value) -> Option<ThreadOpenStats> {
     })
 }
 
-/// `Date.parse` of a stored ISO date; other forms go to Node.
+/// A stored date. Hosts write more forms than the server does, such as one without
+/// milliseconds.
 fn epoch_ms(iso: &str) -> Option<f64> {
-    crate::iso::parse(iso).map(|millis| millis as f64)
+    date_parse(iso).map(|millis| millis as f64)
 }
 
-/// `threadPullRequestUpdatedAtMs`; `None` for a date only Node can read.
-fn pull_request_updated_at_ms(link: &Value) -> Option<f64> {
-    let updated_at = link
-        .get("snapshot")
+/// `threadPullRequestUpdatedAtMs`; a date that cannot be read sorts last.
+fn pull_request_updated_at_ms(link: &Value) -> f64 {
+    link.get("snapshot")
         .and_then(|snapshot| snapshot.get("updatedAt"))
-        .and_then(Value::as_str);
-    let value = match updated_at {
-        Some(value) => value,
-        None => link.get("linkedAt")?.as_str()?,
-    };
-    epoch_ms(value)
+        .and_then(Value::as_str)
+        .or_else(|| link.get("linkedAt").and_then(Value::as_str))
+        .and_then(epoch_ms)
+        .unwrap_or(f64::NEG_INFINITY)
 }
 
 fn search_pull_request(link: &Value, title: Option<String>) -> Option<ThreadSearchPullRequest> {
@@ -244,8 +243,8 @@ pub fn thread_search_pull_requests(thread: &Value) -> Option<Vec<ThreadSearchPul
         let mut visible = links
             .iter()
             .filter(|link| link.get("source").and_then(Value::as_str) != Some("stack-dismissed"))
-            .map(|link| Some((pull_request_updated_at_ms(link)?, link)))
-            .collect::<Option<Vec<_>>>()?;
+            .map(|link| (pull_request_updated_at_ms(link), link))
+            .collect::<Vec<_>>();
         visible.sort_by(|left, right| right.0.partial_cmp(&left.0).unwrap_or(Ordering::Equal));
         for (index, (_, link)) in visible.into_iter().enumerate() {
             let title = if index < SEARCHED_PULL_REQUEST_TITLES {
@@ -1128,5 +1127,54 @@ mod tests {
             numbers,
             vec![(9, None), (3, Some("Three".to_owned())), (1, None)]
         );
+    }
+
+    #[test]
+    fn thread_search_rpcs_read_host_and_unreadable_pull_request_dates() {
+        let link = |number: u64, updated: &str| {
+            json!({ "repository": "o/r", "number": number, "url": "u", "source": "manual",
+                    "linkedAt": "2026-01-01T00:00:00.000Z",
+                    "snapshot": { "updatedAt": updated } })
+        };
+        let thread = json!({ "pullRequests": [
+            link(1, "soon"),
+            link(2, "2026-01-02T00:00:00Z"),
+            link(3, "2026-01-03T00:00:00+00:00"),
+        ] });
+        let numbers: Vec<u64> = thread_search_pull_requests(&thread)
+            .expect("pull requests")
+            .into_iter()
+            .map(|pull_request| pull_request.number)
+            .collect();
+        assert_eq!(numbers, vec![3, 2, 1]);
+    }
+
+    #[test]
+    fn thread_search_rpcs_search_older_settled_threads_with_host_dates() {
+        let goldens: Value = serde_json::from_str(OLDER_SETTLED_GOLDENS).expect("goldens");
+        let connection = database(&goldens, true);
+        let request = parse_search_threads(&json!({
+            "query": "falcon",
+            "olderSettledBefore": "2026-09-27T08:20:00.000Z",
+        }))
+        .expect("a local request");
+        for updated in ["2026-09-01T00:00:00Z", "not a date"] {
+            connection
+                .execute(
+                    "UPDATE orchestration_v2_projection_threads
+                     SET payload_json = json_set(payload_json,
+                         '$.pullRequests[0].snapshot.updatedAt', ?1)
+                     WHERE thread_id = 'thread:pr'",
+                    [updated],
+                )
+                .expect("change the date");
+            assert!(
+                matches!(
+                    search_threads_rpc_answer(&connection, &request, 0.0),
+                    Some(Ok(_))
+                ),
+                "{updated}"
+            );
+        }
     }
 }
