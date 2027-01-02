@@ -8,9 +8,11 @@
 
 mod dll_search;
 mod file_change;
+mod window_picture;
 
 pub use dll_search::restrict_dll_search;
 pub use file_change::{FileChange, file_change};
+pub use window_picture::{WindowPicture, active_window_picture};
 
 use std::collections::BTreeMap;
 use std::ffi::{OsStr, OsString};

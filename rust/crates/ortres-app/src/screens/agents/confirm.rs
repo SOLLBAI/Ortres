@@ -200,13 +200,17 @@ impl Render for Confirm {
             .items_center()
             .justify_center()
             .p_4()
-            .bg(theme.dialog_backdrop())
             .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
                 if event.keystroke.key == "escape" {
                     cx.stop_propagation();
                     this.answer(Answer::Cancelled, window, cx);
                 }
             }))
+            .child(crate::ui::behind::veil(
+                "agents-confirm-shade",
+                theme.dialog_backdrop(),
+                Size::default(),
+            ))
             .child(card);
         // Over the page's other dialogs, whatever place asks.
         deferred(anchored().position(point(px(0.), px(0.))).child(layer)).with_priority(12)
