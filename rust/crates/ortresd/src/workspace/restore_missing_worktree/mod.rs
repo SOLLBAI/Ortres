@@ -21,6 +21,7 @@ use crate::project::project_service::{
 use crate::workspace::workspace_folders::TaskFolder;
 use crate::workspace::workspace_lease::with_workspace_lease;
 use crate::workspace_paths::path_resolve;
+use crate::worktree_trash::{clean_trash_siblings, remove_tree};
 use crate::worktrees_directory::{dirname, join};
 
 #[cfg(test)]
@@ -235,7 +236,7 @@ fn is_leftover_folder(worktree_path: &str) -> std::io::Result<bool> {
 /// Anything that came in since the check stays, and Git then refuses the folder.
 fn clear_leftovers(worktree_path: &str) -> std::io::Result<()> {
     for name in LEFTOVER_WORKTREE_ENTRIES {
-        match std::fs::remove_dir_all(join(worktree_path, name)) {
+        match remove_tree(Path::new(&join(worktree_path, name))) {
             Err(error) if error.kind() != std::io::ErrorKind::NotFound => return Err(error),
             _ => {}
         }
@@ -296,7 +297,7 @@ impl SetAside {
 
     async fn settle(mut self, recreated: bool) {
         if let Some(aside) = self.end(recreated) {
-            let deleted = blocking(move || std::fs::remove_dir_all(aside)).await;
+            let deleted = blocking(move || remove_tree(&aside)).await;
             if let Err(cause) = deleted {
                 self.warn(&cause);
             }
@@ -312,7 +313,9 @@ impl Drop for SetAside {
         if let Some(aside) = self.end(false)
             && let Ok(runtime) = tokio::runtime::Handle::try_current()
         {
-            runtime.spawn_blocking(move || std::fs::remove_dir_all(aside));
+            runtime.spawn_blocking(move || {
+                let _ = remove_tree(&aside);
+            });
         }
     }
 }
@@ -498,6 +501,8 @@ impl RestoreMissingWorktree {
                     branch,
                     "recreating missing worktree"
                 );
+                let cleanup = worktree_path.clone();
+                blocking(move || clean_trash_siblings(&cleanup)).await;
                 if self.is_leftover_folder(&worktree_path).await {
                     self.recreate_over_leftovers(&repository_path, &worktree_path, branch)
                         .await
@@ -555,6 +560,8 @@ impl RestoreMissingWorktree {
         let Ok(Some(project)) = deps.projects.get_by_id(&thread.project_id, false).await else {
             return Ok(None);
         };
+        let cleanup = worktree_path.to_owned();
+        blocking(move || clean_trash_siblings(&cleanup)).await;
         tracing::warn!(
             thread_id = thread.id,
             worktree_path,

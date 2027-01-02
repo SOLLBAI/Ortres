@@ -1501,8 +1501,8 @@ mod tests {
                 names.insert(place, (recorded.to_owned(), path.to_owned()));
             }
             let expected = match case["exit"].get("err") {
-                // Recorded on macOS. On Windows Node looks for changes itself before Git does.
-                Some(_) if cfg!(windows) && name == "worktree.remove.dirty" => {
+                // Recorded on macOS, where Node let Git look for changes before removing.
+                Some(_) if name == "worktree.remove.dirty" => {
                     let path = payload["path"].as_str().expect("path");
                     Err(json!({
                         "_tag": "GitCommandError",

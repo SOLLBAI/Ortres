@@ -840,6 +840,7 @@ mod workspace_document;
 mod workspace_paths;
 mod worktree_checkout_cache;
 mod worktree_thread_ids;
+mod worktree_trash;
 mod worktrees_directory;
 
 use anyhow::bail;

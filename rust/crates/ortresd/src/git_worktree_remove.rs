@@ -28,7 +28,7 @@ pub fn remove_args(worktree_path: &str, force: bool) -> Vec<String> {
     args
 }
 
-/// The Windows path's last step: `["worktree", "remove", "--force", "--force", "--", path]`.
+/// The last step after the folder is moved aside: `["worktree", "remove", "--force", "--force", "--", path]`.
 pub fn final_remove_args(worktree_path: &str) -> Vec<String> {
     vec![
         "worktree".to_string(),
@@ -245,7 +245,7 @@ mod tests {
     }
 
     #[test]
-    fn builds_the_final_windows_removal_arguments() {
+    fn builds_the_final_removal_arguments() {
         assert_eq!(
             final_remove_args("C:\\w\\f"),
             strings(&["worktree", "remove", "--force", "--force", "--", "C:\\w\\f",])
