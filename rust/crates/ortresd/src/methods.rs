@@ -17,6 +17,8 @@ use crate::layout_command_approval_writes::{ApproveLayoutCommandsInput, approve_
 use crate::list_entries;
 use crate::orchestrator_runtime::{card_methods, client_methods, import_session, project_methods};
 use crate::owned_tables::{Caller, OwnedTables};
+use crate::policy::managed_policy::{self, ManagedPolicy};
+use crate::policy::managed_providers::disallowed_driver_reason;
 use crate::preview::port_scanner::rpc as preview_ports;
 use crate::preview::sessions_rpc as preview_sessions;
 use crate::project::node_projects;
@@ -2953,6 +2955,9 @@ fn with_environment_tools(
             if prepare_managed_policy {
                 return Err(hand_back_because(HandBack::Unsupported));
             }
+            if let Some(refusal) = acp_registry_refusal(managed_policy::in_force()) {
+                return Err(refusal);
+            }
             registry.prepare(vcs.node(), &payload).await
         }
         .boxed()
@@ -3263,6 +3268,16 @@ pub(crate) fn missing_scope(scope: &str) -> Failure {
         "requiredScope": legacy_parent(scope),
         "requiredPermission": scope,
     }))
+}
+
+fn acp_registry_refusal(policy: Option<&Arc<ManagedPolicy>>) -> Option<Failure> {
+    let summary = policy?.summary.as_ref();
+    let message = disallowed_driver_reason(summary, "acpRegistry")?;
+    Some(Failure::Fail(json!({
+        "_tag": "AcpRegistryOperationError",
+        "reason": "install_failed",
+        "message": message,
+    })))
 }
 
 /// `ProviderSetupError` in packages/contracts/src/providerSetup.ts.

@@ -134,6 +134,7 @@ impl ServerListTextGeneratorModels {
         settings_path: PathBuf,
         secrets_dir: PathBuf,
         managed_policy: bool,
+        policy: Option<&Value>,
         secrets: SecretResolver,
     ) -> Self {
         let get_settings: GetSettings = Arc::new(move || {
@@ -143,7 +144,7 @@ impl ServerListTextGeneratorModels {
                 .boxed()
         });
         Self {
-            text_generators: make(Arc::clone(&get_settings), None, secrets),
+            text_generators: make(Arc::clone(&get_settings), policy, secrets),
             get_settings,
             answers: !managed_policy,
         }
@@ -190,6 +191,7 @@ pub fn service(
             settings_path.to_path_buf(),
             secrets_dir.to_path_buf(),
             managed_policy,
+            crate::policy::managed_policy::in_force().and_then(|policy| policy.summary.as_ref()),
             secrets,
         )
     })

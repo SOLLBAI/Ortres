@@ -103,6 +103,13 @@ pub fn ceiling<T: serde::de::DeserializeOwned>() -> Option<T> {
     in_force().and_then(|policy| max_runtime_mode(policy))
 }
 
+/// `McpOAuth.runtimeModeCeiling`: what the screen that approves an agent says of the limit.
+pub fn approval_ceiling(policy: &ManagedPolicy) -> Option<Value> {
+    let summary = policy.summary.as_ref()?;
+    let mode = summary.pointer("/limits/maxRuntimeMode")?;
+    Some(json!({ "organization": summary.get("organization")?, "maxRuntimeMode": mode }))
+}
+
 /// [`ceiling`] as the orchestrator's dispatch limits read it.
 pub fn dispatch_ceiling() -> Option<dispatch_mode_limit::RuntimeMode> {
     let mode = in_force()?
@@ -326,3 +333,23 @@ pub mod windows_registry;
 #[cfg(test)]
 #[path = "managed_policy_tests.rs"]
 mod managed_policy_tests;
+
+#[cfg(test)]
+#[allow(clippy::expect_used)]
+mod approval_tests {
+    use super::*;
+
+    #[test]
+    fn tells_the_approval_screen_the_ceiling() {
+        let document = json!({
+            "schemaVersion": 1,
+            "organization": "Example Corp",
+            "limits": { "maxRuntimeMode": "auto" },
+        });
+        let policy = from_document("policy.json", Some(document), "linux").expect("a policy");
+        assert_eq!(
+            approval_ceiling(&policy),
+            Some(json!({ "organization": "Example Corp", "maxRuntimeMode": "auto" }))
+        );
+    }
+}

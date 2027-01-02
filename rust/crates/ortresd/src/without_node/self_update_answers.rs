@@ -55,7 +55,7 @@ impl Server {
             "desktopHostControlFd": null,
             "launcherProtocol": self.is_supervised.then_some(LAUNCHER_PROTOCOL),
             "releaseBaseUrl": std::env::var(CLI_RELEASE_BASE_URL_ENV).ok(),
-            // A server without Node does not start where a policy applies.
+            // A policy that limits updates keeps the server from starting.
             "policy": null,
             "runsWithoutNode": true,
         })

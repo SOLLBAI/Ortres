@@ -482,6 +482,20 @@ impl SettingsClient {
 /// Fails with a `ServerSettingsError`.
 type ReadOwned = Box<dyn Fn(SettingsClient) -> Result<Value, Value> + Send + Sync>;
 
+/// The settings in force at a path, asked of their owner.
+pub type OwnerRead = fn(&Path) -> Option<Value>;
+
+fn owned_settings(path: &Path) -> Option<Value> {
+    let (owned, read) = OWNED.get()?;
+    (owned == path).then(|| read(SettingsClient::default()).ok())?
+}
+
+/// Under a managed policy the settings file does not hold what the policy sets, so a reader of
+/// it asks this instead. `None` without a policy.
+pub fn under_policy() -> Option<OwnerRead> {
+    crate::policy::managed_policy::in_force().map(|_| owned_settings as OwnerRead)
+}
+
 /// The settings file that this process owns, which it does only without Node, and how to read it.
 static OWNED: OnceLock<(PathBuf, ReadOwned)> = OnceLock::new();
 

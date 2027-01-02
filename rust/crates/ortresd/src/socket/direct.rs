@@ -51,6 +51,7 @@ use crate::rpc_log::{self, Outcome};
 use crate::server_get_thread_inference_stop;
 use crate::server_list_text_generator_models::LIST_TEXT_GENERATOR_MODELS;
 use crate::server_settings::SettingsClient;
+use crate::server_settings::{OwnerRead, under_policy};
 use crate::settings_secret_value::is_secret_reference;
 use crate::socket_e2ee::{self, ClientSocket, MAX_FRAME_BYTES, ServerIdentity, text_of};
 use crate::vcs_branch::{self, VcsState};
@@ -144,14 +145,17 @@ impl Rules {
     };
 
     /// `None` when they are not known, which must not let anyone in.
-    fn read(source: &SettingsSource) -> Option<Self> {
+    fn read(source: &SettingsSource, owner: Option<OwnerRead>) -> Option<Self> {
         if source.managed_policy {
             return None;
         }
-        let settings: Map<String, Value> = match std::fs::read(&source.path) {
-            Ok(raw) => serde_json::from_slice(&raw).ok()?,
-            Err(error) if error.kind() == ErrorKind::NotFound => return Some(Self::DEFAULT),
-            Err(_) => return None,
+        let settings: Map<String, Value> = match owner {
+            Some(owner) => owner(&source.path)?.as_object()?.clone(),
+            None => match std::fs::read(&source.path) {
+                Ok(raw) => serde_json::from_slice(&raw).ok()?,
+                Err(error) if error.kind() == ErrorKind::NotFound => return Some(Self::DEFAULT),
+                Err(_) => return None,
+            },
         };
         Some(Self {
             transport: match settings.get("remoteTransportPolicy") {
@@ -166,6 +170,31 @@ impl Rules {
                 Some(_) => return None,
             },
         })
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod rules_tests {
+    use super::*;
+
+    #[test]
+    fn takes_the_rules_of_a_policy_over_the_file() {
+        let folder = tempfile::tempdir().unwrap();
+        let source = SettingsSource {
+            path: folder.path().join("settings.json"),
+            managed_policy: false,
+        };
+        std::fs::write(&source.path, r#"{"e2eeMode":"off"}"#).unwrap();
+        let locked: OwnerRead = |_| {
+            Some(json!({ "e2eeMode": "require", "remoteTransportPolicy": "private-e2ee-only" }))
+        };
+
+        let rules = Rules::read(&source, Some(locked)).unwrap();
+        assert!(rules.encryption == Encryption::Require);
+        assert!(rules.transport != Rules::DEFAULT.transport);
+        // Settings that cannot be read let nobody in, whatever the file says.
+        assert!(Rules::read(&source, Some(|_| None)).is_none());
     }
 }
 
@@ -280,7 +309,7 @@ async fn admit(
         classify_request_transport(&TransportRequest::from_headers(address, &parts.headers));
     let is_local = transport == RequestTransportKind::Loopback;
     let encrypts = parameter(&url, "e2ee").as_deref() == Some("1");
-    let rules = match Rules::read(settings) {
+    let rules = match Rules::read(settings, under_policy()) {
         Some(rules) => rules,
         // No setting refuses this machine a socket in the clear.
         None if is_local && !encrypts => Rules::DEFAULT,

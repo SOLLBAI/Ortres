@@ -30,7 +30,7 @@ use crate::auth::environment_auth::{
     CreatePairingLinkError, EnvironmentAuth, ServerAuthErrorCause, ServerAuthInternalError,
 };
 use crate::auth_server_secret_store::{SecretStoreError, ServerSecretStore};
-use crate::server_settings::{SettingsClient, get_settings};
+use crate::server_settings::under_policy;
 
 const RESPONSE_LIFETIME_MS: i64 = 5 * 60 * 1000;
 
@@ -50,8 +50,8 @@ pub type Now = Arc<dyn Fn() -> i64 + Send + Sync>;
 pub fn approval_in(settings_path: PathBuf) -> ApprovalSource {
     Arc::new(move || {
         // The file does not hold what a managed policy locks; the settings' owner does.
-        if crate::policy::managed_policy::in_force().is_some() {
-            let settings = get_settings(&settings_path, false, SettingsClient::default())?;
+        if let Some(owner) = under_policy() {
+            let settings = owner(&settings_path)?;
             return settings.get("requireConnectDeviceApproval")?.as_bool();
         }
         let raw = match std::fs::read(&settings_path) {

@@ -21,6 +21,7 @@ use super::provider_answers::Providers;
 use crate::git_without_node::ReadSettings;
 use crate::orchestrator_runtime::run;
 use crate::owned_tables::now_millis;
+use crate::policy::managed_policy;
 use crate::provider::built_in_drivers::BuiltInDriverMembers;
 use crate::provider::provider_instance_registry::ProviderInstance;
 use crate::secrets::secret_host::SECRETS;
@@ -114,8 +115,9 @@ impl ThreadTexts {
                 async move { settings.await.map(|settings| Value::clone(&settings)) }.boxed()
             });
             let resolver = secrets.resolver();
+            let policy = managed_policy::in_force().and_then(|policy| policy.summary.as_ref());
             let generators =
-                text_generators::make(Arc::clone(&get_settings), None, (*resolver).clone());
+                text_generators::make(Arc::clone(&get_settings), policy, (*resolver).clone());
             Ok::<_, String>(Arc::new(TextGeneration {
                 registry: Arc::clone(&providers.instances),
                 text_generation: of_instances(),

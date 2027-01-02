@@ -231,8 +231,7 @@ pub(crate) fn full_access_off() -> Option<String> {
     runtime_mode_denial(managed_policy::in_force()?, "full-access")
 }
 
-/// Call it inside a tokio runtime, and never under a managed policy: its limits on layout commands
-/// and on full access are not read here.
+/// Call it inside a tokio runtime.
 pub fn workspace_ports(inputs: WorkspaceInputs) -> WorkspacePorts {
     let WorkspaceInputs {
         vcs,
