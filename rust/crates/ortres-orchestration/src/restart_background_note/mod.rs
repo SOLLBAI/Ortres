@@ -518,6 +518,35 @@ pub fn is_delivered_provider_turn(turn: &ProviderTurnState) -> bool {
     !turn.prompt_dropped
 }
 
+/// `ThreadPullRequestWatch` (fields this part reads).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct PullRequestWatch {
+    #[serde(rename = "stoppedAt", default)]
+    pub stopped_at: Option<String>,
+}
+
+/// `ThreadPullRequestSnapshot` (fields this part reads).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct PullRequestSnapshot {
+    #[serde(default)]
+    pub state: Option<String>,
+}
+
+/// `ThreadPullRequestLink` (fields this part reads).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct PullRequestLink {
+    pub number: i64,
+    pub url: String,
+    #[serde(default)]
+    pub source: Option<String>,
+    #[serde(default)]
+    pub snapshot: Option<PullRequestSnapshot>,
+    #[serde(default)]
+    pub watch: Option<Value>,
+    #[serde(rename = "endedWatch", default)]
+    pub ended_watch: Option<PullRequestWatch>,
+}
+
 /// Input to `pendingStoppedDelegatedTasks`.
 pub struct PendingStoppedDelegatedTasksInput<'a> {
     pub provider_thread_id: Option<&'a str>,
@@ -526,6 +555,33 @@ pub struct PendingStoppedDelegatedTasksInput<'a> {
     pub attempts: &'a [Attempt],
     pub subagents: &'a [Subagent],
     pub compaction_message_ids: &'a HashSet<String>,
+}
+
+/// The latest request start a completed non-compaction turn told on this provider thread.
+fn last_completed_turn_request_ms(
+    provider_thread_id: Option<&str>,
+    runs: &[Run],
+    provider_turns: &[ProviderTurnState],
+    attempts: &[Attempt],
+    compaction_message_ids: &HashSet<String>,
+) -> u64 {
+    let completed_attempt_ids: HashSet<Option<&str>> = provider_turns
+        .iter()
+        .filter(|turn| turn.status == "completed")
+        .map(|turn| turn.run_attempt_id.as_deref())
+        .collect();
+    runs.iter()
+        .filter(|run| {
+            run.provider_thread_id.as_deref() == provider_thread_id
+                && !compaction_message_ids.contains(&run.user_message_id)
+                && attempts.iter().any(|attempt| {
+                    attempt.run_id == run.id
+                        && completed_attempt_ids.contains(&Some(attempt.id.as_str()))
+                })
+        })
+        .map(|run| epoch_millis(&run.requested_at))
+        .max()
+        .unwrap_or(0)
 }
 
 /// Delegated tasks a Stop on this provider thread interrupted, until a turn requested after they
@@ -549,25 +605,13 @@ pub fn pending_stopped_delegated_tasks(
     if stopped_run_ids.is_empty() {
         return Vec::new();
     }
-    let completed_attempt_ids: HashSet<Option<&str>> = input
-        .provider_turns
-        .iter()
-        .filter(|turn| turn.status == "completed")
-        .map(|turn| turn.run_attempt_id.as_deref())
-        .collect();
-    let told_run_requests: Vec<u64> = input
-        .runs
-        .iter()
-        .filter(|run| {
-            run.provider_thread_id.as_deref() == input.provider_thread_id
-                && !input.compaction_message_ids.contains(&run.user_message_id)
-                && input.attempts.iter().any(|attempt| {
-                    attempt.run_id == run.id
-                        && completed_attempt_ids.contains(&Some(attempt.id.as_str()))
-                })
-        })
-        .map(|run| epoch_millis(&run.requested_at))
-        .collect();
+    let told_request = last_completed_turn_request_ms(
+        input.provider_thread_id,
+        input.runs,
+        input.provider_turns,
+        input.attempts,
+        input.compaction_message_ids,
+    );
     input
         .subagents
         .iter()
@@ -584,12 +628,99 @@ pub fn pending_stopped_delegated_tasks(
                     .as_ref()
                     .is_some_and(|d| d.state == "disposed")
                 && task.completed_at.is_some()
-                && !told_run_requests.iter().any(|&requested| {
-                    requested > epoch_millis(task.completed_at.as_deref().unwrap_or(""))
-                })
+                && told_request <= epoch_millis(task.completed_at.as_deref().unwrap_or(""))
         })
         .cloned()
         .collect()
+}
+
+/// Input to `pendingStoppedPullRequestWatches`.
+pub struct PendingStoppedPullRequestWatchesInput<'a> {
+    pub provider_thread_id: Option<&'a str>,
+    pub runs: &'a [Run],
+    pub provider_turns: &'a [ProviderTurnState],
+    pub attempts: &'a [Attempt],
+    pub pull_requests: &'a [PullRequestLink],
+    pub compaction_message_ids: &'a HashSet<String>,
+}
+
+/// Pull request watches a Stop on this provider thread ended, until a turn requested after Stop
+/// completes. A fresh context starts a new provider thread, so it never inherits the note.
+pub fn pending_stopped_pull_request_watches(
+    input: &PendingStoppedPullRequestWatchesInput<'_>,
+) -> Vec<PullRequestLink> {
+    let candidates: Vec<PullRequestLink> = input
+        .pull_requests
+        .iter()
+        .filter(|link| {
+            link.watch.is_none()
+                && link.source.as_deref() != Some("stack-dismissed")
+                && link
+                    .snapshot
+                    .as_ref()
+                    .and_then(|snapshot| snapshot.state.as_deref())
+                    .is_none_or(|state| !matches!(state, "merged" | "closed"))
+                && link
+                    .ended_watch
+                    .as_ref()
+                    .and_then(|watch| watch.stopped_at.as_deref())
+                    .is_some()
+        })
+        .cloned()
+        .collect();
+    if candidates.is_empty() {
+        return Vec::new();
+    }
+    let earliest_request = input
+        .runs
+        .iter()
+        .filter(|run| {
+            run.provider_thread_id.as_deref() == input.provider_thread_id
+                && run.status != "rolled_back"
+        })
+        .map(|run| epoch_millis(&run.requested_at))
+        .min();
+    let Some(earliest_request) = earliest_request else {
+        return Vec::new();
+    };
+    let told_request = last_completed_turn_request_ms(
+        input.provider_thread_id,
+        input.runs,
+        input.provider_turns,
+        input.attempts,
+        input.compaction_message_ids,
+    );
+    candidates
+        .into_iter()
+        .filter(|link| {
+            let Some(stopped_at) = link
+                .ended_watch
+                .as_ref()
+                .and_then(|watch| watch.stopped_at.as_deref())
+            else {
+                return false;
+            };
+            let Some(stopped_at) = parse_iso_millis(stopped_at) else {
+                return false;
+            };
+            earliest_request <= stopped_at && told_request <= stopped_at
+        })
+        .collect()
+}
+
+pub fn stopped_pull_request_watches_note(links: &[PullRequestLink]) -> String {
+    let omitted = links.len().saturating_sub(MAX_NOTE_ENTRIES);
+    let mut lines = vec![
+        "Note: Stop on this thread also stopped watching these pull requests. Ortres will not wake you on their changes unless you call watch_pull_request again:"
+            .to_string(),
+    ];
+    for link in links.iter().take(MAX_NOTE_ENTRIES) {
+        lines.push(format!("- #{} ({})", link.number, link.url));
+    }
+    if omitted > 0 {
+        lines.push(format!("- and {omitted} more"));
+    }
+    lines.join("\n")
 }
 
 fn epoch_millis(iso: &str) -> u64 {
@@ -2365,5 +2496,108 @@ mod tests {
         };
         assert!(settled(turn("completed")));
         assert!(!settled(turn("cancelled")));
+    }
+    #[test]
+    fn tells_the_next_turn_about_stopped_pull_request_watches_once() {
+        let at = |minute: u32| format!("2026-10-03T10:0{minute}:00.000Z");
+        let link = |number: i64, extra: Value| -> PullRequestLink {
+            let mut value = json!({
+                "number": number,
+                "url": format!("https://github.com/acme/app/pull/{number}"),
+                "source": "created",
+                "snapshot": null,
+                "endedWatch": { "stoppedAt": at(1) },
+            });
+            if let (Some(map), Some(extra)) = (value.as_object_mut(), extra.as_object()) {
+                for (key, item) in extra {
+                    map.insert(key.clone(), item.clone());
+                }
+            }
+            serde_json::from_value(value).unwrap()
+        };
+        let stopped = link(147, json!({}));
+        let pull_requests = vec![
+            stopped.clone(),
+            link(148, json!({"endedWatch": {}})),
+            link(
+                149,
+                json!({"watch": {}, "endedWatch": { "stoppedAt": at(1) }}),
+            ),
+            link(
+                150,
+                json!({"snapshot": {"state": "merged"}, "endedWatch": { "stoppedAt": at(1) }}),
+            ),
+            link(
+                151,
+                json!({"source": "stack-dismissed", "endedWatch": { "stoppedAt": at(1) }}),
+            ),
+        ];
+        let initial = Run {
+            id: "run:1".to_string(),
+            provider_thread_id: Some("provider-thread:claude".to_string()),
+            user_message_id: "message:1".to_string(),
+            active_attempt_id: Some("attempt:1".to_string()),
+            status: "completed".to_string(),
+            requested_at: at(0),
+            delegated_completion: None,
+            restart_cancelled_background_work: None,
+            ordinal: 0,
+            completed_at: None,
+            started_at: None,
+            queue_held: false,
+            restart_continuation_of_run_id: None,
+            delegated_task_id: None,
+            root_node_id: None,
+        };
+        let pending = |runs: &[Run], thread: &str| -> Vec<PullRequestLink> {
+            let turns: Vec<ProviderTurnState> = runs
+                .iter()
+                .map(|run| ProviderTurnState {
+                    run_attempt_id: run.active_attempt_id.clone(),
+                    provider_thread_id: run.provider_thread_id.clone(),
+                    status: "completed".to_string(),
+                    prompt_dropped: false,
+                })
+                .collect();
+            let attempts: Vec<Attempt> = runs
+                .iter()
+                .map(|run| Attempt {
+                    id: run.active_attempt_id.clone().unwrap_or_default(),
+                    run_id: run.id.clone(),
+                })
+                .collect();
+            pending_stopped_pull_request_watches(&PendingStoppedPullRequestWatchesInput {
+                provider_thread_id: Some(thread),
+                runs,
+                provider_turns: &turns,
+                attempts: &attempts,
+                pull_requests: &pull_requests,
+                compaction_message_ids: &HashSet::new(),
+            })
+        };
+        assert_eq!(
+            pending(std::slice::from_ref(&initial), "provider-thread:claude"),
+            vec![stopped.clone()]
+        );
+        assert_eq!(
+            pending(std::slice::from_ref(&initial), "provider-thread:codex"),
+            Vec::new()
+        );
+        let note = stopped_pull_request_watches_note(&[stopped.clone(), link(152, json!({}))]);
+        assert_eq!(
+            note.split('\n').nth(1),
+            Some("- #147 (https://github.com/acme/app/pull/147)")
+        );
+        let later = Run {
+            id: "run:2".to_string(),
+            user_message_id: "message:2".to_string(),
+            active_attempt_id: Some("attempt:2".to_string()),
+            requested_at: at(2),
+            ..initial.clone()
+        };
+        assert_eq!(
+            pending(&[initial, later], "provider-thread:claude"),
+            Vec::new()
+        );
     }
 }

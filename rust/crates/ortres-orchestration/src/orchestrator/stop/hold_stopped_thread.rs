@@ -128,7 +128,13 @@ impl Orchestrator {
         if pull_requests.iter().any(|link| link.get("watch").is_some()) {
             let ended: Vec<Value> = pull_requests
                 .iter()
-                .map(|link| with_pull_request_watch(link, None))
+                .map(|link| {
+                    let Some(watch) = link.get("watch").filter(|watch| !watch.is_null()) else {
+                        return link.clone();
+                    };
+                    let stopped = spread(watch, json!({"stoppedAt": now}));
+                    with_pull_request_watch(&spread(link, json!({"watch": stopped})), None)
+                })
                 .collect();
             let event = json!({
                 "type": "thread.pull-request-synced",

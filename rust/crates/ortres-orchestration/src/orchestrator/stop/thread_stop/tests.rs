@@ -313,6 +313,10 @@ async fn a_completed_watch_records_that_it_ended_through_stop() {
     assert_eq!(shell["status"], "completed");
     assert!(list(&shell, "pendingBackgroundTasks").is_empty());
     assert_eq!(shell["latestRunStopRequested"], true);
+    let thread = world.thread("a").await;
+    let link = &list(&thread, "pullRequests")[0];
+    assert!(link["watch"].is_null());
+    assert!(link["endedWatch"]["stoppedAt"].is_string());
     world
         .dispatch(&message("a", "next", json!({})))
         .await
