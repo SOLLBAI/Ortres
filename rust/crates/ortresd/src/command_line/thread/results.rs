@@ -214,6 +214,7 @@ pub const THREADS: Shape = Struct(&[
             May("pinned", Boolean),
             May("blockedOnThreadWait", Boolean),
             May("pendingBackgroundTasks", BACKGROUND_TASKS),
+            May("waitingForInput", Boolean),
             Needs("parentThreadId", NULLABLE_ID),
             Needs("relationshipToParent", RELATIONSHIP),
             May("delegatedFrom", DELEGATED_FROM),
@@ -350,6 +351,36 @@ pub const WAITED: Shape = Struct(&[
     ),
     May("output", Any),
 ]);
+
+/// `t3_pending_request` (`list`).
+pub const PENDING_REQUESTS: Shape = Struct(&[Needs("requestIds", List(&Id))]);
+
+const PENDING_OPTION: Shape = Struct(&[
+    May("label", Text),
+    May("description", Text),
+    May("value", Text),
+    May("preview", Text),
+]);
+
+const PENDING_QUESTION: Shape = Struct(&[
+    Needs("id", Id),
+    May("header", Text),
+    May("question", Text),
+    May("options", List(&PENDING_OPTION)),
+    May("multiSelect", Boolean),
+    May("allowCustomAnswer", Boolean),
+    May("initialAnswer", Text),
+    May("required", Boolean),
+]);
+
+/// `t3_pending_request` (`read`).
+pub const PENDING_QUESTIONS: Shape = Struct(&[
+    Needs("requestId", Id),
+    Needs("questions", List(&PENDING_QUESTION)),
+]);
+
+/// `t3_pending_request` (`respond`).
+pub const PENDING_ANSWERED: Shape = Struct(&[Needs("sequence", COUNT)]);
 
 /// `t3_project_list`, as far as a command needs it.
 pub const PROJECTS: Shape = Struct(&[

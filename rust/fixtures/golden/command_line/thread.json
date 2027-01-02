@@ -1836,6 +1836,15 @@
       "name": "sends",
       "args": ["thread", "send", "thread-1", "Go on"],
       "answers": {
+        "t3_pending_request": [
+          {
+            "result": {
+              "structuredContent": {
+                "requestIds": []
+              }
+            }
+          }
+        ],
         "t3_thread_send": [
           {
             "result": {
@@ -1855,6 +1864,13 @@
       "stderr": "",
       "calls": [
         {
+          "tool": "t3_pending_request",
+          "arguments": {
+            "action": "list",
+            "threadId": "thread-1"
+          }
+        },
+        {
           "tool": "t3_thread_send",
           "arguments": {
             "threadId": "thread-1",
@@ -1868,6 +1884,15 @@
       "name": "queues",
       "args": ["thread", "send", "thread-1", "Go on"],
       "answers": {
+        "t3_pending_request": [
+          {
+            "result": {
+              "structuredContent": {
+                "requestIds": []
+              }
+            }
+          }
+        ],
         "t3_thread_send": [
           {
             "result": {
@@ -1886,6 +1911,13 @@
       "stdout": "Queued.\n",
       "stderr": "",
       "calls": [
+        {
+          "tool": "t3_pending_request",
+          "arguments": {
+            "action": "list",
+            "threadId": "thread-1"
+          }
+        },
         {
           "tool": "t3_thread_send",
           "arguments": {
@@ -1908,6 +1940,15 @@
         "docs/schema.json"
       ],
       "answers": {
+        "t3_pending_request": [
+          {
+            "result": {
+              "structuredContent": {
+                "requestIds": []
+              }
+            }
+          }
+        ],
         "t3_thread_send": [
           {
             "result": {
@@ -1926,6 +1967,13 @@
       "stdout": "{\"threadId\":\"thread-1\",\"messageId\":\"message-1\",\"runId\":\"run-1\",\"status\":\"queued\",\"delivery\":\"steered\"}\n",
       "stderr": "",
       "calls": [
+        {
+          "tool": "t3_pending_request",
+          "arguments": {
+            "action": "list",
+            "threadId": "thread-1"
+          }
+        },
         {
           "tool": "t3_thread_send",
           "arguments": {
@@ -3367,6 +3415,15 @@
       "name": "prints the reply, the run and the output as JSON",
       "args": ["thread", "send", "thread-1", "Go on", "--wait", "--json"],
       "answers": {
+        "t3_pending_request": [
+          {
+            "result": {
+              "structuredContent": {
+                "requestIds": []
+              }
+            }
+          }
+        ],
         "t3_thread_send": [
           {
             "result": {
@@ -3479,6 +3536,13 @@
           }
         },
         {
+          "tool": "t3_pending_request",
+          "arguments": {
+            "action": "list",
+            "threadId": "thread-1"
+          }
+        },
+        {
           "tool": "t3_thread_send",
           "arguments": {
             "threadId": "thread-1",
@@ -3511,6 +3575,15 @@
       "name": "says why a run failed",
       "args": ["thread", "send", "thread-1", "Go on", "--wait"],
       "answers": {
+        "t3_pending_request": [
+          {
+            "result": {
+              "structuredContent": {
+                "requestIds": []
+              }
+            }
+          }
+        ],
         "t3_thread_send": [
           {
             "result": {
@@ -3635,6 +3708,13 @@
           }
         },
         {
+          "tool": "t3_pending_request",
+          "arguments": {
+            "action": "list",
+            "threadId": "thread-1"
+          }
+        },
+        {
           "tool": "t3_thread_send",
           "arguments": {
             "threadId": "thread-1",
@@ -3667,6 +3747,15 @@
       "name": "says that a run was interrupted, also as JSON",
       "args": ["thread", "send", "thread-1", "Go on", "--wait", "--json"],
       "answers": {
+        "t3_pending_request": [
+          {
+            "result": {
+              "structuredContent": {
+                "requestIds": []
+              }
+            }
+          }
+        ],
         "t3_thread_send": [
           {
             "result": {
@@ -3758,6 +3847,13 @@
           }
         },
         {
+          "tool": "t3_pending_request",
+          "arguments": {
+            "action": "list",
+            "threadId": "thread-1"
+          }
+        },
+        {
           "tool": "t3_thread_send",
           "arguments": {
             "threadId": "thread-1",
@@ -3790,6 +3886,15 @@
       "name": "stops for a question",
       "args": ["thread", "send", "thread-1", "Go on", "--wait", "--json"],
       "answers": {
+        "t3_pending_request": [
+          {
+            "result": {
+              "structuredContent": {
+                "requestIds": []
+              }
+            }
+          }
+        ],
         "t3_thread_send": [
           {
             "result": {
@@ -3911,6 +4016,13 @@
           }
         },
         {
+          "tool": "t3_pending_request",
+          "arguments": {
+            "action": "list",
+            "threadId": "thread-1"
+          }
+        },
+        {
           "tool": "t3_thread_send",
           "arguments": {
             "threadId": "thread-1",
@@ -3964,6 +4076,15 @@
       "name": "leaves the question of a later run",
       "args": ["thread", "send", "thread-1", "Go on", "--wait"],
       "answers": {
+        "t3_pending_request": [
+          {
+            "result": {
+              "structuredContent": {
+                "requestIds": []
+              }
+            }
+          }
+        ],
         "t3_thread_send": [
           {
             "result": {
@@ -4122,6 +4243,13 @@
           }
         },
         {
+          "tool": "t3_pending_request",
+          "arguments": {
+            "action": "list",
+            "threadId": "thread-1"
+          }
+        },
+        {
           "tool": "t3_thread_send",
           "arguments": {
             "threadId": "thread-1",
@@ -4170,6 +4298,15 @@
       "name": "follows the run that background work woke",
       "args": ["thread", "send", "thread-1", "Go on", "--wait", "--json"],
       "answers": {
+        "t3_pending_request": [
+          {
+            "result": {
+              "structuredContent": {
+                "requestIds": []
+              }
+            }
+          }
+        ],
         "t3_thread_send": [
           {
             "result": {
@@ -4762,6 +4899,13 @@
           }
         },
         {
+          "tool": "t3_pending_request",
+          "arguments": {
+            "action": "list",
+            "threadId": "thread-1"
+          }
+        },
+        {
           "tool": "t3_thread_send",
           "arguments": {
             "threadId": "thread-1",
@@ -4891,6 +5035,15 @@
       "name": "gives up on a wake that does not come",
       "args": ["thread", "send", "thread-1", "Go on", "--wait"],
       "answers": {
+        "t3_pending_request": [
+          {
+            "result": {
+              "structuredContent": {
+                "requestIds": []
+              }
+            }
+          }
+        ],
         "t3_thread_send": [
           {
             "result": {
@@ -5027,6 +5180,13 @@
             "threadId": "thread-1",
             "timeoutMs": 1,
             "untilDelegatedWorkSettled": true
+          }
+        },
+        {
+          "tool": "t3_pending_request",
+          "arguments": {
+            "action": "list",
+            "threadId": "thread-1"
           }
         },
         {
@@ -5264,6 +5424,15 @@
       "name": "keeps its reply when someone else sends",
       "args": ["thread", "send", "thread-1", "Go on", "--wait"],
       "answers": {
+        "t3_pending_request": [
+          {
+            "result": {
+              "structuredContent": {
+                "requestIds": []
+              }
+            }
+          }
+        ],
         "t3_thread_send": [
           {
             "result": {
@@ -5463,6 +5632,13 @@
           }
         },
         {
+          "tool": "t3_pending_request",
+          "arguments": {
+            "action": "list",
+            "threadId": "thread-1"
+          }
+        },
+        {
           "tool": "t3_thread_send",
           "arguments": {
             "threadId": "thread-1",
@@ -5523,6 +5699,15 @@
       "name": "stops for the question of a woken run",
       "args": ["thread", "send", "thread-1", "Go on", "--wait"],
       "answers": {
+        "t3_pending_request": [
+          {
+            "result": {
+              "structuredContent": {
+                "requestIds": []
+              }
+            }
+          }
+        ],
         "t3_thread_send": [
           {
             "result": {
@@ -5675,6 +5860,13 @@
           }
         },
         {
+          "tool": "t3_pending_request",
+          "arguments": {
+            "action": "list",
+            "threadId": "thread-1"
+          }
+        },
+        {
           "tool": "t3_thread_send",
           "arguments": {
             "threadId": "thread-1",
@@ -5721,6 +5913,15 @@
       "name": "gives the result of a woken run that failed",
       "args": ["thread", "send", "thread-1", "Go on", "--wait", "--json"],
       "answers": {
+        "t3_pending_request": [
+          {
+            "result": {
+              "structuredContent": {
+                "requestIds": []
+              }
+            }
+          }
+        ],
         "t3_thread_send": [
           {
             "result": {
@@ -5958,6 +6159,13 @@
             "threadId": "thread-1",
             "timeoutMs": 1,
             "untilDelegatedWorkSettled": true
+          }
+        },
+        {
+          "tool": "t3_pending_request",
+          "arguments": {
+            "action": "list",
+            "threadId": "thread-1"
           }
         },
         {

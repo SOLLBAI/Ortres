@@ -37,7 +37,7 @@ async fn read(tools: &Tools, arguments: Value) -> Result<Value, Stop> {
 }
 
 /// The state of a thread, with one item.
-async fn read_state(tools: &Tools, thread_id: &str) -> Result<Value, Stop> {
+pub async fn read_state(tools: &Tools, thread_id: &str) -> Result<Value, Stop> {
     let mut page = read(
         tools,
         json!({ "threadId": thread_id, "limit": 1, "runLimit": 1 }),

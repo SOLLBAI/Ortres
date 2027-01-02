@@ -188,6 +188,10 @@ impl OrchestratorMcpService {
             ("createdBy", or_null(shell, "createdBy")),
             ("creationSource", or_null(shell, "creationSource")),
             ("status", json!(listed_status(shell))),
+            (
+                "waitingForInput",
+                json!(shell["pendingRuntimeRequest"] != Value::Null),
+            ),
             ("latestRunId", or_null(shell, "latestRunId")),
             (
                 "providerInstanceId",

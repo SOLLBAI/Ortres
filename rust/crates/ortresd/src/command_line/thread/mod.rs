@@ -8,7 +8,9 @@ use ortres_shared::js_text::{js_trim, js_trim_end};
 use serde_json::{Map, Value, json};
 
 use self::reading::{finish_run, latest_run_error, read_full_text, read_latest_messages};
-use self::results::{LAUNCHED, SENT, THREADS, take_list};
+use self::results::{
+    LAUNCHED, PENDING_ANSWERED, PENDING_QUESTIONS, PENDING_REQUESTS, SENT, THREADS, take_list,
+};
 use self::tools::{Tools, unreachable};
 use super::Failure;
 use super::home::{Home, Host, refuse_managed_policy};
@@ -321,6 +323,175 @@ fn title_from_message(message: &str) -> String {
     format!("{}…", js_trim_end(&kept.collect::<String>()))
 }
 
+fn option_display(option: &Value) -> Option<&str> {
+    option
+        .get("label")
+        .and_then(Value::as_str)
+        .or_else(|| option.get("value").and_then(Value::as_str))
+}
+
+fn option_answer(option: &Value) -> Option<&str> {
+    option
+        .get("value")
+        .and_then(Value::as_str)
+        .filter(|value| !value.is_empty())
+        .or_else(|| option.get("label").and_then(Value::as_str))
+}
+
+fn find_option<'a>(options: &'a [Value], name: &str) -> Option<&'a Value> {
+    let name = js_trim(name).to_lowercase();
+    if name.is_empty() {
+        return None;
+    }
+    options.iter().find(|option| {
+        ["label", "value"].iter().any(|key| {
+            option
+                .get(*key)
+                .and_then(Value::as_str)
+                .is_some_and(|value| js_trim(value).to_lowercase() == name)
+        })
+    })
+}
+
+fn question_answer(question: &Value, message: &str) -> Result<Value, Stop> {
+    let options: Vec<Value> = question["options"].as_array().cloned().unwrap_or_default();
+    if !options.is_empty() {
+        if question["multiSelect"] == true {
+            let parts: Vec<&str> = message
+                .split([',', '\n'])
+                .flat_map(|part| part.split(" and "))
+                .map(js_trim)
+                .filter(|part| !part.is_empty())
+                .collect();
+            let answers: Option<Vec<String>> = parts
+                .iter()
+                .map(|part| {
+                    find_option(&options, part)
+                        .and_then(option_answer)
+                        .map(str::to_owned)
+                })
+                .collect();
+            if let Some(answers) = answers.filter(|answers| !answers.is_empty()) {
+                return Ok(json!(answers));
+            }
+            let words: Vec<&str> = message.split_whitespace().collect();
+            if words.len() > 1 {
+                let answers: Option<Vec<String>> = words
+                    .iter()
+                    .map(|word| {
+                        find_option(&options, word)
+                            .and_then(option_answer)
+                            .map(str::to_owned)
+                    })
+                    .collect();
+                if let Some(answers) = answers {
+                    return Ok(json!(answers));
+                }
+            }
+        } else if let Some(option) = find_option(&options, message) {
+            return Ok(json!(option_answer(option).unwrap_or_default()));
+        }
+        if question["allowCustomAnswer"] == false {
+            let names: Vec<&str> = options.iter().filter_map(option_display).collect();
+            return Err(Stop::told(format!(
+                "The answer must be one of: {}.",
+                names.join(", ")
+            )));
+        }
+    }
+    Ok(json!(message))
+}
+
+async fn pending_request_ids(tools: &Tools, thread_id: &str) -> Result<Vec<String>, Stop> {
+    let listed = tools
+        .call(
+            "t3_pending_request",
+            json!({ "action": "list", "threadId": thread_id }),
+            &PENDING_REQUESTS,
+        )
+        .await?;
+    Ok(listed["requestIds"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+        .map(str::to_owned)
+        .collect())
+}
+
+/// A question blocks the run's messages, so the message answers it instead of queueing behind it.
+async fn answer_pending_question(
+    tools: &Tools,
+    thread_id: &str,
+    message: &str,
+) -> Result<Option<String>, Stop> {
+    let request_ids = pending_request_ids(tools, thread_id).await?;
+    let Some(request_id) = request_ids.first() else {
+        return Ok(None);
+    };
+    if request_ids.len() > 1 {
+        return Err(Stop::told(format!(
+            "Thread {thread_id} is waiting on {} questions. Answer them in Ortres.",
+            request_ids.len()
+        )));
+    }
+    let request = tools
+        .call(
+            "t3_pending_request",
+            json!({
+                "action": "read",
+                "threadId": thread_id,
+                "requestId": request_id,
+            }),
+            &PENDING_QUESTIONS,
+        )
+        .await?;
+    let questions: Vec<Value> = request["questions"].as_array().cloned().unwrap_or_default();
+    if questions.len() != 1 {
+        return Err(Stop::told(format!(
+            "Thread {thread_id} is waiting on {} questions. Answer them in Ortres.",
+            questions.len()
+        )));
+    }
+    let question = &questions[0];
+    let answer = question_answer(question, message)?;
+    let mut answers = Map::new();
+    answers.insert(text(question, "id").to_owned(), answer);
+    tools
+        .call(
+            "t3_pending_request",
+            json!({
+                "action": "respond",
+                "threadId": thread_id,
+                "requestId": request_id,
+                "answers": Value::Object(answers),
+            }),
+            &PENDING_ANSWERED,
+        )
+        .await?;
+    Ok(Some(request_id.clone()))
+}
+
+async fn pending_questions(tools: &Tools, thread_id: &str) -> Result<Vec<Value>, Stop> {
+    let request_ids = pending_request_ids(tools, thread_id).await?;
+    let mut requests = Vec::new();
+    for request_id in request_ids {
+        let request = tools
+            .call(
+                "t3_pending_request",
+                json!({
+                    "action": "read",
+                    "threadId": thread_id,
+                    "requestId": request_id,
+                }),
+                &PENDING_QUESTIONS,
+            )
+            .await?;
+        requests.push(request);
+    }
+    Ok(requests)
+}
+
 impl Job {
     fn read(invocation: &Invocation, host: &Host, stdin: &mut dyn Read) -> Result<Self, Stop> {
         let argument = |index| invocation.argument(index);
@@ -427,10 +598,15 @@ impl Command<'_> {
             return Ok(());
         }
         for thread in &threads {
+            let status = if thread["waitingForInput"] == true {
+                "needs input"
+            } else {
+                text(thread, "status")
+            };
             self.print(&format!(
                 "{}  {:11}  {}",
                 text(thread, "threadId"),
-                text(thread, "status"),
+                status,
                 text(thread, "title")
             ));
         }
@@ -474,6 +650,31 @@ impl Command<'_> {
     ) -> Result<(), Stop> {
         // Work that already runs is not this message's to wait for.
         let follow_wakes = self.waits && reading::thread_is_idle(tools, thread_id).await?;
+        let answered = answer_pending_question(tools, thread_id, &message).await?;
+        if let Some(request_id) = answered {
+            if self.waits {
+                let thread = reading::read_state(tools, thread_id).await?;
+                let run_id = thread["activeRunId"]
+                    .as_str()
+                    .or_else(|| thread["latestRunId"].as_str());
+                if let Some(run_id) = run_id {
+                    return self.finish(tools, thread_id, run_id, follow_wakes).await;
+                }
+            }
+            if self.is_json {
+                self.print(
+                    &json!({
+                        "threadId": thread_id,
+                        "requestId": request_id,
+                        "delivery": "answered",
+                    })
+                    .to_string(),
+                );
+            } else {
+                self.print("Answered.");
+            }
+            return Ok(());
+        }
         let mut arguments = json!({ "threadId": thread_id, "message": message, "mode": "queue" });
         if let Some(schema) = output_schema {
             arguments["outputSchema"] = schema;
@@ -523,13 +724,25 @@ impl Command<'_> {
             messages.push((role, &item["runId"], full));
         }
         let error = latest_run_error(tools, &thread).await?;
+        let waiting = thread["pendingRequestCount"].as_i64().unwrap_or_default();
+        let pending = if waiting > 0 && text(&thread, "status") != "failed" {
+            pending_questions(tools, thread_id).await?
+        } else {
+            Vec::new()
+        };
         if self.is_json {
             let messages = messages
                 .iter()
                 .map(|(role, run_id, text)| json!({ "role": role, "runId": run_id, "text": text }));
             let messages: Vec<_> = messages.collect();
-            let shown = json!({ "thread": thread, "messages": messages, "error": error });
-            self.print(&shown.to_string());
+            let mut shown = Map::new();
+            shown.insert("thread".to_owned(), thread);
+            shown.insert("messages".to_owned(), Value::Array(messages));
+            shown.insert("error".to_owned(), json!(error));
+            if !pending.is_empty() {
+                shown.insert("pendingRequests".to_owned(), Value::Array(pending));
+            }
+            self.print(&Value::Object(shown).to_string());
             return Ok(());
         }
         self.print(text(&thread, "title"));
@@ -544,9 +757,24 @@ impl Command<'_> {
             let branch = thread["branch"].as_str().unwrap_or("(no branch)");
             self.print(&format!("{branch}  {worktree}"));
         }
-        let waiting = thread["pendingRequestCount"].as_i64().unwrap_or_default();
         if waiting > 0 {
             self.print(&format!("Waiting for {waiting} answer(s)."));
+        }
+        for request in &pending {
+            for question in request["questions"].as_array().into_iter().flatten() {
+                let prompt = question["question"]
+                    .as_str()
+                    .or_else(|| question["header"].as_str())
+                    .unwrap_or_default();
+                if !prompt.is_empty() {
+                    self.print(&format!("Question: {prompt}"));
+                }
+                for option in question["options"].as_array().into_iter().flatten() {
+                    if let Some(label) = option_display(option) {
+                        self.print(&format!("  - {label}"));
+                    }
+                }
+            }
         }
         if let Some(error) = error {
             self.print(&format!("Error: {error}"));
