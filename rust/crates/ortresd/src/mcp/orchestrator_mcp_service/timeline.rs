@@ -134,7 +134,43 @@ fn turn_item_text(item: &Value) -> Result<Option<String>> {
                     .join("\n"),
             )
         }
-        "user_input_request" => Some(json_text(&item["questions"])?),
+        "user_input_request" => {
+            let answer = item
+                .get("questionAnswer")
+                .filter(|answer| !answer.is_null());
+            let Some(answer) = answer else {
+                return Ok(Some(json_text(&item["questions"])?));
+            };
+            let mut attachments = Map::new();
+            for (question_id, list) in answer["attachmentsByQuestionId"]
+                .as_object()
+                .into_iter()
+                .flatten()
+            {
+                let kept: Vec<Value> = list
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .map(|attachment| {
+                        picked(attachment, &["type", "id", "name", "mimeType", "sizeBytes"])
+                    })
+                    .collect();
+                if !kept.is_empty() {
+                    attachments.insert(question_id.clone(), Value::Array(kept));
+                }
+            }
+            let mut shown = Map::new();
+            // Answers lead so a truncated first page still shows them.
+            shown.insert("answers".to_owned(), answer["answers"].clone());
+            if !attachments.is_empty() {
+                shown.insert(
+                    "attachmentsByQuestionId".to_owned(),
+                    Value::Object(attachments),
+                );
+            }
+            shown.insert("questions".to_owned(), item["questions"].clone());
+            Some(json_text(&Value::Object(shown))?)
+        }
         "file_change" => {
             let counted = item.get("additions").is_some() || item.get("deletions").is_some();
             let count = |key: &str| {
@@ -214,6 +250,86 @@ fn turn_item_text(item: &Value) -> Result<Option<String>> {
         }
         _ => None,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn user_input_request_shows_pending_and_answered_questions() {
+        let questions = json!([{
+            "id": "choice",
+            "header": "Choice",
+            "question": "Choose a color",
+            "options": [{ "label": "Blue", "description": "Use blue" }],
+        }]);
+        let pending = json!({ "type": "user_input_request", "questions": questions });
+        assert_eq!(
+            turn_item_text(&pending).unwrap(),
+            Some(json_text(&questions).unwrap())
+        );
+
+        let answered = json!({
+            "type": "user_input_request",
+            "questions": questions,
+            "questionAnswer": {
+                "requestId": "request-1",
+                "answers": { "choice": "blue" },
+                "attachmentsByQuestionId": {
+                    "choice": [{
+                        "type": "file",
+                        "id": "attachment-1",
+                        "name": "notes.txt",
+                        "mimeType": "text/plain",
+                        "sizeBytes": 12,
+                        "source": { "_tag": "pasted-text" },
+                    }],
+                },
+                "questionTextById": { "choice": "Choose a color" },
+            },
+        });
+        let Some(text) = turn_item_text(&answered).unwrap() else {
+            panic!("an answered request has text");
+        };
+        assert!(text.starts_with("{\n  \"answers\":"), "{text}");
+        let shown: Value = serde_json::from_str(&text).unwrap();
+        assert_eq!(
+            shown,
+            json!({
+                "answers": { "choice": "blue" },
+                "attachmentsByQuestionId": {
+                    "choice": [{
+                        "type": "file",
+                        "id": "attachment-1",
+                        "name": "notes.txt",
+                        "mimeType": "text/plain",
+                        "sizeBytes": 12,
+                    }],
+                },
+                "questions": questions,
+            })
+        );
+
+        let empty = json!({
+            "type": "user_input_request",
+            "questions": questions,
+            "questionAnswer": {
+                "requestId": "request-2",
+                "answers": { "choice": "red" },
+                "attachmentsByQuestionId": {},
+            },
+        });
+        let text = turn_item_text(&empty).unwrap().unwrap();
+        let shown: Value = serde_json::from_str(&text).unwrap();
+        assert_eq!(
+            shown,
+            json!({
+                "answers": { "choice": "red" },
+                "questions": questions,
+            })
+        );
+    }
 }
 
 /// `textPageEnd`, in UTF-16 units: a cut inside a surrogate pair would leave half an emoji on each
