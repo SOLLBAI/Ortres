@@ -491,6 +491,10 @@ impl FileView {
         if let Some(line) = self.line.take() {
             self.reveal(line, window, cx);
         }
+        if let Body::Long(lines) = &self.body {
+            let focus = lines.read(cx).focus_handle();
+            window.focus(&focus, cx);
+        }
         // A draft that was taken back is written at once.
         self.write(cx);
     }
@@ -569,7 +573,11 @@ impl FileView {
                     editor.focus(window, cx);
                 });
             }
-            Body::Long(lines) => lines.update(cx, |lines, cx| lines.reveal(line, cx)),
+            Body::Long(lines) => {
+                lines.update(cx, |lines, cx| lines.reveal(line, cx));
+                let focus = lines.read(cx).focus_handle();
+                window.focus(&focus, cx);
+            }
             Body::Table { source, .. } => {
                 self.other_mode = true;
                 source.update(cx, |source, cx| source.reveal(line, cx));
