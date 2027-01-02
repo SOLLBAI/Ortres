@@ -6,6 +6,7 @@ pub mod chips;
 pub mod code_block;
 pub mod images;
 pub mod links;
+mod preview;
 pub mod syntax;
 
 use std::sync::Arc;
@@ -187,8 +188,9 @@ pub fn markdown_extensions(options: MarkdownOptions) -> MarkdownExtensions {
             )
         });
     }
-    extensions.plugin(LinkChipPlugin::with_options(options))
-}
+    extensions.plugin(LinkChipPlugin::with_options(options));
+    extensions.plugin(preview::MarkdownPreviewPlugin);
+    extensions
 
 /// Gives every Markdown view the web's look. Call after each change of the kit's theme,
 /// which installs a look of its own.
