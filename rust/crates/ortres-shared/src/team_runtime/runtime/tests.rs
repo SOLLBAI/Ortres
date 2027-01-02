@@ -8,7 +8,7 @@ use std::rc::Rc;
 use serde_json::{Value, json};
 
 use super::super::state::{State, Task, iso, millis, parse};
-use super::super::turn::{Item, Run, Said, View};
+use super::super::turn::{BOARD_UPDATED, Item, Run, Said, View};
 use super::{Call, CallError, Effect, Facts, Notice, Place, Runtime, Session, StartTurn};
 
 const START: i64 = 1_800_000_000_000;
@@ -1157,6 +1157,88 @@ fn a_team_moved_to_another_project_leaves_nothing_behind() {
     let saved = server.saved();
     assert!(saved.groups.is_empty() && saved.agents.is_empty());
     assert!(saved.group_requests.is_empty() && saved.tasks.is_empty());
+}
+
+/// A `team_queue_add` call of the manager, as the server carries it out: the card is saved at once.
+fn add_on_server(server: &mut Server, id: &str, card: u64) {
+    let turn = server.turn_of(0, "mia");
+    let task = json!({
+        "id": id, "agentId": "mia", "title": format!("Work {id}"), "status": "queued",
+        "progress": 0, "startedAt": iso(server.now), "assignedBy": "mia", "card": card,
+        "queue": { "groupId": "shop", "key": id, "manual": true },
+    });
+    server.state["tasks"].as_array_mut().unwrap().push(task);
+    server.state["groups"][0]["cardCount"] = json!(card);
+    server.revision += 1;
+    let view = server.threads.get_mut(&turn.thread_id).unwrap();
+    view.turn_items.push(Item {
+        run_id: view.runs.last().map(|run| run.id.clone()),
+        kind: "dynamic_tool".into(),
+        status: "completed".into(),
+        tool_name: "team_queue_add".into(),
+        input: json!({ "tasks": [{ "key": id, "task": format!("Work {id}") }] }),
+        output: json!({ "message": format!("Card #{card}. {BOARD_UPDATED}") }),
+        ..Item::default()
+    });
+}
+
+#[test]
+fn a_card_shows_while_the_manager_works_and_is_made_only_once() {
+    for status in ["completed", "interrupted"] {
+        let mut server = Server::new(team());
+        let app = server.open();
+        app.say("shop", "mia", "Plan the work", server.now);
+        server.run();
+        add_on_server(&mut server, "a", 1);
+        let thread = server.turn_of(0, "mia").thread_id;
+        server.show(&thread);
+        let waiting = |state: &State| {
+            let cards = state.tasks.iter().filter(|task| task.waits_in_queue());
+            cards.filter_map(|task| task.card).collect::<Vec<_>>()
+        };
+        assert_eq!(app.read(waiting), [1]);
+
+        add_on_server(&mut server, "b", 2);
+        server.end("mia", status, "Planned.", &[]);
+        server.wait(60_000);
+        assert_eq!(app.read(waiting), [1, 2], "{status}");
+        assert_eq!(waiting(&server.saved()), [1, 2], "{status}");
+        let chat = told(&server.saved());
+        assert!(
+            !chat.iter().any(|text| text.contains("already")),
+            "{chat:?}"
+        );
+    }
+}
+
+#[test]
+fn a_card_made_on_the_server_goes_out_in_the_same_turn() {
+    let mut server = Server::new(team());
+    let app = server.open();
+    app.say("shop", "mia", "Fix it", server.now);
+    server.run();
+    add_on_server(&mut server, "a", 1);
+    let turn = server.turn_of(0, "mia");
+    let view = server.threads.get_mut(&turn.thread_id).unwrap();
+    view.turn_items.push(Item {
+        run_id: view.runs.last().map(|run| run.id.clone()),
+        kind: "dynamic_tool".into(),
+        status: "completed".into(),
+        tool_name: "team_send".into(),
+        input: json!({ "message": "Go", "tasks": [{ "card": 1, "to": "Leo" }] }),
+        ..Item::default()
+    });
+    server.end("mia", "completed", "Leo is on it.", &[]);
+    assert!(server.turn_of(0, "leo").text.contains("Work a"));
+    let state = server.saved();
+    assert_eq!(
+        state
+            .tasks
+            .iter()
+            .filter(|task| task.card == Some(1))
+            .count(),
+        1
+    );
 }
 
 #[test]

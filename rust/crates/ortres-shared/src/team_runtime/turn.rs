@@ -221,6 +221,8 @@ pub enum QueueOp {
         key: String,
         to: String,
     },
+    /// A change the server made when the tool was called; nothing is left to do for it.
+    Done,
     /// A call whose input arrived cut down, so nothing in it can be applied.
     Unreadable {
         tool: &'static str,
@@ -252,6 +254,26 @@ pub struct CardEdit {
     pub review: Option<bool>,
 }
 
+/// In the answer of a queue tool whose change is on the board already. Read from the text because
+/// harnesses wrap and shorten results differently. Older servers leave the change to this client.
+pub const BOARD_UPDATED: &str = "The board is updated now.";
+
+fn is_on_board(tool: &str, item: &Item) -> bool {
+    tool.starts_with("team_queue_") && item.output.to_string().contains(BOARD_UPDATED)
+}
+
+/// How many of a session's calls changed the board on the server.
+pub fn board_updates(view: &View) -> usize {
+    view.turn_items
+        .iter()
+        .filter(|item| {
+            item.kind == "dynamic_tool"
+                && item.status != "failed"
+                && team_tool(&item.tool_name).is_some_and(|tool| is_on_board(tool, item))
+        })
+        .count()
+}
+
 static FIRST_CARD: LazyLock<Option<Regex>> =
     LazyLock::new(|| Regex::new(r"(?i)(?-u:\b)cards? #([0-9]{1,6})(?-u:\b)").ok());
 
@@ -271,18 +293,26 @@ fn first_new_card(output: &Value) -> Option<u64> {
 pub fn queue_ops(view: &View, run_id: &str) -> Vec<QueueOp> {
     let mut out = Vec::new();
     for (tool, item) in view.calls(run_id) {
-        let Some(kind) = tool.strip_prefix("team_queue_") else {
-            continue;
-        };
-        let input = &item.input;
+        if is_on_board(tool, item) {
+            out.push(QueueOp::Done);
+        } else {
+            out.extend(asked_ops(tool, &item.input, &item.output));
+        }
+    }
+    out
+}
+
+/// What one call of a queue tool asks for.
+pub fn asked_ops(tool: &'static str, input: &Value, output: &Value) -> Vec<QueueOp> {
+    let mut out = Vec::new();
+    if let Some(kind) = tool.strip_prefix("team_queue_") {
         if input.is_string() || input["truncated"] == Value::Bool(true) {
-            out.push(QueueOp::Unreadable { tool });
-            continue;
+            return vec![QueueOp::Unreadable { tool }];
         }
         let tasks = input["tasks"].as_array();
         match kind {
             "add" => {
-                let first = first_new_card(&item.output);
+                let first = first_new_card(output);
                 for (index, entry) in (0..).zip(tasks.into_iter().flatten()) {
                     let (Some(key), Some(task)) = (text(&entry["key"]), text(&entry["task"]))
                     else {
