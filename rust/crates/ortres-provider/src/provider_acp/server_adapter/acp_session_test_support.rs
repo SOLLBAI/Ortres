@@ -1132,7 +1132,7 @@ impl AcpSessionHost for TestHost {
         previous_state: Option<T3AcpInstructionState>,
         user_request_first: bool,
     ) -> String {
-        if previous_state == Some(state) || prompt.trim_start().starts_with('/') {
+        if previous_state == Some(state) {
             prompt.to_owned()
         } else if user_request_first {
             format!("{prompt}[instructions]")

@@ -111,8 +111,7 @@ pub fn t3_acp_prompt_with_instructions(
     previous_state: Option<T3AcpInstructionState>,
     user_request_first: bool,
 ) -> String {
-    // Native slash commands must remain at the start of the prompt.
-    if prompt.trim_start_matches(is_js_space).starts_with('/') || previous_state == Some(state) {
+    if previous_state == Some(state) {
         return prompt.to_owned();
     }
     let mut instructions = vec![
@@ -383,11 +382,7 @@ mod tests {
     }
 
     #[test]
-    fn leaves_slash_commands_alone_and_repeats_no_guidance_the_mcp_server_gives() {
-        assert_eq!(
-            t3_acp_prompt_with_instructions(" \u{feff}/compact", STATE, None, false),
-            " \u{feff}/compact"
-        );
+    fn leaves_no_guidance_the_mcp_server_gives_when_the_state_is_unchanged() {
         let instructed = T3AcpInstructionState {
             interaction_mode: ProviderInteractionMode::Plan,
             has_device_tools: true,
