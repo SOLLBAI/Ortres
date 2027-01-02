@@ -44,6 +44,25 @@ fn under(words: impl IntoElement, theme: &Theme) -> Div {
         .child(words)
 }
 
+fn copy_message(id: &str, body: &str, group: SharedString) -> Div {
+    let body = body.to_owned();
+    div()
+        .flex_none()
+        .opacity(0.)
+        .group_hover(group, |style| style.opacity(1.))
+        .in_focus(|style| style.opacity(1.))
+        .child(
+            IconButton::new(format!("team-chat-copy-{id}"), IconName::Copy)
+                .label(s::COPY_MESSAGE)
+                .tooltip(s::COPY_MESSAGE)
+                .variant(ButtonVariant::GhostMuted)
+                .size(ButtonSize::IconXs)
+                .on_click(move |_, _, cx| {
+                    cx.write_to_clipboard(ClipboardItem::new_string(body.clone()));
+                }),
+        )
+}
+
 impl Chat {
     pub(super) fn draw_log(&self, theme: &Theme, cx: &mut Context<Self>) -> Div {
         let pane = div().relative().flex_1().min_h_0().flex().flex_col();
@@ -287,6 +306,9 @@ impl Chat {
         let doc = workspace.doc();
         let id = text(message, "id");
         let words = words::shown_text(text(message, "text")).to_owned();
+        let hover = SharedString::from(format!("team-chat-hover-{id}"));
+        let copy = (!words.trim().is_empty() && matches!(self.conversation, Conversation::Team(_)))
+            .then(|| copy_message(id, &words, hover.clone()));
         let on_primary = theme.colors.primary_foreground;
         let content = if text(message, "kind") == "task" {
             pressable(SharedString::from(format!("chat-task-{id}")), theme)
@@ -360,6 +382,7 @@ impl Chat {
             .justify_end()
             .child(
                 div()
+                    .group(hover)
                     .max_w(relative(0.78))
                     .flex()
                     .flex_col()
@@ -379,9 +402,9 @@ impl Chat {
                     .child(
                         under(said, theme)
                             .flex()
-                            .flex_row_reverse()
                             .items_center()
                             .gap(px(6.))
+                            .children(copy)
                             .children(take_back),
                     ),
             )
@@ -509,6 +532,9 @@ impl Chat {
         } else {
             stored.to_owned()
         };
+        let hover = SharedString::from(format!("team-chat-hover-{id}"));
+        let copy = (!words.trim().is_empty() && matches!(self.conversation, Conversation::Team(_)))
+            .then(|| copy_message(id, &words, hover.clone()));
         let source = words::linked(&words, &members, &cards);
         let has_message = !source.trim().is_empty();
         let assignments = (!assignments.is_empty())
@@ -606,6 +632,7 @@ impl Chat {
         div()
             .w_full()
             .max_w(relative(0.92))
+            .group(hover)
             .flex()
             .items_start()
             .gap_2()
@@ -664,7 +691,14 @@ impl Chat {
                             .children(assignments),
                     )
                     .children(self.question(message, theme, cx))
-                    .child(under(time_of(message), theme).pl_1())
+                    .child(
+                        under(time_of(message), theme)
+                            .pl_1()
+                            .flex()
+                            .items_center()
+                            .gap(px(6.))
+                            .children(copy),
+                    )
                     .children(applied)
                     .children(apply),
             )

@@ -144,6 +144,42 @@ fn a_message_waits_for_the_manager(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn copies_the_body_of_user_and_agent_messages(cx: &mut TestAppContext) {
+    let (_, cx) = open(
+        |doc| {
+            let log = doc["messages"]["team-shop"].as_array_mut().unwrap();
+            log.extend([
+                json!({
+                    "id": "copy-user", "role": "user", "text": "hello",
+                    "at": "2027-01-01T10:00:00.000Z", "visibility": "group",
+                }),
+                json!({
+                    "id": "copy-agent", "role": "agent", "senderId": "mia",
+                    "text": "Done: **PR ready**",
+                    "at": "2027-01-01T10:01:00.000Z", "visibility": "group",
+                }),
+            ]);
+        },
+        cx,
+    );
+    for (id, expected) in [
+        ("team-chat-copy-copy-user", "hello"),
+        ("team-chat-copy-copy-agent", "Done: **PR ready**"),
+    ] {
+        cx.update(|window, cx| {
+            window.render_frame(cx);
+            window.click(id, cx);
+            assert_eq!(
+                cx.read_from_clipboard()
+                    .and_then(|item| item.text())
+                    .as_deref(),
+                Some(expected)
+            );
+        });
+    }
+}
+
+#[gpui_kit::test]
 fn a_question_of_the_manager_is_answered_in_the_chat(cx: &mut TestAppContext) {
     let ask = |doc: &mut Value| {
         let log = doc["messages"]["team-shop"].as_array_mut().unwrap();
