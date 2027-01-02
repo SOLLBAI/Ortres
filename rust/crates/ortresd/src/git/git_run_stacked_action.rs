@@ -20,7 +20,9 @@ use ortres_fs::read_file::is_plain_root;
 use ortres_protocol::{Failure, Router};
 use ortres_provider::acp_content::{utf16_len, utf16_prefix};
 use ortres_provider::node_child_process::{ChildCommand, chunks, spawn_child};
-use ortres_shared::branch_names::{resolve_auto_feature_branch_name, sanitize_feature_branch_name};
+use ortres_shared::branch_names::{
+    resolve_auto_feature_branch_name, sanitize_branch_fragment, sanitize_feature_branch_name,
+};
 use ortres_shared::js_text::{js_trim, js_trim_end};
 use serde_json::{Value, json};
 use tokio::io::AsyncWriteExt as _;
@@ -143,6 +145,13 @@ impl Message {
 }
 
 /// A `GitRunStackedActionInput`.
+/// A branch named from a commit subject treats slashes as text, not as a namespace. Cleaning the
+/// fragment first also turns look-alikes such as the full-width slash into a plain one.
+fn feature_branch_name_from_subject(subject: &str) -> String {
+    let fragment = sanitize_branch_fragment(subject).replace('/', "-");
+    sanitize_feature_branch_name(&fragment)
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct ActionInput {
     action_id: String,
@@ -798,8 +807,8 @@ impl Action {
             .filter(|name| !name.is_empty())
             .collect();
         let preferred = suggestion.branch.clone();
-        let preferred =
-            preferred.unwrap_or_else(|| sanitize_feature_branch_name(&suggestion.message.subject));
+        let preferred = preferred
+            .unwrap_or_else(|| feature_branch_name_from_subject(&suggestion.message.subject));
         let name = resolve_auto_feature_branch_name(&existing, &preferred);
         self.progress.still_wanted()?;
         // Not cut off when the caller leaves: a checkout killed midway is a half-written tree.

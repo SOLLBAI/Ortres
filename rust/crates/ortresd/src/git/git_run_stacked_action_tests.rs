@@ -65,6 +65,27 @@ fn reads_what_the_contract_allows() {
 }
 
 #[test]
+fn names_a_feature_branch_from_a_message_with_a_path() {
+    assert_eq!(
+        feature_branch_name_from_subject("Fix apps/web crash"),
+        "feature/fix-apps-web-crash"
+    );
+    assert_eq!(
+        feature_branch_name_from_subject("Fix apps／web crash"),
+        "feature/fix-apps-web-crash"
+    );
+    assert_eq!(
+        feature_branch_name_from_subject("fix/login"),
+        "feature/fix-login"
+    );
+    // A branch name written for the branch keeps its namespace.
+    assert_eq!(
+        ortres_shared::branch_names::sanitize_feature_branch_name("feature/x"),
+        "feature/x"
+    );
+}
+
+#[test]
 fn splits_a_message_like_node() {
     let read = |message: &str| {
         let payload = with(
