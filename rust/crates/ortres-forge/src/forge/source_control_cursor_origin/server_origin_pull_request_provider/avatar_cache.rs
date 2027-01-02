@@ -533,6 +533,7 @@ impl OriginPullRequestProvider {
             behind_by: None,
             auto_merge_enabled: None,
             auto_merge_method: None,
+            unresolved_threads_block_merge: None,
             workflow_approvals_required: None,
             merge_queue_removal: None,
         })

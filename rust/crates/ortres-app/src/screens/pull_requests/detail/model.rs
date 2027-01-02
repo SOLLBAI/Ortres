@@ -428,6 +428,7 @@ pub struct Detail {
     pub behind_by: Option<u64>,
     pub auto_merge_enabled: Option<bool>,
     pub auto_merge_method: Option<String>,
+    pub unresolved_threads_block_merge: Option<bool>,
     #[serde(deserialize_with = "or_default")]
     pub workflow_approvals_required: u64,
     pub maintainer_can_modify: Option<bool>,

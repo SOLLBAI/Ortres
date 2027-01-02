@@ -525,6 +525,7 @@ impl GitCafePullRequestProvider {
             behind_by: None,
             auto_merge_enabled: Some(merging),
             auto_merge_method: None,
+            unresolved_threads_block_merge: None,
             workflow_approvals_required: None,
             merge_queue_removal: None,
         })

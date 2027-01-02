@@ -849,6 +849,7 @@ impl TanStackSourcePullRequestProvider {
             behind_by: None,
             auto_merge_enabled: Some(summary.auto_merge_enabled),
             auto_merge_method: summary.auto_merge_method,
+            unresolved_threads_block_merge: None,
             workflow_approvals_required: None,
             merge_queue_removal: None,
         })

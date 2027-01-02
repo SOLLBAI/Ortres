@@ -836,6 +836,7 @@ impl AzureDevOpsPullRequestProvider {
             behind_by: None,
             auto_merge_enabled: Some(pr.auto_merge_enabled),
             auto_merge_method: pr.auto_merge_method.clone(),
+            unresolved_threads_block_merge: None,
             workflow_approvals_required: None,
             merge_queue_removal: None,
         })

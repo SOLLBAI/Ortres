@@ -25,9 +25,12 @@ use super::{GitLabDiffCommitError, GitLabDiffCursorError, GitLabDiffFileContents
 use crate::forge::source_control_gitlab::server_git_lab_cli::git_lab_cli::{
     ExecuteInput, encode_uri_component,
 };
+use crate::forge::source_control_gitlab::server_git_lab_cli::{
+    GitLabCliError, VcsError, is_vcs_process_exit_error,
+};
 use crate::forge::source_control_gitlab::server_git_lab_merge_request_json::GitLabMergeRequestDetail;
 use crate::forge::source_control_gitlab::server_git_lab_merge_request_json::git_lab_merge_request_list_batch::{
-    decode_label_name_json, decode_merge_request_detail_json,
+    decode_label_name_json, decode_merge_blocker_json, decode_merge_request_detail_json,
     decode_project_merge_capabilities_json,
 };
 use crate::forge::source_control_gitlab::server_git_lab_merge_request_json::git_lab_revert_target::{
@@ -749,6 +752,55 @@ impl GitLabPullRequestCli {
             .await
     }
 
+    /// GitLab answers a merge its rules block with a bare 405, so the merge request says which
+    /// rule blocked it.
+    async fn explain_merge_refusal(
+        &self,
+        target: MergeRequestInput<'_>,
+        error: GitLabPullRequestCliError,
+    ) -> GitLabPullRequestCliError {
+        let exited = match &error {
+            GitLabPullRequestCliError::Cli(GitLabCliError::Command(command)) => command
+                .context
+                .cause
+                .as_deref()
+                .and_then(|cause| serde_json::from_str::<VcsError>(cause).ok())
+                .is_some_and(|cause| is_vcs_process_exit_error(&cause)),
+            _ => false,
+        };
+        // Without an exit, such as after a timeout, GitLab may not have refused anything.
+        if !exited {
+            return error;
+        }
+        let blocker = self
+            .api(ApiInput {
+                cwd: target.cwd,
+                host: target.host,
+                path: format!(
+                    "projects/{}/merge_requests/{}",
+                    project_path(target.repository),
+                    target.number
+                ),
+                ..Default::default()
+            })
+            .await
+            .ok()
+            .and_then(|result| {
+                decode_merge_blocker_json(js_trim(&result.stdout))
+                    .ok()
+                    .flatten()
+            });
+        match blocker {
+            Some(reason) => GitLabMutationRefusedError {
+                cwd: target.cwd.to_string(),
+                operation: "runMergeRequestAction".to_string(),
+                reasons: vec![reason],
+            }
+            .into(),
+            None => error,
+        }
+    }
+
     /// Returns the merge request GitLab answers a `disable-auto-merge` with, when it reads; the
     /// TypeScript returns it without its line and file counts.
     pub async fn run_merge_request_action(
@@ -841,7 +893,12 @@ impl GitLabPullRequestCli {
                     .await?;
             }
         }
-        execute_mr(args).await?;
+        if let Err(error) = execute_mr(args).await {
+            if input.action == PullRequestAction::Merge {
+                return Err(self.explain_merge_refusal(target, error).await);
+            }
+            return Err(error);
+        }
         Ok(None)
     }
 
