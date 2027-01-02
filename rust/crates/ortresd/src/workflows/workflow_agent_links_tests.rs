@@ -468,6 +468,68 @@ async fn a_turn_someone_stopped_there_is_stopped_and_a_refused_link_fails_at_onc
 }
 
 #[tokio::test]
+async fn a_turn_that_failed_there_reports_the_turns_error_not_only_its_status() {
+    let failure = json!({
+        "type": "error",
+        "runId": "turn-1",
+        "itemId": "item-error",
+        "text": "Codex exited with code 1: connection reset",
+        "textTruncated": false,
+    });
+    let there = peer(vec![
+        ("t3_thread_wait", vec![waited(false)]),
+        (
+            "t3_thread_read",
+            vec![read(
+                &[("turn-1", "failed")],
+                json!([item("turn-1", "earlier", None), failure]),
+            )],
+        ),
+    ]);
+    let result = there
+        .links
+        .result(&turn(), "env-b", None)
+        .await
+        .expect("result");
+    assert_eq!(result.ending, "failed");
+    assert_eq!(
+        result.detail,
+        "failed: Codex exited with code 1: connection reset"
+    );
+    let reads: Vec<Call> = there
+        .calls()
+        .into_iter()
+        .filter(|call| call.tool == "t3_thread_read")
+        .collect();
+    assert_eq!(reads.len(), 1);
+    assert_eq!(reads[0].arguments.get("view"), Some(&json!("activity")));
+    assert_eq!(reads[0].arguments.get("limit"), Some(&json!(10)));
+
+    let no_text = peer(vec![
+        ("t3_thread_wait", vec![waited(false)]),
+        (
+            "t3_thread_read",
+            vec![read(
+                &[("turn-1", "failed")],
+                json!([{
+                    "type": "error",
+                    "runId": "turn-1",
+                    "itemId": "item-error",
+                    "text": null,
+                    "textTruncated": false,
+                }]),
+            )],
+        ),
+    ]);
+    let result = no_text
+        .links
+        .result(&turn(), "env-b", None)
+        .await
+        .expect("result");
+    assert_eq!(result.detail, "failed");
+}
+
+#[tokio::test]
 async fn a_turn_that_ended_without_its_result_is_waited_past_until_a_later_turn_gives_it() {
     // The turn ended. The agent is waiting to be woken, and has submitted nothing.
     let mut waits = vec![waited(false)];
