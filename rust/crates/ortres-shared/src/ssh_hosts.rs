@@ -326,10 +326,10 @@ fn known_hosts(text: &str) -> Vec<(String, Option<u16>)> {
     for line in text.lines().map(str::trim) {
         let mut words = line.split_whitespace();
         let mut names = words.next().unwrap_or_default();
-        if names.starts_with('@') {
+        if names == "@cert-authority" {
             names = words.next().unwrap_or_default();
         }
-        if names.starts_with(['#', '|']) {
+        if names.is_empty() || names.starts_with(['#', '|', '@']) {
             continue;
         }
         for name in names.split(',') {
@@ -432,6 +432,34 @@ mod tests {
 
     fn row(alias: &str, hostname: &str, port: Option<u16>) -> (String, String, Option<u16>) {
         (alias.to_owned(), hostname.to_owned(), port)
+    }
+
+    #[test]
+    fn revoked_and_unknown_marker_hosts_are_skipped_but_cert_authority_hosts_remain() {
+        let home = Home::new(
+            "markers",
+            &[(
+                ".ssh/known_hosts",
+                "ok.example.com ssh-ed25519 AAAA\n@cert-authority ca.example.com ssh-ed25519 AAAA\n@cert-authority @cert-authority double.example.com ssh-ed25519 AAAA\n@revoked revoked.example.com ssh-ed25519 AAAA\n@bogus bogus.example.com ssh-ed25519 AAAA\n",
+            )],
+        );
+        assert_eq!(
+            home.hosts(),
+            [
+                SshHost {
+                    alias: "ca.example.com".to_owned(),
+                    hostname: "ca.example.com".to_owned(),
+                    port: None,
+                    source: SshHostSource::KnownHosts,
+                },
+                SshHost {
+                    alias: "ok.example.com".to_owned(),
+                    hostname: "ok.example.com".to_owned(),
+                    port: None,
+                    source: SshHostSource::KnownHosts,
+                },
+            ]
+        );
     }
 
     #[test]
