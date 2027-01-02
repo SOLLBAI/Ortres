@@ -457,12 +457,15 @@ pub struct ProviderBatchedChangeRequestPage {
     pub unresolved: Option<Vec<String>>,
 }
 
-/// A check as the change request's checks name it; the host finds its log or run from the URL.
+/// A check as the change request's checks name it, with its host-specific identity when available.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ProviderCheckReference {
     pub name: String,
     pub url: Option<String>,
+    /// Opaque provider identity obtained from the host, not from the caller or the display URL.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub native_id: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

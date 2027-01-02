@@ -36,9 +36,10 @@ use crate::forge::source_control_gitlab::server_git_lab_pull_request_cli::stages
 };
 use crate::forge::source_control_core::server_merge_message::remove_agent_credits;
 use crate::server_pull_request_provider::provider_diff_file_contents::{
-    ProviderDiffFileContents, ProviderFileRevisions, ProviderFileStat, ProviderFileStats,
-    ProviderFilterOptionPage, ProviderRepositoryRef, PullRequestAction, PullRequestCapabilities,
-    PullRequestChecks, PullRequestEditCapabilities, PullRequestInvolvement, PullRequestLabelCandidateList,
+    ProviderCheckLog, ProviderCheckReference, ProviderCheckRerun, ProviderDiffFileContents,
+    ProviderFileRevisions, ProviderFileStat, ProviderFileStats, ProviderFilterOptionPage,
+    ProviderRepositoryRef, PullRequestAction, PullRequestCapabilities, PullRequestChecks,
+    PullRequestEditCapabilities, PullRequestInvolvement, PullRequestLabelCandidateList,
     PullRequestListFilters, PullRequestMergeMethod, PullRequestPreview,
     PullRequestReferenceCandidate, PullRequestReferenceSigil, PullRequestReviewCapabilities,
     PullRequestReviewCommentDraft, PullRequestReviewVerdict, PullRequestReviewerCandidateList,
@@ -634,6 +635,29 @@ impl GitLabPullRequestProvider {
             OPERATION,
             &json!({ "state": detail.list_item.state, "checks": detail.checks }),
         )
+    }
+
+    pub async fn get_check_logs(
+        &self,
+        input: &ProviderRepositoryRef,
+        checks: &[ProviderCheckReference],
+        tail_lines: usize,
+    ) -> Outcome<Vec<ProviderCheckLog>> {
+        self.cli
+            .read_check_logs(&input.cwd, Some(&input.host), checks, tail_lines)
+            .await
+            .map_err(fail("getCheckLogs"))
+    }
+
+    pub async fn rerun_checks(
+        &self,
+        input: &ProviderRepositoryRef,
+        checks: &[ProviderCheckReference],
+    ) -> Outcome<Vec<ProviderCheckRerun>> {
+        self.cli
+            .rerun_checks(&input.cwd, Some(&input.host), checks)
+            .await
+            .map_err(fail("rerunChecks"))
     }
 
     /// Merge settings only affect the detail panel's actions. The preview's `projectId` and

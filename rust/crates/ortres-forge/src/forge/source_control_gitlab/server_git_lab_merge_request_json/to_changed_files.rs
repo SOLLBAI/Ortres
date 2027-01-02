@@ -85,12 +85,14 @@ pub(super) fn to_checks(raw: &RawMergeRequest) -> Vec<PullRequestCheck> {
         description: trimmed(text(&pipeline.source)),
         url: trimmed(text(&pipeline.web_url)),
         required: None,
+        native_id: None,
         placeholder: None,
     }]
 }
 
 pub const PIPELINE_STAGES_GRAPHQL_QUERY: &str = r#"query($fullPath: ID!, $iid: String!) {
   project(fullPath: $fullPath) {
+    id
     mergeRequest(iid: $iid) {
       headPipeline {
         path
@@ -101,6 +103,7 @@ pub const PIPELINE_STAGES_GRAPHQL_QUERY: &str = r#"query($fullPath: ID!, $iid: S
             detailedStatus { label detailsPath }
             jobs(first: 100) {
               nodes {
+                id
                 name status allowFailure retried webPath detailedStatus { label }
                 downstreamPipeline { status path }
               }
@@ -134,6 +137,7 @@ struct RawStageDownstream {
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct RawStageJob {
+    id: Option<String>,
     name: Option<String>,
     status: Option<String>,
     allow_failure: Option<bool>,
@@ -187,6 +191,7 @@ struct RawStagesMergeRequest {
 
 #[derive(Deserialize)]
 struct RawStagesProject {
+    id: Option<String>,
     #[serde(rename = "mergeRequest", deserialize_with = "required")]
     merge_request: Option<RawStagesMergeRequest>,
 }
@@ -212,6 +217,11 @@ pub fn decode_pipeline_stage_checks_json(
 ) -> Result<Option<Vec<PullRequestCheck>>, DecodeFailure> {
     let decoded: RawPipelineStages = decode(raw)?;
     let errored = decoded.errors.is_some_and(|errors| !errors.is_empty());
+    let project_id = decoded
+        .data
+        .as_ref()
+        .and_then(|data| data.project.as_ref())
+        .and_then(|project| trimmed(project.id.as_deref()));
     let pipeline = decoded
         .data
         .and_then(|data| data.project)
@@ -235,12 +245,13 @@ pub fn decode_pipeline_stage_checks_json(
         path.filter(|path| path.starts_with('/'))
             .map(|path| format!("{origin}{path}"))
     };
-    let check = |name, status, description, url| PullRequestCheck {
+    let check = |name, status, description, url, native_id| PullRequestCheck {
         name,
         status,
         description,
         url,
         required: None,
+        native_id,
         placeholder: None,
     };
     let mut checks = Vec::new();
@@ -272,6 +283,7 @@ pub fn decode_pipeline_stage_checks_json(
                     trimmed(details.and_then(|d| d.details_path.as_deref()))
                         .or_else(|| trimmed(pipeline_path.as_deref())),
                 ),
+                None,
             ));
             continue;
         }
@@ -310,6 +322,10 @@ pub fn decode_pipeline_stage_checks_json(
                     Some(downstream) => downstream.path.as_deref(),
                     None => job.web_path.as_deref(),
                 })),
+                project_id
+                    .as_ref()
+                    .zip(trimmed(job.id.as_deref()))
+                    .map(|(project, job)| format!("{project}/{job}")),
             ));
         }
     }

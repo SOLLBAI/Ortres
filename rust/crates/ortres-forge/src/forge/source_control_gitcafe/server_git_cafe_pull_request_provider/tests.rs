@@ -818,6 +818,7 @@ async fn reads_a_github_mirrored_checks_log_and_reruns_only_gitcafe_actions_runs
     let check = |name: &str, url: &str| ProviderCheckReference {
         name: name.to_string(),
         url: Some(url.to_string()),
+        native_id: None,
     };
     let mirrored = check("Test", "https://github.com/owner/repo/runs/555");
     let missing = check("Gone", "https://github.com/owner/repo/runs/404");

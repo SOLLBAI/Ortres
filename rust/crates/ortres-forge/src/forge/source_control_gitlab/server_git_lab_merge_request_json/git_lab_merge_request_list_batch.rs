@@ -102,6 +102,7 @@ pub fn decode_trigger_job_checks_json(raw: &str) -> Result<GitLabTriggerJobCheck
             description: Some("Downstream pipeline".to_string()),
             url: trimmed(text(&downstream.web_url)),
             required: None,
+            native_id: None,
             placeholder: None,
         });
     }

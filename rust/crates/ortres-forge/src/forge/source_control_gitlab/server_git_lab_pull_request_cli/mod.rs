@@ -26,6 +26,7 @@ macro_rules! cli_error {
     };
 }
 
+pub mod check_jobs;
 #[cfg(test)]
 mod cli_tests;
 pub mod execute_mr;

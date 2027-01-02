@@ -77,6 +77,12 @@ async fn answer(provider: Arc<GitLabPullRequestProvider>, call: ProviderCall) ->
         M::GetChangeRequestChecks => {
             call.answer(provider.get_change_request_checks(at, number).await?)
         }
+        M::GetCheckLogs => {
+            let checks: Vec<crate::server_pull_request_provider::ProviderCheckReference> =
+                call.required("checks")?;
+            let tail_lines: usize = call.required("tailLines")?;
+            call.answer(provider.get_check_logs(at, &checks, tail_lines).await?)
+        }
         M::GetChangeRequestWatchFingerprint => {
             let read = provider
                 .get_change_request_watch_fingerprint(at, number)
@@ -146,6 +152,11 @@ async fn write(provider: &GitLabPullRequestProvider, call: &ProviderCall) -> Ans
     use ProviderMethod as M;
     let (at, number, body) = (&call.repository(), call.number(), call.text("body"));
     let written = match call.method {
+        M::RerunChecks => {
+            let checks: Vec<crate::server_pull_request_provider::ProviderCheckReference> =
+                call.required("checks")?;
+            return call.answer(provider.rerun_checks(at, &checks).await?);
+        }
         M::RunAction => {
             return provider
                 .run_action_json(
@@ -253,8 +264,6 @@ impl PullRequestProviderApi for GitLabApi {
                 | M::GetDiffFilePaths
                 | M::GetFilesViewed
                 | M::SetFilesViewed
-                | M::GetCheckLogs
-                | M::RerunChecks
         )
     }
 
