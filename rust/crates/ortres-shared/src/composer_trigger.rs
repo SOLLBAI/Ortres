@@ -143,11 +143,19 @@ pub fn detect_composer_trigger(text: &str, cursor: usize) -> Option<ComposerTrig
             .then(|| trigger(ComposerTriggerKind::Skill, query, range_start))
             .flatten();
     }
-    trigger(
-        ComposerTriggerKind::Path,
-        token.strip_prefix('@')?,
-        range_start,
-    )
+    // A word-leading `(` opens the mention, as in `(@src`; the range begins at the `@`.
+    let (at_offset, query) = if let Some(query) = token.strip_prefix('@') {
+        (0, query)
+    } else if let Some(query) = token.strip_prefix("(@") {
+        // The `)` that closes `(@src/a.ts)` ends the mention; `(@app/(home)/a.ts` keeps its own pair.
+        if query.matches(')').count() > query.matches('(').count() {
+            return None;
+        }
+        (1, query)
+    } else {
+        return None;
+    };
+    trigger(ComposerTriggerKind::Path, query, range_start + at_offset)
 }
 
 /// `isSlashCommand`, for a message without attachments.
@@ -203,6 +211,34 @@ mod tests {
         assert_eq!(found("mail a@b.c"), None);
         assert_eq!(found("@src done"), None);
         assert_eq!(detect_composer_trigger("@src done", 3).unwrap().query, "sr");
+    }
+
+    #[test]
+    fn opens_a_path_trigger_after_an_opening_parenthesis() {
+        use ComposerTriggerKind::Path;
+        for (text, query) in [
+            ("see (@src", "src"),
+            ("(@app/(home)/a.ts", "app/(home)/a.ts"),
+        ] {
+            let trigger = at_end(text).expect(text);
+            assert_eq!(
+                (
+                    trigger.kind,
+                    trigger.query,
+                    trigger.range_start,
+                    trigger.range_end
+                ),
+                (
+                    Path,
+                    query.to_owned(),
+                    text.find('@').expect("@"),
+                    text.len()
+                )
+            );
+        }
+        for text in ["(@src/app.ts)", "foo(@bar", "mail a@b.c"] {
+            assert_eq!(at_end(text), None, "{text}");
+        }
     }
 
     // TS: "keeps the path in %j out of the slash menu"

@@ -138,14 +138,23 @@ export function detectComposerTrigger(
       rangeEnd: cursor,
     };
   }
-  if (!token.startsWith("@")) {
+  // A word-leading `(` opens the mention, as in `(@src`; the range begins at the `@`.
+  let atIndex: number;
+  if (token.startsWith("@")) {
+    atIndex = 0;
+  } else if (token.startsWith("(@")) {
+    const query = token.slice(2);
+    // The `)` that closes `(@src/a.ts)` ends the mention; `(@app/(home)/a.ts` keeps its own pair.
+    if (query.split(")").length > query.split("(").length) return null;
+    atIndex = 1;
+  } else {
     return null;
   }
 
   return {
     kind: "path",
-    query: token.slice(1),
-    rangeStart: tokenStart,
+    query: token.slice(atIndex + 1),
+    rangeStart: tokenStart + atIndex,
     rangeEnd: cursor,
   };
 }

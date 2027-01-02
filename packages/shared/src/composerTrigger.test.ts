@@ -25,6 +25,22 @@ function parsedLinkLabel(markdown: string): string | undefined {
 }
 
 describe("detectComposerTrigger", () => {
+  it("opens a path mention after a word-leading parenthesis and closes on an extra )", () => {
+    for (const [text, query] of [
+      ["see (@src", "src"],
+      ["(@app/(home)/a.ts", "app/(home)/a.ts"],
+    ] as const) {
+      expect(detectComposerTrigger(text, text.length)).toEqual({
+        kind: "path",
+        query,
+        rangeStart: text.indexOf("@"),
+        rangeEnd: text.length,
+      });
+    }
+    for (const text of ["(@src/app.ts)", "foo(@bar", "mail a@b.c"]) {
+      expect(detectComposerTrigger(text, text.length)).toBeNull();
+    }
+  });
   it.each([
     ["Run /tmp/build.sh", "Run /tmp/build.sh".length],
     ["/etc/hosts", "/etc/hosts".length],
@@ -145,6 +161,7 @@ describe("serializeComposerFileLink", () => {
       "[My File (draft).md](docs/My%20File%20%28draft%29.md)",
     );
   });
+
 
   it("preserves literal HTML entities in the file label and destination", () => {
     const path = "docs/R&copy;.md";
