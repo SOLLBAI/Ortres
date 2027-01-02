@@ -106,7 +106,8 @@ impl Endpoint {
                 ORCHESTRATION_PROTOCOL_VERSION_TEXT,
             )
             .append_pair(CLIENT_CAPABILITIES_QUERY_PARAM, CLIENT_CAPABILITIES)
-            .append_pair(ortres_protocol::frame::FRAME_PARTS_QUERY_PARAM, "1");
+            .append_pair(ortres_protocol::frame::FRAME_PARTS_QUERY_PARAM, "1")
+            .append_pair(ortres_protocol::frame::FRAME_COMPRESSION_QUERY_PARAM, "1");
         url
     }
 }
@@ -142,7 +143,7 @@ mod tests {
         let endpoint = Endpoint::parse("http://user:pw@127.0.0.1:3773/pair?token=one#x").unwrap();
         assert_eq!(
             endpoint.socket_url("t k").as_str(),
-            "ws://127.0.0.1:3773/ws?wsTicket=t+k&orchestrationProtocol=2&clientCapabilities=settingsSecretReferences%2ChttpUsageLimitSources&frameParts=1"
+            "ws://127.0.0.1:3773/ws?wsTicket=t+k&orchestrationProtocol=2&clientCapabilities=settingsSecretReferences%2ChttpUsageLimitSources&frameParts=1&compressFrames=1"
         );
         assert_eq!(
             endpoint

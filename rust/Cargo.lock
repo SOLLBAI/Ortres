@@ -3901,6 +3901,7 @@ dependencies = [
 name = "ortres-protocol"
 version = "0.1.0"
 dependencies = [
+ "flate2",
  "futures",
  "pretty_assertions",
  "serde_json",
