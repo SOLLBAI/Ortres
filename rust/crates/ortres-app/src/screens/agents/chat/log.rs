@@ -3,7 +3,7 @@
 use std::sync::Arc;
 
 use gpui_kit::assets::IconName;
-use gpui_kit::base::text::TextView;
+use gpui_kit::base::{SelectableText, text::TextView};
 use gpui_kit::component::Icon;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
@@ -342,8 +342,15 @@ impl Chat {
                 .filter(|(_, is_mention)| *is_mention)
                 .map(|(range, _)| (range, mark))
                 .collect();
-            StyledText::new(words)
-                .with_highlights(marks)
+            let id = SharedString::from(format!("team-chat-select-{id}"));
+            div()
+                .id(id.clone())
+                .test_support()
+                .child(
+                    SelectableText::new(id, words)
+                        .in_paint_order()
+                        .highlights(marks),
+                )
                 .into_any_element()
         };
         let time = time_of(message);
@@ -601,7 +608,11 @@ impl Chat {
             }),
             Conversation::Agent(_) => extensions,
         };
-        let markdown = chat_markdown(TextView::markdown(markdown_id, source), extensions, options);
+        let markdown = chat_markdown(
+            TextView::markdown(markdown_id, source).selectable(true),
+            extensions,
+            options,
+        );
         let is_applied = flag(message, "workflowApplied");
         let can_apply = !is_applied
             && workspace.can_edit()
