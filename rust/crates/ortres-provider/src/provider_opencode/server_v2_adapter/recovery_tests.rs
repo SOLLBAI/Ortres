@@ -1167,7 +1167,7 @@ async fn replayed_tools_follow_the_live_rules() {
             .next_back()
     };
     assert!(item_of("call_question").is_none());
-    assert_eq!(item_of("sh_replayed").unwrap()["status"], json!("running"));
+    assert_eq!(item_of("call_shell").unwrap()["status"], json!("running"));
     assert_eq!(
         item_of("call_aborted").unwrap()["status"],
         json!("interrupted")
