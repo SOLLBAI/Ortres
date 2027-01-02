@@ -556,12 +556,12 @@ mod tests {
         let log = Log::default();
         let stop = AcpProcessGroupStop::new(AcpOwnedProcess {
             own_descendant_process_groups: true,
-            process_group_platform: Some("darwin".to_owned()),
+            process_group_platform: Some("freebsd".to_owned()),
             ..owned(&log)
         });
         assert_eq!(
             stop.terminate().await.unwrap_err().detail,
-            "Detached ACP descendant ownership is unsupported on darwin"
+            "Detached ACP descendant ownership is unsupported on freebsd"
         );
         assert_eq!(entries(&log), Vec::<String>::new());
     }
