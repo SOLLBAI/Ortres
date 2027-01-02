@@ -80,11 +80,41 @@ fn is_utc_time(text: &str) -> bool {
         })
 }
 
+const SERVER_FAULTS: [&str; 4] = [
+    "server_error",
+    "overloaded_error",
+    "server_is_overloaded",
+    "resource_exhausted",
+];
+
+fn is_server_fault(error: &Value) -> bool {
+    let body = error["response"]["body"]
+        .as_str()
+        .or_else(|| error["data"]["responseBody"].as_str());
+    let reasons: Vec<String> = body
+        .and_then(|body| serde_json::from_str::<Value>(body).ok())
+        .map(|body| {
+            let error = &body["error"];
+            ["type", "code"]
+                .into_iter()
+                .filter_map(|key| error.get(key).and_then(Value::as_str))
+                .map(str::to_lowercase)
+                .collect()
+        })
+        .unwrap_or_default();
+    reasons
+        .iter()
+        .any(|reason| SERVER_FAULTS.contains(&reason.as_str()))
+        && !reasons
+            .iter()
+            .any(|reason| reason.contains("limit") || reason.contains("quota"))
+}
+
 /// OpenCode types an empty balance as provider.quota too, but it answers that with HTTP 402 and it
 /// never resets. Usage windows and budgets are 429.
 pub fn is_usage_limit(error: &Value) -> bool {
     (error["type"] == "provider.quota" && error["status"].as_f64() != Some(402.0))
-        || error["type"] == "provider.rate-limit"
+        || (error["type"] == "provider.rate-limit" && !is_server_fault(error))
         || claude_usage_limit(error["message"].as_str()).is_some()
 }
 
@@ -716,6 +746,32 @@ mod tests {
             |status: u16| json!({ "type": "provider.quota", "status": status, "message": "" });
         assert!(!is_usage_limit(&quota(402)));
         assert!(is_usage_limit(&quota(429)));
+    }
+
+    #[test]
+    fn a_busy_service_429_is_not_a_usage_limit() {
+        let error = |body: &str| {
+            json!({
+                "type": "provider.rate-limit",
+                "status": 429,
+                "message": "The inference service is overloaded. Please try again later.",
+                "response": { "body": body },
+            })
+        };
+        assert!(!is_usage_limit(&error(
+            "{\"error\":{\"type\":\"server_error\"}}"
+        )));
+        assert!(!is_usage_limit(&error(
+            "{\"error\":{\"code\":\"overloaded_error\"}}"
+        )));
+        assert!(is_usage_limit(&error(
+            "{\"error\":{\"type\":\"limit_exceeded\"}}"
+        )));
+        assert!(is_usage_limit(&json!({
+            "type": "provider.rate-limit",
+            "status": 429,
+            "message": "Rate limit exceeded.",
+        })));
     }
 
     #[test]

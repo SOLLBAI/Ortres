@@ -889,6 +889,42 @@ async fn ends_the_turn_with() {
             Some(("usage_limit", "You've hit your usage limit")),
         ),
         TurnEndCase::new(
+            "the weekly usage limit Cursor reports with its pricing code",
+            vec![],
+            error(json!({
+                "message": "Weekly usage limit reached. It resets in 5 days.",
+                "code": "USAGE_PRICING_REQUIRED",
+            })),
+            Some((
+                "usage_limit",
+                "Weekly usage limit reached. It resets in 5 days.",
+            )),
+        ),
+        TurnEndCase::new(
+            "a model outside the plan that shares the weekly limit's code",
+            vec![],
+            error(json!({
+                "message": "Claude Opus 5.5 is not included in your weekly usage",
+                "code": "USAGE_PRICING_REQUIRED",
+            })),
+            Some((
+                "provider_error",
+                "Claude Opus 5.5 is not included in your weekly usage",
+            )),
+        ),
+        TurnEndCase::new(
+            "a capacity refusal Cursor reports as exhausted capacity",
+            vec![],
+            error(json!({
+                "message": "Unable to reach the model provider.",
+                "code": "RESOURCE_EXHAUSTED",
+            })),
+            Some((
+                "provider_error",
+                "The model provider is rate-limiting or temporarily out of capacity. Please try again in a moment.",
+            )),
+        ),
+        TurnEndCase::new(
             "the error Cursor's run ended with",
             vec![],
             failed(blocked),
@@ -910,8 +946,8 @@ async fn ends_the_turn_with() {
                 )
             }),
             Some((
-                "usage_limit",
-                "Cursor Agent SDK run.wait failed: Too many requests (resource_exhausted, HTTP 429)",
+                "provider_error",
+                "The model provider is rate-limiting or temporarily out of capacity. Please try again in a moment.",
             )),
         ),
         TurnEndCase::new(

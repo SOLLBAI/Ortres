@@ -49,8 +49,9 @@ use crate::provider_core::server_provider_adapter::{
 };
 use crate::provider_cursor::server_cursor_agent_sdk::cursor_agent_sdk_protocol_logger::CursorAgentSdkSendCallbacks;
 use crate::provider_cursor::server_cursor_agent_sdk::{
-    CURSOR_PROVIDER, CursorAgentSdkRunnerError, CursorAgentSdkSendInput, CursorAgentSdkSession,
-    SdkErrorShape, cursor_sdk_failure_message, is_cursor_usage_limit_error,
+    CURSOR_PROVIDER, CURSOR_RATE_LIMIT_MESSAGE, CursorAgentSdkRunnerError, CursorAgentSdkSendInput,
+    CursorAgentSdkSession, CursorLimitKind, SdkErrorShape, cursor_limit_kind,
+    cursor_sdk_failure_message,
 };
 use crate::provider_failure_text::{ProviderFailureInput, make_provider_failure};
 use crate::provider_muse::server_adapter::launch_host::encode_base64;
@@ -1013,14 +1014,21 @@ fn not_active(provider_turn_id: &str) -> ProviderAdapterV2Error {
 /// The failure of a run that ended with `status: "error"`.
 fn result_failure(error: Option<&Value>) -> OrchestrationV2ProviderFailure {
     let shape = error.map(SdkErrorShape::from);
+    let kind = cursor_limit_kind(None, shape.as_ref());
+    let rate = kind == Some(CursorLimitKind::Rate);
+    let message = error.and_then(|error| str_field(error, "message"));
     make_provider_failure(&ProviderFailureInput {
         cause: error,
         // makeProviderFailure never reads a cause's own text.
-        message: error.and_then(|error| str_field(error, "message")),
-        class: Some(if is_cursor_usage_limit_error(None, shape.as_ref()) {
-            OrchestrationV2ProviderFailureClass::UsageLimit
+        message: if rate {
+            Some(CURSOR_RATE_LIMIT_MESSAGE)
         } else {
-            OrchestrationV2ProviderFailureClass::ProviderError
+            message
+        },
+        code: rate.then_some("rate_limit"),
+        class: Some(match kind {
+            Some(CursorLimitKind::Usage) => OrchestrationV2ProviderFailureClass::UsageLimit,
+            _ => OrchestrationV2ProviderFailureClass::ProviderError,
         }),
         ..ProviderFailureInput::default()
     })
@@ -1028,13 +1036,21 @@ fn result_failure(error: Option<&Value>) -> OrchestrationV2ProviderFailure {
 
 /// The failure of a run whose wait itself failed.
 fn run_failure(cause: &CursorAgentSdkRunnerError) -> OrchestrationV2ProviderFailure {
+    let kind = cursor_limit_kind(Some(cause), None);
+    let rate = kind == Some(CursorLimitKind::Rate);
+    let message = cursor_sdk_failure_message(cause);
     make_provider_failure(&ProviderFailureInput {
         cause: Some(&runner_error_cause(cause)),
-        message: Some(&cursor_sdk_failure_message(cause)),
-        class: Some(if is_cursor_usage_limit_error(Some(cause), None) {
-            OrchestrationV2ProviderFailureClass::UsageLimit
+        message: Some(if rate {
+            CURSOR_RATE_LIMIT_MESSAGE
         } else {
-            OrchestrationV2ProviderFailureClass::TransportError
+            message.as_str()
+        }),
+        code: rate.then_some("rate_limit"),
+        class: Some(match kind {
+            Some(CursorLimitKind::Usage) => OrchestrationV2ProviderFailureClass::UsageLimit,
+            Some(CursorLimitKind::Rate) => OrchestrationV2ProviderFailureClass::ProviderError,
+            None => OrchestrationV2ProviderFailureClass::TransportError,
         }),
         ..ProviderFailureInput::default()
     })

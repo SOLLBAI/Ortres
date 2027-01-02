@@ -1079,6 +1079,38 @@ async fn classifies_api_error_429_as_a_usage_limit() {
     assert_eq!(terminal(&events)["failure"]["class"], "usage_limit");
 }
 
+#[tokio::test]
+async fn classifies_an_overloaded_api_error_429_as_a_provider_error() {
+    let harness = Harness::plain("root").await;
+    harness.start(harness.turn("main", "hello")).await;
+    let error = json!({
+        "message": "The inference service is overloaded. Please try again later.",
+        "statusCode": 429,
+        "isRetryable": true,
+        "responseBody": "{\"error\":{\"type\":\"server_error\"}}",
+    });
+    harness.push(session_error("root", "APIError", error)).await;
+    let events = harness.until_terminal().await;
+    assert_eq!(terminal(&events)["status"], "failed");
+    assert_eq!(terminal(&events)["failure"]["class"], "provider_error");
+}
+
+#[tokio::test]
+async fn classifies_a_quota_api_error_429_as_a_usage_limit() {
+    let harness = Harness::plain("root").await;
+    harness.start(harness.turn("main", "hello")).await;
+    let error = json!({
+        "message": "You've hit your usage limit",
+        "statusCode": 429,
+        "isRetryable": false,
+        "responseBody": "{\"error\":{\"type\":\"insufficient_quota\",\"code\":\"quota_exceeded\"}}",
+    });
+    harness.push(session_error("root", "APIError", error)).await;
+    let events = harness.until_terminal().await;
+    assert_eq!(terminal(&events)["status"], "failed");
+    assert_eq!(terminal(&events)["failure"]["class"], "usage_limit");
+}
+
 /// The rules a policy gives a root session.
 fn rules(harness: &Harness, mode: RuntimeMode) -> Value {
     let rules = harness.session().permission_rules(&json!(policy(mode)));

@@ -75,37 +75,59 @@ pub fn cursor_sdk_failure_message(error: &CursorAgentSdkRunnerError) -> String {
 }
 
 // The SDK maps backend details to codes like PRO_USER_USAGE_LIMIT or RATE_LIMITED, without a status.
-pub const CURSOR_USAGE_LIMIT_CODE: &str = r"^(?:resource_exhausted|rate_limited(?:_changeable)?|\w*_usage_limit|\w*_rate_limit(?:_exceeded)?)$";
+pub const CURSOR_USAGE_LIMIT_CODE: &str = r"^\w*_usage_limit$";
 
 fn is_usage_limit_code(code: &str) -> bool {
-    // Regex-free equivalent of CURSOR_USAGE_LIMIT_CODE (case-insensitive).
     let lowered = code.to_lowercase();
-    if lowered == "resource_exhausted" {
-        return true;
-    }
-    if lowered == "rate_limited" || lowered == "rate_limited_changeable" {
-        return true;
-    }
-    if let Some(prefix) = lowered.strip_suffix("_usage_limit")
-        && !prefix.is_empty()
-        && prefix
-            .chars()
-            .all(|c| c.is_ascii_alphanumeric() || c == '_')
-    {
-        return true;
-    }
-    for suffix in ["_rate_limit_exceeded", "_rate_limit"] {
-        if let Some(prefix) = lowered.strip_suffix(suffix)
-            && !prefix.is_empty()
+    lowered.strip_suffix("_usage_limit").is_some_and(|prefix| {
+        !prefix.is_empty()
             && prefix
                 .chars()
                 .all(|c| c.is_ascii_alphanumeric() || c == '_')
-        {
-            return true;
-        }
-    }
-    false
+    })
 }
+
+fn is_rate_limit_code(code: &str) -> bool {
+    let lowered = code.to_lowercase();
+    if matches!(
+        lowered.as_str(),
+        "resource_exhausted" | "rate_limited" | "rate_limited_changeable"
+    ) {
+        return true;
+    }
+    ["_rate_limit_exceeded", "_rate_limit"]
+        .iter()
+        .any(|suffix| {
+            lowered.strip_suffix(suffix).is_some_and(|prefix| {
+                !prefix.is_empty()
+                    && prefix
+                        .chars()
+                        .all(|c| c.is_ascii_alphanumeric() || c == '_')
+            })
+        })
+}
+
+fn is_usage_limit_message(message: &str) -> bool {
+    let lowered = message.to_lowercase();
+    [
+        "usage limit reached",
+        "usage limit exceeded",
+        "hit your usage limit",
+        "out of usage",
+        "usage limits",
+        "increase limits for faster responses",
+    ]
+    .iter()
+    .any(|phrase| lowered.contains(phrase))
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CursorLimitKind {
+    Usage,
+    Rate,
+}
+
+pub const CURSOR_RATE_LIMIT_MESSAGE: &str = "The model provider is rate-limiting or temporarily out of capacity. Please try again in a moment.";
 
 /// An SDK error object shape (fields inspected by the helpers).
 #[derive(Debug, Clone, PartialEq, Default)]
@@ -132,19 +154,43 @@ pub fn is_cursor_agent_sdk_runner_error(error: Option<&CursorAgentSdkRunnerError
     error.is_some()
 }
 
+fn kind_of(error: &SdkErrorShape) -> Option<CursorLimitKind> {
+    if error.code.as_deref().is_some_and(is_usage_limit_code)
+        || error.message.as_deref().is_some_and(is_usage_limit_message)
+    {
+        return Some(CursorLimitKind::Usage);
+    }
+    if error.name.as_deref() == Some("RateLimitError")
+        || error.status == Some(429)
+        || error.code.as_deref().is_some_and(is_rate_limit_code)
+    {
+        return Some(CursorLimitKind::Rate);
+    }
+    None
+}
+
+pub fn cursor_limit_kind(
+    cause: Option<&CursorAgentSdkRunnerError>,
+    error: Option<&SdkErrorShape>,
+) -> Option<CursorLimitKind> {
+    let thrown = cause
+        .and_then(|cause| cause.cause_value.as_ref())
+        .map(SdkErrorShape::from);
+    kind_of(error.or(thrown.as_ref())?)
+}
+
 pub fn is_cursor_usage_limit_error(
     cause: Option<&CursorAgentSdkRunnerError>,
     error: Option<&SdkErrorShape>,
 ) -> bool {
-    let thrown = cause
-        .and_then(|cause| cause.cause_value.as_ref())
-        .map(SdkErrorShape::from);
-    let Some(error) = error.or(thrown.as_ref()) else {
-        return false;
-    };
-    error.name.as_deref() == Some("RateLimitError")
-        || error.status == Some(429)
-        || error.code.as_deref().is_some_and(is_usage_limit_code)
+    cursor_limit_kind(cause, error) == Some(CursorLimitKind::Usage)
+}
+
+pub fn is_cursor_rate_limit_error(
+    cause: Option<&CursorAgentSdkRunnerError>,
+    error: Option<&SdkErrorShape>,
+) -> bool {
+    cursor_limit_kind(cause, error) == Some(CursorLimitKind::Rate)
 }
 
 pub const GENERIC_SDK_ERROR_CODES: [&str; 3] = ["", "error", "unknown"];
@@ -566,14 +612,7 @@ mod tests {
 
     #[test]
     fn usage_limit_detection_matches_the_code_pattern() {
-        for code in [
-            "resource_exhausted",
-            "rate_limited",
-            "rate_limited_changeable",
-            "PRO_USER_USAGE_LIMIT",
-            "quota_rate_limit",
-            "quota_rate_limit_exceeded",
-        ] {
+        for code in ["PRO_USER_USAGE_LIMIT", "quota_usage_limit"] {
             assert!(is_usage_limit_code(code), "{code}");
         }
         for code in [
@@ -582,29 +621,70 @@ mod tests {
             "unknown",
             "rate_limit",
             "usage_limit",
+            "resource_exhausted",
+            "rate_limited",
+            "rate_limited_changeable",
+            "quota_rate_limit",
+            "quota_rate_limit_exceeded",
             "auth_failed",
         ] {
             assert!(!is_usage_limit_code(code), "{code}");
         }
+        let shape =
+            |message: Option<&str>, code: Option<&str>, name: Option<&str>, status| SdkErrorShape {
+                message: message.map(str::to_owned),
+                code: code.map(str::to_owned),
+                name: name.map(str::to_owned),
+                status,
+            };
         assert!(is_cursor_usage_limit_error(
             None,
-            Some(&SdkErrorShape {
-                name: Some("RateLimitError".to_string()),
-                ..Default::default()
-            }),
+            Some(&shape(None, Some("PRO_USER_USAGE_LIMIT"), None, None)),
         ));
         assert!(is_cursor_usage_limit_error(
             None,
-            Some(&SdkErrorShape {
-                status: Some(429),
-                ..Default::default()
-            }),
+            Some(&shape(
+                Some("Weekly usage limit reached. It resets in 5 days."),
+                Some("USAGE_PRICING_REQUIRED"),
+                None,
+                None,
+            )),
+        ));
+        assert!(!is_cursor_usage_limit_error(
+            None,
+            Some(&shape(
+                Some("Claude Opus 5.5 is not included in your weekly usage"),
+                Some("USAGE_PRICING_REQUIRED"),
+                None,
+                None,
+            )),
+        ));
+        assert!(is_cursor_rate_limit_error(
+            None,
+            Some(&shape(None, None, Some("RateLimitError"), None)),
+        ));
+        assert!(is_cursor_rate_limit_error(
+            None,
+            Some(&shape(None, None, None, Some(429))),
+        ));
+        assert!(is_cursor_rate_limit_error(
+            None,
+            Some(&shape(None, Some("RESOURCE_EXHAUSTED"), None, None)),
+        ));
+        assert!(!is_cursor_usage_limit_error(
+            None,
+            Some(&shape(None, None, Some("RateLimitError"), None)),
+        ));
+        assert!(!is_cursor_usage_limit_error(
+            None,
+            Some(&shape(None, None, None, Some(429))),
         ));
         assert!(!is_cursor_usage_limit_error(
             None,
             Some(&SdkErrorShape::default())
         ));
         assert!(!is_cursor_usage_limit_error(None, None));
+        assert!(!is_cursor_rate_limit_error(None, None));
     }
 
     #[test]
