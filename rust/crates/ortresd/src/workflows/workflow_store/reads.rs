@@ -441,6 +441,36 @@ impl WorkflowStore {
             [clause] => (*clause).to_owned(),
             several => format!("({})", several.join(" AND ")),
         };
+        if filter.status.is_none() && filter.tag.is_some() {
+            // Skipped runs are counted apart, as in the unfiltered list, so a trigger that skips
+            // most of what it brings cannot push the runs that did something out of a tag's list.
+            return self
+                .select(
+                    &format!(
+                        "
+        WITH matching AS (
+          SELECT {SUMMARY_COLUMNS}, r.rowid AS _rowid FROM workflow_runs r
+          WHERE {where_clause}
+        )
+        SELECT {SUMMARY_COLUMNS} FROM (
+          SELECT {SUMMARY_COLUMNS} FROM matching
+          WHERE NOT (status = 'skipped' AND parent_run_id IS NULL)
+          ORDER BY started_at DESC, _rowid DESC LIMIT 500
+        )
+        UNION ALL
+        SELECT {SUMMARY_COLUMNS} FROM (
+          SELECT {SUMMARY_COLUMNS} FROM matching
+          WHERE status = 'skipped' AND parent_run_id IS NULL
+          ORDER BY started_at DESC, _rowid DESC LIMIT 500
+        )
+        ORDER BY started_at DESC
+      "
+                    ),
+                    &given,
+                    RunSummaryRow::read,
+                )
+                .await;
+        }
         self.select(
             &format!(
                 "
