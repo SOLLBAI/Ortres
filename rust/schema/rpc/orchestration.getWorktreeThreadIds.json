@@ -27,6 +27,9 @@
           "items": {
             "type": "string"
           }
+        },
+        "managed": {
+          "type": "boolean"
         }
       },
       "required": [

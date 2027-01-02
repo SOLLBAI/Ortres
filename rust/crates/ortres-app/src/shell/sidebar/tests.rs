@@ -10,7 +10,9 @@ use ortres_client::connection::{RpcError, RpcStream};
 use ortres_client::store::{OlderSettled, Row, ShellSnapshot};
 use serde_json::{Value, json};
 
-use super::actions::{encode, has_local_changes, orphaned_worktree, worktree_name};
+use super::actions::{
+    encode, has_local_changes, may_remove_worktree, orphaned_worktree, worktree_name,
+};
 use super::commands::{Op, top_of_pinned_order_key};
 use super::list::{self, Dot, Entry, Settings, View, build, instance_name};
 use super::menu::{Pick, ThreadMenu, thread_entries};
@@ -714,6 +716,32 @@ fn a_worktree_goes_only_with_its_last_thread() {
         "fatal: '/wt/two' contains modified or untracked files, use --force to delete it"
     ));
     assert_eq!(encode("feat/a b"), "feat%2Fa%20b");
+}
+
+#[test]
+fn a_worktree_made_by_hand_is_not_offered_for_removal() {
+    let going = HashSet::from(["a".to_owned()]);
+    // The server says whether Ortres manages the worktree and who else uses it.
+    assert!(!may_remove_worktree(
+        &json!({ "threadIds": ["a"], "managed": false }),
+        "a",
+        &going
+    ));
+    assert!(!may_remove_worktree(
+        &json!({ "threadIds": ["a"] }),
+        "a",
+        &going
+    ));
+    assert!(may_remove_worktree(
+        &json!({ "threadIds": ["a"], "managed": true }),
+        "a",
+        &going
+    ));
+    assert!(!may_remove_worktree(
+        &json!({ "threadIds": ["a", "b"], "managed": true }),
+        "a",
+        &going
+    ));
 }
 
 struct Recorded {

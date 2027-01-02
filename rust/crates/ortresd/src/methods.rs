@@ -1167,6 +1167,16 @@ pub fn router(
     let native_child_db = db.clone();
     let worktree_thread_scopes = scopes.clone();
     let worktree_thread_db = db.clone();
+    let worktree_thread_settings = state.settings.clone();
+    // `ServerConfig.worktreesDir`: `<baseDir>/worktrees`, beside the state directory.
+    let worktree_thread_worktrees_dir = state
+        .settings
+        .path
+        .ancestors()
+        .nth(2)
+        .map(|base| base.join("worktrees").to_string_lossy().into_owned())
+        .unwrap_or_default();
+    let worktree_thread_home = state.files.home.clone();
     let turn_diff_scopes = scopes.clone();
     let turn_diff_db = db.clone();
     let turn_diff_git = git.clone();
@@ -1714,6 +1724,9 @@ pub fn router(
         .unary(GET_WORKTREE_THREAD_IDS, move |payload, _| {
             let scopes = worktree_thread_scopes.clone();
             let db = worktree_thread_db.clone();
+            let settings = worktree_thread_settings.clone();
+            let worktrees_dir = worktree_thread_worktrees_dir.clone();
+            let home = worktree_thread_home.clone();
             async move {
                 require_scope(&scopes, "orchestration:read")?;
                 let Some(worktree_path) = payload
@@ -1723,8 +1736,28 @@ pub fn router(
                 else {
                     return Err(gate());
                 };
+                let path = worktree_path.clone();
+                let managed = tokio::task::spawn_blocking(move || {
+                    let settings = crate::server_settings::get_settings(
+                        &settings.path,
+                        settings.managed_policy,
+                        settings_client,
+                    );
+                    crate::orchestration_get_worktree_thread_ids::is_managed_worktree(
+                        settings.as_ref(),
+                        &worktrees_dir,
+                        &home,
+                        &path,
+                    )
+                })
+                .await
+                .unwrap_or(false);
                 read_store(db, move |connection| {
-                    crate::orchestration_get_worktree_thread_ids::answer(connection, &worktree_path)
+                    crate::orchestration_get_worktree_thread_ids::answer(
+                        connection,
+                        &worktree_path,
+                        managed,
+                    )
                 })
                 .await
             }
