@@ -447,6 +447,42 @@ async fn caps_matches_per_file() {
             .count()
     };
     assert_eq!((count("src/dense.ts"), count("src/other.ts")), (100, 1));
+    assert!(result.truncated);
+}
+
+#[tokio::test]
+async fn reports_a_file_past_the_per_file_cap_as_truncated_in_both_backends() {
+    let dir = workspace(&[
+        ("dense.ts", &"overcap\n".repeat(150)),
+        ("exact.ts", &"exactcap\n".repeat(100)),
+        ("other.ts", "overcap\nexactcap\n"),
+    ]);
+    git_init(dir.path());
+    let limit = |query: &str| ContentInput {
+        limit: 500,
+        ..input(query)
+    };
+    let check = |contents: &Contents, query: &str, total: usize, truncated: bool| {
+        assert_eq!(contents.matches.len(), total, "{query}");
+        assert_eq!(contents.truncated, truncated, "{query}");
+        if query == "overcap" {
+            let dense = contents
+                .matches
+                .iter()
+                .filter(|found| found.path == "dense.ts")
+                .count();
+            assert_eq!(dense, 100);
+        }
+    };
+    let git_over = search_in(&dir, limit("overcap")).await;
+    check(&git_over, "overcap", 101, true);
+    let git_exact = search_in(&dir, limit("exactcap")).await;
+    check(&git_exact, "exactcap", 101, false);
+
+    let fff_over = fff_only(&dir, &limit("overcap")).await;
+    check(&fff_over, "overcap", 101, true);
+    let fff_exact = fff_only(&dir, &limit("exactcap")).await;
+    check(&fff_exact, "exactcap", 101, false);
 }
 
 #[tokio::test]

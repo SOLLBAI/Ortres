@@ -292,7 +292,8 @@ async fn run_git_grep(git: &str, cwd: &str, args: Vec<String>) -> Option<GrepRun
 }
 
 fn git_grep_args(input: &ContentInput, regex_mode: bool, only_matching: bool) -> Vec<String> {
-    let per_file = MAX_MATCHES_PER_FILE.to_string();
+    // One past the cap shows that a file has more matches than are shown.
+    let per_file = (MAX_MATCHES_PER_FILE + 1).to_string();
     let mut args = vec![
         "-c",
         "core.quotePath=false",
@@ -438,6 +439,8 @@ fn map_git_matches(
     let mut decider = IgnoreFileDecider::new(cwd);
     let mut matches = Vec::new();
     let mut ranges_cut_off = false;
+    let mut matches_per_file: HashMap<String, usize> = HashMap::new();
+    let mut file_capped = false;
     for [path, line_number, raw_line] in parse_records::<3>(&result.stdout, result.truncated) {
         if is_excluded_by_ignore_files(&mut decider, path) {
             continue;
@@ -465,6 +468,12 @@ fn map_git_matches(
         if input.whole_word && ranges.is_empty() {
             continue;
         }
+        let file_matches = matches_per_file.get(path).copied().unwrap_or(0);
+        if file_matches >= MAX_MATCHES_PER_FILE {
+            file_capped = true;
+            continue;
+        }
+        matches_per_file.insert(path.to_string(), file_matches + 1);
         matches.push(ContentMatch {
             path: path.to_string(),
             line_number: line_number.parse().ok()?,
@@ -475,7 +484,8 @@ fn map_git_matches(
             break;
         }
     }
-    let truncated = matches.len() > input.limit || result.truncated || ranges_cut_off;
+    let truncated =
+        matches.len() > input.limit || file_capped || result.truncated || ranges_cut_off;
     matches.truncate(input.limit);
     Some(Contents {
         matches,
@@ -814,6 +824,8 @@ fn page_through(
         input.limit
     };
     let mut matches = Vec::new();
+    let mut matches_per_file: HashMap<String, usize> = HashMap::new();
+    let mut file_capped = false;
     let mut file_offset = 0;
     let mut regex_fallback_error = None;
     loop {
@@ -822,7 +834,7 @@ fn page_through(
             query: &query,
             regex: regex_mode,
             smart_case: !input.case_sensitive && !regex_mode,
-            max_matches_per_file: MAX_MATCHES_PER_FILE.min(page_limit),
+            max_matches_per_file: MAX_MATCHES_PER_FILE.min(page_limit) + 1,
             page_limit,
             file_offset,
             time_budget_ms: u64::try_from(remaining.as_micros().div_ceil(1000))
@@ -855,8 +867,15 @@ fn page_through(
             if input.whole_word && ranges.is_empty() {
                 continue;
             }
+            let path = to_posix(&item.path);
+            let file_matches = matches_per_file.get(&path).copied().unwrap_or(0);
+            if file_matches >= MAX_MATCHES_PER_FILE {
+                file_capped = true;
+                continue;
+            }
+            matches_per_file.insert(path.clone(), file_matches + 1);
             matches.push(ContentMatch {
-                path: to_posix(&item.path),
+                path,
                 line_number: item.line_number,
                 line_content: line,
                 ranges,
@@ -885,7 +904,7 @@ fn page_through(
             return None;
         }
     }
-    let truncated = matches.len() > input.limit || file_offset != 0;
+    let truncated = matches.len() > input.limit || file_capped || file_offset != 0;
     matches.truncate(input.limit);
     Some(Contents {
         matches,
