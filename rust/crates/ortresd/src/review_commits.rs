@@ -75,6 +75,8 @@ pub async fn answer(git: &str, cwd: &str, base_ref: Option<&str>) -> Option<Valu
     let log = capture_truncating(
         git.git,
         &[
+            "-c",
+            "i18n.logOutputEncoding=UTF-8",
             "log",
             "-z",
             "--no-notes",
@@ -316,8 +318,8 @@ impl Git<'_> {
     }
 }
 
-/// The commit list from `git log -z` output, as Node reads it. Node decodes
-/// with replacement characters; output that needs them goes to Node.
+/// The commit list from `git log -z` output, as Node reads it. Non-UTF-8 subjects decode with
+/// replacement characters instead of losing every commit.
 pub fn parse_log(stdout: &[u8], truncated: bool) -> Option<Value> {
     let complete = if truncated {
         // Only fields a NUL ends are read, so the cut tail never reaches the answer.
@@ -331,7 +333,7 @@ pub fn parse_log(stdout: &[u8], truncated: bool) -> Option<Value> {
         }
         stdout.len()
     };
-    let text = std::str::from_utf8(stdout.get(..complete)?).ok()?;
+    let text = String::from_utf8_lossy(stdout.get(..complete)?);
     let fields: Vec<&str> = text.split('\0').collect();
     let complete_fields = fields.len() - 1;
     let mut commits = Vec::new();
@@ -361,13 +363,14 @@ fn is_object_id(text: &str) -> bool {
     matches!(text.len(), 40 | 64) && text.bytes().all(|byte| byte.is_ascii_hexdigit())
 }
 
-/// `text.slice(0, limit)` in UTF-16 units; `None` when the cut splits a surrogate pair.
+/// `text.slice(0, limit)` in UTF-16 units, cut at a character boundary so a surrogate pair at the
+/// limit is left out rather than making the list unreadable.
 fn utf16_prefix(text: &str, limit: usize) -> Option<&str> {
     let mut units = 0;
     for (offset, c) in text.char_indices() {
         let next = units + c.len_utf16();
         if next > limit {
-            return (units == limit).then(|| text.get(..offset)).flatten();
+            return Some(&text[..offset]);
         }
         units = next;
     }
@@ -452,9 +455,29 @@ mod tests {
             Some(pair_at_end.as_str())
         );
         let split_pair = format!("{}\u{1f600}", "a".repeat(SUBJECT_LIMIT - 1));
-        assert_eq!(utf16_prefix(&split_pair, SUBJECT_LIMIT), None);
+        assert_eq!(
+            utf16_prefix(&split_pair, SUBJECT_LIMIT),
+            Some(&split_pair[..SUBJECT_LIMIT - 1])
+        );
         let out = record(SHA, &split_pair);
-        assert_eq!(parse_log(out.as_bytes(), false), None);
+        let parsed = parse_log(out.as_bytes(), false).expect("parsed");
+        assert_eq!(
+            parsed["commits"][0]["subject"]
+                .as_str()
+                .map(str::chars)
+                .map(Iterator::count),
+            Some(SUBJECT_LIMIT - 1)
+        );
+
+        let with_invalid = {
+            let mut bytes = format!("{SHA}\0ok\x002026-12-16T13:36:13+07:00\0{SHA}\0").into_bytes();
+            bytes.extend_from_slice(&[0xff, b'x']);
+            bytes.extend_from_slice(b"\x002026-12-16T13:36:13+07:00\0");
+            bytes
+        };
+        let parsed = parse_log(&with_invalid, false).expect("parsed");
+        assert_eq!(parsed["commits"][0]["subject"], "ok");
+        assert_eq!(parsed["commits"][1]["subject"], "\u{fffd}x");
     }
 
     #[test]
