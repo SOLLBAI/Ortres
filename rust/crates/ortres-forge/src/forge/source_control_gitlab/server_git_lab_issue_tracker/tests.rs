@@ -358,6 +358,45 @@ async fn keeps_system_events_after_the_first_hundred_notes_in_the_issue_timeline
 }
 
 #[tokio::test]
+async fn keeps_issue_label_changes_from_later_resource_event_pages() {
+    let visited = Arc::new(Mutex::new(Vec::new()));
+    let seen = visited.clone();
+    let api = tracker(move |args, _| {
+        let path = args[1].as_str();
+        if !path.contains("/resource_label_events?") {
+            return answer(path);
+        }
+        let page = param(path, "page").unwrap_or("1").to_owned();
+        seen.lock().unwrap().push(page.clone());
+        if page == "1" {
+            return "HTTP/2.0 200 OK\r\nContent-Type: application/json\r\nX-Next-Page: 2\r\nX-Page: 1\r\n\r\n[]".to_owned();
+        }
+        json!([{
+            "id": 7,
+            "action": "add",
+            "created_at": "2026-07-04T00:00:00Z",
+            "label": {"name": "p1"},
+        }])
+        .to_string()
+    });
+    let issue = api.get_issue(&target("gitlab.com")).await.unwrap();
+    let mut cursor = issue.comments_cursor.clone();
+    while let Some(at) = cursor {
+        cursor = api
+            .get_comments(&comments_query("gitlab.com", &at))
+            .await
+            .unwrap()
+            .next_cursor;
+    }
+    assert!(issue.events.iter().any(|event| {
+        event.id == "label-7"
+            && event.kind == IssueEventKind::Labeled
+            && event.detail.as_deref() == Some("p1")
+    }));
+    assert_eq!(*visited.lock().unwrap(), ["1", "2"]);
+}
+
+#[tokio::test]
 async fn follows_gitlabs_next_page_past_a_short_page_of_notes() {
     let notes = |next: &str, rows: Value| {
         format!(

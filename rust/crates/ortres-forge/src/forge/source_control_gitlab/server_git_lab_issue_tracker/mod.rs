@@ -16,9 +16,9 @@ use serde_json::{Value, json};
 use tokio::sync::Semaphore;
 
 use crate::decode_label_events_json::{
-    ISSUE_AWARD_EMOJI_GRAPHQL_QUERY, decode_label_events_json, decode_linked_merge_requests_json,
-    decode_project_labels_json, decode_project_members_json, decode_template_entries_json,
-    decode_template_json,
+    ISSUE_AWARD_EMOJI_GRAPHQL_QUERY, decode_label_events_page_json,
+    decode_linked_merge_requests_json, decode_project_labels_json, decode_project_members_json,
+    decode_template_entries_json, decode_template_json,
 };
 use crate::forge::source_control_gitlab::server_git_lab_cli::GitLabCliError;
 use crate::forge::source_control_gitlab::server_git_lab_cli::git_lab_cli::{
@@ -520,6 +520,38 @@ impl GitLabIssueTracker {
         Ok(events)
     }
 
+    /// Every label change, wherever it falls among GitLab's pages, for the issue's timeline.
+    async fn label_activity(
+        &self,
+        target: Target<'_>,
+        path: &str,
+    ) -> Result<Vec<Value>, IssueTrackerError> {
+        let mut events = Vec::new();
+        let mut page = 1u64;
+        for _ in 0..MAX_ACTIVITY_PAGES {
+            let label_path = paged(&format!("{path}/resource_label_events"), page);
+            let request = Request {
+                include_headers: true,
+                ..Request::get(&label_path)
+            };
+            let raw = self.api(target, "getIssue", request).await?;
+            let PagedResponse { body, next_page } = split_paged_response(&raw);
+            let decoded = decode_label_events_page_json(body)
+                .map_err(|failure| unreadable("getIssue", format!("{failure:?}")))?;
+            if let Some(list) = decoded["events"].as_array() {
+                events.extend(list.iter().cloned());
+            }
+            let next = next_page.or_else(|| {
+                (decoded["rawCount"].as_i64().unwrap_or_default() >= PAGE_SIZE).then_some(page + 1)
+            });
+            let Some(next) = next else {
+                break;
+            };
+            page = next;
+        }
+        Ok(events)
+    }
+
     async fn awards(
         &self,
         target: Target<'_>,
@@ -667,7 +699,6 @@ impl GitLabIssueTracker {
                 ("per_page", "1"),
             ])
         );
-        let label_path = paged(&format!("{path}/resource_label_events"), 1);
         let award_path = paged(&format!("{path}/award_emoji"), 1);
         let permits = Semaphore::new(4);
         let (
@@ -701,15 +732,7 @@ impl GitLabIssueTracker {
                 self.notes_page(target, &path, 1, operation, false)
             ),
             limited(&permits, self.activity(target, &path)),
-            limited(
-                &permits,
-                self.read(
-                    target,
-                    operation,
-                    Request::get(&label_path),
-                    decode_label_events_json
-                )
-            ),
+            limited(&permits, self.label_activity(target, &path)),
             limited(&permits, self.linked(target, &path, "closed_by")),
             limited(
                 &permits,
