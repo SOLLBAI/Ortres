@@ -42,6 +42,11 @@ pub fn checkpoint_ref_for_scope_ordinal(scope_id: &str, ordinal_within_scope: i6
     scope_ref(scope_id, &format!("ordinal/{ordinal_within_scope}"))
 }
 
+/// The checkout a turn started from when the folder changed between turns.
+pub fn turn_start_ref(checkpoint_ref: &str) -> String {
+    format!("{checkpoint_ref}-start")
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum TurnRangeError {
     ThreadNotFound,
