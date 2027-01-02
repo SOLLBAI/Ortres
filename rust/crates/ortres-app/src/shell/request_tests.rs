@@ -285,6 +285,38 @@ async fn going_to_a_search_result_leads_to_its_row(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+async fn typing_with_nothing_focused_goes_into_the_message_box(cx: &mut TestAppContext) {
+    let app = App::open(true, cx).await;
+    let own = app
+        .shell
+        .read_with(cx, |shell, _| shell.focus_handle.clone());
+    cx.update_window(app.window, |_, window, cx| window.focus(&own, cx))
+        .unwrap();
+    app.pass(2, cx);
+    cx.simulate_keystrokes(app.window, "hi");
+    app.pass(2, cx);
+    let text = cx
+        .update_window(app.window, |_, window, cx| {
+            let page = app.shell.read(cx).front().unwrap();
+            let page = page.downcast::<ThreadPage>().ok().unwrap();
+            let context = page.read(cx).context().clone();
+            let composer = composer::state::for_context(&context, window, cx);
+            composer.read_with(cx, |composer, cx| {
+                composer
+                    .active_draft()
+                    .map(|draft| draft.text(cx).to_string())
+                    .unwrap_or_default()
+            })
+        })
+        .unwrap();
+    assert_eq!(text, "hi");
+    let focused = cx
+        .update_window(app.window, |_, window, cx| window.focused(cx))
+        .unwrap();
+    assert!(focused.is_some() && focused.as_ref() != Some(&own));
+}
+
+#[gpui_kit::test]
 async fn new_thread_opens_where_the_unsent_message_was_written(cx: &mut TestAppContext) {
     let app = App::open(true, cx).await;
     cx.update(|cx| {
