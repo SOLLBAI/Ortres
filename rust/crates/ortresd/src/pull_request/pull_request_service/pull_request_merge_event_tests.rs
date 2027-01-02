@@ -540,8 +540,8 @@ async fn reports_an_unusable_host_over_a_merely_failing_one() {
         unusable("gitlab", "missing-tool"),
     );
     gitlab.requirement = Some(UnavailableRequirement {
-        missing: "Install glab.".to_owned(),
-        unauthenticated: "Run glab auth login.".to_owned(),
+        missing: Some("Install glab.".to_owned()),
+        unauthenticated: Some("Run glab auth login.".to_owned()),
     });
     let on_gitlab = hosted(
         "p2",

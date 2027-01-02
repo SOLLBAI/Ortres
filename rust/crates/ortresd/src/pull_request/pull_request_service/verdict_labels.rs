@@ -269,11 +269,12 @@ pub fn unavailable_requirement(
     error: &PullRequestProviderError,
 ) -> Option<String> {
     let requirement = provider_of(&error.provider)?.unavailable_requirement()?;
-    Some(if error.reason == "missing-tool" {
+    let message = if error.reason == "missing-tool" {
         requirement.missing
     } else {
         requirement.unauthenticated
-    })
+    };
+    Some(message.unwrap_or_else(|| error.detail.clone()))
 }
 
 /// `providerDetail`.

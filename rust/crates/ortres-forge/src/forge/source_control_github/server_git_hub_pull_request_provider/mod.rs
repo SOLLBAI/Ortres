@@ -129,9 +129,10 @@ pub fn capabilities() -> PullRequestCapabilities {
 
 /// `UNAVAILABLE_REQUIREMENT`.
 pub fn unavailable_requirement() -> UnavailableRequirement {
+    // What works differs per host, so the error's own detail says it.
     UnavailableRequirement {
-        missing: "No GitHub credential on the server. Set GH_TOKEN, or install the GitHub CLI (https://cli.github.com/) and run `gh auth login`.".to_string(),
-        unauthenticated: "GitHub has no working credential for this host. Run `gh auth login`, or check the account and hosts in Settings → Source control & issues.".to_string(),
+        missing: None,
+        unauthenticated: None,
     }
 }
 

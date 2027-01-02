@@ -156,9 +156,7 @@ impl GitHubCredentialUnavailableError {
 
     pub fn message(&self) -> String {
         match self {
-            Self::GitHubCliMissingError { host } => format!(
-                "No GitHub credential for {host}: set GH_TOKEN, or install the GitHub CLI and run `gh auth login`."
-            ),
+            Self::GitHubCliMissingError { host } => missing_credential_message(host),
             Self::GitHubNotSignedInError {
                 host,
                 account: None,
@@ -206,8 +204,20 @@ pub fn is_git_hub_host(host: &str) -> bool {
     HOSTNAME.as_ref().is_some_and(|regex| regex.is_match(host))
 }
 
-fn is_git_hub_dot_com(host: &str) -> bool {
+pub fn is_git_hub_dot_com(host: &str) -> bool {
     host == "github.com" || host.ends_with(".ghe.com")
+}
+
+/// `missingCredentialMessage`: names the environment variables and login command the host reads.
+pub fn missing_credential_message(host: &str) -> String {
+    let variables = if is_git_hub_dot_com(host) {
+        "GH_TOKEN"
+    } else {
+        "GH_ENTERPRISE_TOKEN and GH_HOST"
+    };
+    format!(
+        "No GitHub credential for {host}: set {variables}, or install the GitHub CLI and run `gh auth login --hostname {host}`."
+    )
 }
 
 /// Restrict `GH_ENTERPRISE_TOKEN` to `GH_HOST` to prevent remote URLs from leaking it.
@@ -810,6 +820,17 @@ mod tests {
             &[],
         );
         assert_eq!(tag(&harness, "github.com").await, "GitHubHostDisabledError");
+    }
+
+    #[test]
+    fn missing_credential_message_names_the_hosts_variables_and_login() {
+        let dotcom = missing_credential_message("github.com");
+        assert!(dotcom.contains("set GH_TOKEN"));
+        assert!(dotcom.contains("gh auth login --hostname github.com"));
+        let enterprise = missing_credential_message("github.example.com");
+        assert!(enterprise.contains("set GH_ENTERPRISE_TOKEN and GH_HOST"));
+        assert!(enterprise.contains("gh auth login --hostname github.example.com"));
+        assert!(!enterprise.contains("set GH_TOKEN"));
     }
 
     #[tokio::test]

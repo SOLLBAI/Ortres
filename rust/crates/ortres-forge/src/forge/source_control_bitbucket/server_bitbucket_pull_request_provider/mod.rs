@@ -104,8 +104,8 @@ pub fn capabilities() -> PullRequestCapabilities {
 /// `UNAVAILABLE_REQUIREMENT`.
 pub fn unavailable_requirement() -> UnavailableRequirement {
     UnavailableRequirement {
-        missing: "Bitbucket needs API credentials on the server. Add them in Settings → Source control & issues.".to_owned(),
-        unauthenticated: "Bitbucket rejected the configured credentials. Check them in Settings → Source control & issues.".to_owned(),
+        missing: Some("Bitbucket needs API credentials on the server. Add them in Settings → Source control & issues.".to_owned()),
+        unauthenticated: Some("Bitbucket rejected the configured credentials. Check them in Settings → Source control & issues.".to_owned()),
     }
 }
 
