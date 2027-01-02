@@ -38,13 +38,18 @@ pub struct ShellCommands {
     quoted_or_comment: Regex,
     command_separator: Regex,
     lists_change_requests: Regex,
+    account_lookup: Regex,
+    bare_account_lookup: Regex,
 }
 
-/// Where a shell starts a command, past `NAME=value` assignments and wrappers like `timeout 60`.
+/// Where a shell starts a command, past `NAME=value` assignments and wrappers like `timeout 60`,
+/// `env -u NAME`, and commands run by their full path.
 /// A create command anywhere else, as in `echo "gh pr create"`, is text, not a command that runs.
 fn command_start() -> String {
+    const H: &str = r"[^\S\n]";
+    const FOLDER: &str = r#"(?:[^\s=;&|(){}`'"<>]*/)?"#;
     format!(
-        r"(?:\A|[;&|({{`\n]|{B}(?:do|then|else){S}){S}*(?:(?:{W}+={NOT_S}*|env|time|nohup|timeout{S}+{NOT_S}+){S}+)*"
+        r#"(?:\A|[;&|({{`\n]|{B}(?:do|then|else){S}){H}*(?:(?:{W}+=(?:\$\([^()\n]*\){NOT_S}*|{NOT_S}*)|{FOLDER}(?:env(?:[ \t]+(?:-u[ \t]*|--unset(?:=|[ \t]+))[^\s\\=;&|(){{}}`'"<>]+)*|time|nohup|timeout{S}+{NOT_S}+)){S}+)*{FOLDER}"#
     )
 }
 
@@ -87,7 +92,27 @@ impl ShellCommands {
             lists_change_requests: Regex::new(&format!(
                 r"{B}(?:gh{S}+(?:pr{S}+(?:list|status)|search{S}+prs|api)|glab{S}+(?:mr{S}+list|api)){B}"
             ))?,
+            // Reads of the signed-in account that cannot print a URL on a line of its own.
+            account_lookup: Regex::new(&format!(
+                r#"{B}(?:[^\s=;&|(){{}}`'"<>]*/)?gh[ \t]+api[ \t]+/?user[ \t]+(?:-q|--jq)(?:[ \t]+|=)(?:\.login|["']\.login["'])(?:[ \t]+2>(?:&1|/dev/null))?[ \t]*(?P<end>&&|\|\||[\n;&|)])"#
+            ))?,
+            bare_account_lookup: Regex::new(&format!(
+                r#"(?m)^[ \t]*(?:[^\s=;&|(){{}}`'"<>]*/)?gh[ \t]+api[ \t]+/?user(?:[ \t]+2>(?:&1|/dev/null))?[ \t]*(?P<end>&&|\|\||[\n;&|])"#
+            ))?,
         })
+    }
+
+    fn without_account_lookups(&self, script: &str) -> String {
+        let account = self
+            .account_lookup
+            .replace_all(script, |captures: &regex::Captures| {
+                captures["end"].to_owned()
+            });
+        self.bare_account_lookup
+            .replace_all(&account, |captures: &regex::Captures| {
+                captures["end"].to_owned()
+            })
+            .into_owned()
     }
 
     /// `createCommandCount`.
@@ -186,9 +211,11 @@ impl ShellCommands {
         if creates == 0 {
             return Vec::new();
         }
+        // Lookups go before quoted text does, which would hide what they filter by.
+        let without_lookups = self.shell_code(&self.without_account_lookups(&script));
         let other_commands: Vec<&str> = self
             .command_separator
-            .split(&code)
+            .split(&without_lookups)
             .filter(|part| self.create_command_count(part) == 0)
             .collect();
         // They print other change requests' URLs, so output beside them proves nothing.

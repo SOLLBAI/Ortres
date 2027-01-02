@@ -178,7 +178,7 @@ const PULLS_120_124: &str =
     "https://github.com/owner/repository/pull/120\nhttps://github.com/owner/repository/pull/124";
 
 /// `[name, input, output, linked]`.
-const CREATED: [(&str, &str, &str, &[u64]); 19] = [
+const CREATED: [(&str, &str, &str, &[u64]); 26] = [
     (
         "a plain create",
         r#"gh pr create --base main --head feature --title "fix: 7 things" --body-file /tmp/body.md"#,
@@ -291,6 +291,48 @@ const CREATED: [(&str, &str, &str, &[u64]); 19] = [
         "an existing pull request quoted in another command",
         "printf '%s\\n' 'https://github.com/owner/repository/pull/120'; gh pr create --fill > /dev/null",
         PULL_120,
+        &[],
+    ),
+    (
+        "a create that runs every command by its full path",
+        "/opt/homebrew/bin/gh api user && /usr/bin/env /opt/homebrew/bin/gh pr create --fill",
+        PULL_124,
+        &[124],
+    ),
+    (
+        "a token read by a command",
+        "GH_TOKEN=$(gh auth token --user work) gh pr create --fill",
+        PULL_124,
+        &[124],
+    ),
+    (
+        "a create that unsets a token for the command",
+        "env -u GITHUB_TOKEN gh pr create --fill",
+        PULL_124,
+        &[124],
+    ),
+    (
+        "a create after reading the signed-in user",
+        "gh api user -q .login && gh pr create --fill",
+        "octocat\nhttps://github.com/owner/repository/pull/124",
+        &[124],
+    ),
+    (
+        "a hidden create after printing the signed-in user's website",
+        "gh api user --jq .blog && gh pr create --fill >/dev/null",
+        PULL_124,
+        &[],
+    ),
+    (
+        "a hidden create after filtering a captured account response",
+        "profile=$(\n  gh api user\n)\njq -r .blog <<< \"$profile\" && gh pr create --fill >/dev/null",
+        PULL_124,
+        &[],
+    ),
+    (
+        "a create alongside a gh api endpoint under user",
+        "gh api user/repos && gh pr create --fill",
+        PULL_124,
         &[],
     ),
 ];
