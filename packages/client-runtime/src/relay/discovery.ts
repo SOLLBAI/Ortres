@@ -18,6 +18,7 @@ import * as SubscriptionRef from "effect/SubscriptionRef";
 import * as ManagedRelay from "./managedRelay.ts";
 import * as ClientCapabilities from "../platform/capabilities.ts";
 import * as Connectivity from "../connection/connectivity.ts";
+import { orchestrationProtocolCompatibilityError } from "../connection/compatibility.ts";
 import { mapManagedRelayError } from "../connection/errors.ts";
 import { ConnectionBlockedError, type ConnectionAttemptError } from "../connection/model.ts";
 import * as ConnectionWakeups from "../connection/wakeups.ts";
@@ -321,7 +322,8 @@ export const make = Effect.fn("RelayEnvironmentDiscovery.make")(function* () {
     ),
   );
 
-  // Refreshes only when the account's registrations changed, so foregrounding keeps unchanged rows.
+  // Relists only when the account's registrations changed, so foregrounding keeps unchanged
+  // rows; a machine blocked for its version is rechecked because it may have been updated.
   const checkRegistrations = Effect.fn("RelayEnvironmentDiscovery.checkRegistrations")(
     function* () {
       if (
@@ -346,7 +348,25 @@ export const make = Effect.fn("RelayEnvironmentDiscovery.make")(function* () {
         listed.length === known.size &&
         listed.every((environment) => known.has(environment.environmentId))
       ) {
-        return;
+        const blocked = listed.filter((environment) => {
+          const current = known.get(environment.environmentId);
+          const status = current === undefined ? null : Option.getOrNull(current.status);
+          const descriptor = status?.descriptor;
+          return (
+            descriptor !== undefined &&
+            orchestrationProtocolCompatibilityError(descriptor) !== null
+          );
+        });
+        if (blocked.length === 0) return;
+        // A refresh already holding the lock checks every status itself; one queued behind
+        // this recheck publishes after it, so a late reply never overwrites newer state.
+        return yield* refreshLock.withPermitsIfAvailable(1)(
+          Effect.forEach(
+            blocked,
+            (environment) => refreshStatus(generation, clerkToken, environment),
+            { concurrency: "unbounded", discard: true },
+          ),
+        );
       }
       yield* refresh;
     },
