@@ -8,6 +8,7 @@ use std::future::Future;
 use std::hash::Hash;
 use std::path::Path;
 use std::process::Stdio;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, LazyLock, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
@@ -403,6 +404,19 @@ impl<K: Clone + Eq + Hash, V: Clone> Cache<K, V> {
         entries.get(key)?.get()?.0.clone()
     }
 
+    /// Keeps a value after a failed lookup without treating the failure as a confirmed absence.
+    fn put(&self, key: &K, value: Option<V>) {
+        let mut entries = self.entries.lock().unwrap_or_else(PoisonError::into_inner);
+        entries.shift_remove(key);
+        entries.insert(
+            key.clone(),
+            Arc::new(OnceCell::from((value, Instant::now()))),
+        );
+        while entries.len() > self.capacity {
+            entries.shift_remove_index(0);
+        }
+    }
+
     fn invalidate(&self, key: &K) {
         self.entries
             .lock()
@@ -450,27 +464,55 @@ pub fn make(
 impl RepositoryIdentityResolver {
     pub async fn resolve(&self, cwd: &str, refresh: bool) -> Option<RepositoryIdentity> {
         let cwd = cwd.to_string();
+        let previous_key = self.repository_root_cache.last(&cwd);
+        let previous_identity = previous_key
+            .as_ref()
+            .and_then(|key| self.repository_identity_cache.last(key));
         if refresh {
             self.repository_root_cache.invalidate(&cwd);
         }
+        let root_failed = Arc::new(AtomicBool::new(false));
         let cache_key = self
             .repository_root_cache
-            .get(&cwd, self.resolve_repository_identity_cache_key(&cwd))
-            .await?;
+            .get(
+                &cwd,
+                self.resolve_repository_identity_cache_key(&cwd, Arc::clone(&root_failed)),
+            )
+            .await;
+        let Some(cache_key) = cache_key else {
+            if root_failed.load(Ordering::SeqCst) {
+                if previous_key.is_some() {
+                    self.repository_root_cache.put(&cwd, previous_key);
+                }
+                return previous_identity;
+            }
+            return None;
+        };
         if refresh {
             self.repository_identity_cache.invalidate(&cache_key);
         }
-        self.repository_identity_cache
+        let identity_failed = Arc::new(AtomicBool::new(false));
+        let identity = self
+            .repository_identity_cache
             .get(&cache_key, async {
                 let identity = self
-                    .resolve_repository_identity_from_cache_key(&cache_key)
-                    .await?;
+                    .resolve_repository_identity_from_cache_key(&cache_key, &identity_failed)
+                    .await;
+                let Some(identity) = identity else {
+                    return None;
+                };
                 match &self.refine {
                     Some(refine) => Some(refine(identity.clone()).await.unwrap_or(identity)),
                     None => Some(identity),
                 }
             })
-            .await
+            .await;
+        if identity.is_none() && identity_failed.load(Ordering::SeqCst) {
+            self.repository_identity_cache
+                .put(&cache_key, previous_identity.clone());
+            return previous_identity;
+        }
+        identity
     }
 
     /// Drops what is cached for `cwd`, so the next `resolve` asks git again.
@@ -500,6 +542,7 @@ impl RepositoryIdentityResolver {
     async fn resolve_repository_identity_cache_key(
         &self,
         cwd: &str,
+        failed: Arc<AtomicBool>,
     ) -> Option<RepositoryIdentityCacheKey> {
         // `git -C` cannot enter a missing folder or a file, so every probe below would fail.
         match tokio::fs::metadata(cwd).await {
@@ -515,10 +558,13 @@ impl RepositoryIdentityResolver {
                 .collect::<Vec<_>>()
         };
 
-        let top_level = self
-            .run_git(args(&["rev-parse", "--show-toplevel"]))
-            .await
-            .filter(|result| !result.timed_out)?;
+        let top_level = match self.run_git(args(&["rev-parse", "--show-toplevel"])).await {
+            Some(result) if !result.timed_out => result,
+            _ => {
+                failed.store(true, Ordering::SeqCst);
+                return None;
+            }
+        };
         if top_level.code == Some(0) {
             // Git appends LF on every platform; a preceding CR belongs to the path.
             let root_path = top_level
@@ -546,7 +592,7 @@ impl RepositoryIdentityResolver {
                 continue;
             }
             let git_dir = format!("--git-dir={git_dir}");
-            let bare = self
+            let bare = match self
                 .run_git(args(&[
                     &git_dir,
                     "rev-parse",
@@ -554,7 +600,13 @@ impl RepositoryIdentityResolver {
                     "--absolute-git-dir",
                 ]))
                 .await
-                .filter(|result| !result.timed_out)?;
+            {
+                Some(result) if !result.timed_out => result,
+                _ => {
+                    failed.store(true, Ordering::SeqCst);
+                    return None;
+                }
+            };
             if bare.code != Some(0) {
                 continue;
             }
@@ -574,6 +626,7 @@ impl RepositoryIdentityResolver {
     async fn resolve_repository_identity_from_cache_key(
         &self,
         cache_key: &RepositoryIdentityCacheKey,
+        failed: &AtomicBool,
     ) -> Option<RepositoryIdentity> {
         let args = |rest: &[&str]| {
             let bare: &[&str] = if cache_key.is_bare {
@@ -596,12 +649,29 @@ impl RepositoryIdentityResolver {
                 r"^remote\..*\.(url|gh-resolved)$",
             ])),
         );
-        let remote_result = remote_result.filter(|result| result.code == Some(0))?;
+        let remote_result = match remote_result {
+            Some(result) if !result.timed_out => result,
+            _ => {
+                failed.store(true, Ordering::SeqCst);
+                return None;
+            }
+        };
+        let config_result = match config_result {
+            Some(result) if !result.timed_out => result,
+            _ => {
+                failed.store(true, Ordering::SeqCst);
+                return None;
+            }
+        };
+        if remote_result.code != Some(0) {
+            return None;
+        }
         // Exits 1 when no key matches.
-        let resolved = config_result
-            .filter(|result| result.code == Some(0))
-            .map(|result| result.stdout)
-            .unwrap_or_default();
+        let resolved = if config_result.code == Some(0) {
+            config_result.stdout
+        } else {
+            String::new()
+        };
         let remotes = parse_remote_fetch_urls(
             &remote_result.stdout,
             &parse_configured_remote_urls(&resolved),
