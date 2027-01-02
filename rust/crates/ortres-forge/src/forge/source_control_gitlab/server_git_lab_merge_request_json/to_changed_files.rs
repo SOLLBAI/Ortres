@@ -75,6 +75,24 @@ pub(super) fn to_pipeline_status(value: Option<&str>) -> PullRequestCheckStatus 
     }
 }
 
+/// GitLab passes a pipeline "with warnings" when an allowed-to-fail job failed or was cancelled,
+/// so both read like `manual`.
+pub(super) fn with_allowed_failure(
+    status: PullRequestCheckStatus,
+    allow_failure: bool,
+) -> PullRequestCheckStatus {
+    if allow_failure
+        && matches!(
+            status,
+            PullRequestCheckStatus::Failure | PullRequestCheckStatus::Cancelled
+        )
+    {
+        PullRequestCheckStatus::Neutral
+    } else {
+        status
+    }
+}
+
 pub(super) fn to_checks(raw: &RawMergeRequest) -> Vec<PullRequestCheck> {
     let Some(pipeline) = raw.head_pipeline.as_ref().and_then(Option::as_ref) else {
         return Vec::new();
@@ -286,12 +304,7 @@ pub fn decode_pipeline_stage_checks_json(
                 None => job.status.as_deref(),
             });
             // The same reading as `manual`: GitLab was told this failure does not fail the pipeline.
-            let status =
-                if status == PullRequestCheckStatus::Failure && job.allow_failure == Some(true) {
-                    PullRequestCheckStatus::Neutral
-                } else {
-                    status
-                };
+            let status = with_allowed_failure(status, job.allow_failure == Some(true));
             checks.push(check(
                 format!(
                     "{name} / {}",
@@ -471,10 +484,14 @@ mod tests {
         unit["allowFailure"] = json!(false);
         let mut lint = job("lint", "FAILED", 4);
         lint["allowFailure"] = json!(true);
+        let mut flaky = job("flaky", "CANCELED", 8);
+        flaky["allowFailure"] = json!(true);
+        let mut must = job("must", "CANCELED", 9);
+        must["allowFailure"] = json!(false);
         let stages = json!([
             { "name": "build", "status": "success", "jobs": { "nodes": [retried, passed] } },
             { "name": "test", "status": "failed", "jobs": { "nodes": [
-                unit, lint, job("slow", "CANCELED", 5), job("e2e", "RUNNING", 6),
+                unit, lint, job("slow", "CANCELED", 5), flaky, must, job("e2e", "RUNNING", 6),
             ] } },
             { "name": "deploy", "status": "manual",
               "jobs": { "nodes": [job("release", "MANUAL", 7)] } },
@@ -503,6 +520,8 @@ mod tests {
                 row("test / unit", "failure", 3),
                 row("test / lint", "neutral", 4),
                 row("test / slow", "cancelled", 5),
+                row("test / flaky", "neutral", 8),
+                row("test / must", "cancelled", 9),
                 row("test / e2e", "pending", 6),
                 row("deploy / release", "neutral", 7),
             ]
