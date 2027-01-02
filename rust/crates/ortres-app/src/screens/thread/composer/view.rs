@@ -253,7 +253,7 @@ impl Composer {
         let is_disabled = self.box_is_disabled();
         let input = self.draft(&id, window, cx).input.clone();
         // Setting it asks for another frame, which would never end.
-        if input.read(cx).placeholder() != &placeholder {
+        if input.read(cx).presentation().placeholder() != &placeholder {
             input.update(cx, |input, cx| {
                 input.set_placeholder(placeholder, window, cx);
             });

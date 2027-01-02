@@ -761,7 +761,7 @@ impl Chat {
                 .on_click(cx.listener(|this, _, window, cx| this.send(window, cx)))
         };
         let placeholder = SharedString::from(if can_edit { label } else { s::READ_ONLY });
-        if self.input.read(cx).placeholder() != &placeholder {
+        if self.input.read(cx).presentation().placeholder() != &placeholder {
             self.input.update(cx, |input, cx| {
                 input.set_placeholder(placeholder, window, cx);
             });
