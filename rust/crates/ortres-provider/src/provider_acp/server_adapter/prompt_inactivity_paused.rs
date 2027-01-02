@@ -104,9 +104,17 @@ pub fn app_context_entries(
     })
 }
 
-/// `text.trimStart().startsWith("/")`.
+/// A native command is one first word: `/name` then a space or the end. A path like `/src/app.ts`
+/// has a slash inside that word, so it is ordinary prompt text.
 pub fn is_native_slash_command(text: &str) -> bool {
-    js_trim_start(text).starts_with('/')
+    let Some(rest) = js_trim_start(text).strip_prefix('/') else {
+        return false;
+    };
+    let token = rest
+        .split(|character: char| character.is_whitespace())
+        .next()
+        .unwrap_or_default();
+    !token.is_empty() && !token.contains('/')
 }
 
 /// `rollbackOfferedAppContext`; `Arc::ptr_eq` is the TypeScript `===`.
@@ -510,12 +518,16 @@ impl AcpSession {
                     }),
                 )
             });
-        let text = self.host.t3_acp_prompt_with_instructions(
-            &message_text,
-            instruction_state,
-            previous_state.filter(|_| compaction_marker.is_none()),
-            flavor.user_request_before_instructions,
-        );
+        let text = if is_native_slash_command {
+            message_text.clone()
+        } else {
+            self.host.t3_acp_prompt_with_instructions(
+                &message_text,
+                instruction_state,
+                previous_state.filter(|_| compaction_marker.is_none()),
+                flavor.user_request_before_instructions,
+            )
+        };
         let runtime_policy = json!(turn_input.runtime_policy);
         let runtime_instructions = build_runtime_instructions(
             flavor.runtime_harness.as_deref().unwrap_or(self.driver()),
@@ -1624,6 +1636,30 @@ mod tests {
             .iter()
             .map(|block| block["text"].as_str().unwrap())
             .collect()
+    }
+
+    #[tokio::test]
+    async fn a_path_prompt_carries_instructions_while_a_slash_command_does_not() {
+        let test = TestSession::open(|_| {}).await;
+        let resolve = async |text: &str| {
+            test.session
+                .resolve_prompt_parts(&input(text), "root")
+                .await
+                .unwrap()
+        };
+        let path = resolve("/src/app.ts crashes on startup.").await;
+        let instructions = path.runtime_instructions.clone().unwrap();
+        assert_eq!(
+            texts(&path),
+            [
+                "<note>N</note>",
+                "[instructions]/src/app.ts crashes on startup.",
+                instructions.as_str()
+            ]
+        );
+        let command = resolve("/review").await;
+        assert_eq!(texts(&command), ["/review"]);
+        assert_eq!(command.runtime_instructions, None);
     }
 
     #[tokio::test]
