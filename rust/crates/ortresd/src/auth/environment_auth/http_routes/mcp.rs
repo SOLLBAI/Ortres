@@ -630,7 +630,7 @@ impl AuthRoutes {
         let issuer = PeerClientPairingIssuer {
             auth: self.auth.clone(),
             enabled: Arc::new(move || std::future::ready(is_enabled).boxed()),
-            max_runtime_mode: None,
+            max_runtime_mode: crate::policy::managed_policy::ceiling(),
         };
         let issued = issuer.issue(&caller, request).await;
         let issued = issued.map_err(|error| match error {

@@ -17,7 +17,9 @@ use crate::cloud::public_config::HostedApps;
 use crate::direct_endpoints::NetworkInterfacesMap;
 use crate::environment::server_environment::make_identity;
 use crate::listen::Listen;
+use crate::policy::managed_policy;
 use crate::server_ownership::ServerOwnership;
+use crate::server_runtime_state::PersistedManagedPolicy;
 use crate::server_runtime_state::{
     MakePersistedServerRuntimeStateInput, PersistedServerRuntimeState, RuntimeStateConfig,
     make_persisted_server_runtime_state,
@@ -77,8 +79,18 @@ fn runtime_state(options: &Options, listen: &Listen, port: u16) -> PersistedServ
         port,
         server_version: version(listen).to_owned(),
         service_managed: false,
-        // `prepare_home` refused every policy.
-        managed_policy: Some(None),
+        managed_policy: Some(loaded_at_start()),
+    })
+}
+
+/// What `t3 policy show` compares with the installed policy.
+fn loaded_at_start() -> Option<PersistedManagedPolicy> {
+    let policy = managed_policy::in_force()?;
+    let loaded = managed_policy::loaded_policy(policy).ok().flatten()?;
+    Some(PersistedManagedPolicy {
+        source: loaded.source,
+        organization: loaded.organization,
+        fingerprint: loaded.fingerprint,
     })
 }
 

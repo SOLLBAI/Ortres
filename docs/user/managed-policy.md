@@ -123,6 +123,17 @@ holds the same settings, then paste its `settings` and `limits.providers.instanc
 two JSON policies. A policy written for a newer version can use keys an older one
 cannot enforce, so upgrade Ortres before you deploy a policy that uses them.
 
+### Limits this version does not enforce yet
+
+The server does not start under a policy that sets `limits.clients`, `limits.connect`,
+`limits.webhookTasks`, `limits.browserCookieImport`, `limits.previewTunnel` or `limits.updates`,
+except to `true`. It enforces `settings`, `limits.maxRuntimeMode`, `limits.providers` and
+`limits.worktreeLayoutCommands`. The error names the limits to remove.
+
+While any policy applies, the `t3` commands that change a machine or a home, such as `t3 up`,
+`t3 update`, `t3 auth`, `t3 pair`, `t3 project` and `t3 thread`, refuse to run. `t3 policy`
+commands still work. Use the app instead.
+
 ## Settings
 
 Each key under `settings` is a setting's path in the server's `settings.json`, such as

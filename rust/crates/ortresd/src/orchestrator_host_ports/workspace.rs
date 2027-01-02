@@ -41,6 +41,7 @@ use crate::mcp::worktree_mcp_service::host::ServerWorktreeGit;
 use crate::mcp::worktree_mcp_service::{WorktreeGit, WorktreeTaskFolders};
 use crate::orchestrator_runtime::host_ports::{Projects, SetupScripts, TurnStartLeases, Worktrees};
 use crate::owned_tables::{Caller, OwnedTables, now_iso};
+use crate::policy::managed_policy::{self, PolicyCapability, denied_by};
 use crate::project::managed_project_folders::{
     self, ManagedProjectFolders, ManagedProjectFoldersDeps,
 };
@@ -57,6 +58,7 @@ use crate::project::project_setup_script_runner::{
 };
 use crate::project::run_finalization_projects::ProjectServices;
 use crate::project::t3_project_file_loader;
+use crate::scheduled_tasks::scheduled_task_service::runtime_mode_denial;
 use crate::server_git_workflow::ServerGitWorkflow;
 use crate::source_control::server_source_control_host::git::HostGit;
 use crate::source_control::source_control_services::SourceControlServices;
@@ -220,6 +222,15 @@ fn workspace_folders(
     })
 }
 
+pub(crate) fn layout_commands_off_by() -> Option<String> {
+    let policy = managed_policy::in_force()?;
+    denied_by(policy, PolicyCapability::WorktreeLayoutCommands)
+}
+
+pub(crate) fn full_access_off() -> Option<String> {
+    runtime_mode_denial(managed_policy::in_force()?, "full-access")
+}
+
 /// Call it inside a tokio runtime, and never under a managed policy: its limits on layout commands
 /// and on full access are not read here.
 pub fn workspace_ports(inputs: WorkspaceInputs) -> WorkspacePorts {
@@ -263,8 +274,8 @@ pub fn workspace_ports(inputs: WorkspaceInputs) -> WorkspacePorts {
         server_settings: Arc::clone(&settings),
         worktrees_dir: worktrees_dir.clone(),
         home_directory: home_directory.clone(),
-        layout_commands_off_by: None,
-        full_access_off: None,
+        layout_commands_off_by: layout_commands_off_by(),
+        full_access_off: full_access_off(),
     }));
     let folders = workspace_folders(sql.clone(), &task_folders, home_directory.clone());
 

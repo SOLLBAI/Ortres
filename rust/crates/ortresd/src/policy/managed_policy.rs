@@ -4,6 +4,9 @@
 //! at startup. A policy this build cannot fully enforce stops the server instead of leaving it
 //! looking managed.
 
+use std::sync::{Arc, OnceLock};
+
+use ortres_orchestration::dispatch_mode_limit;
 use ortres_shared::js_json::stringify;
 use ortres_shared::managed_policy_file::run::{
     ManagedPolicyFileError, PlatformPolicyDeps, managed_policy_path, read_managed_policy,
@@ -69,6 +72,57 @@ pub enum PolicyCapability {
     WebhookTasks,
     PreviewTunnel,
     WorktreeLayoutCommands,
+}
+
+static IN_FORCE: OnceLock<Arc<ManagedPolicy>> = OnceLock::new();
+
+/// The policy this server started under; `None` without one, and in every other process.
+pub fn in_force() -> Option<&'static Arc<ManagedPolicy>> {
+    IN_FORCE.get()
+}
+
+/// Once, before anything is served.
+pub fn put_in_force(policy: ManagedPolicy) {
+    if policy.summary.is_some() {
+        // A server starts once in its process.
+        let _ = IN_FORCE.set(Arc::new(policy));
+    }
+}
+
+/// `limits.maxRuntimeMode`, as whichever `RuntimeMode` the caller reads.
+pub fn max_runtime_mode<T: serde::de::DeserializeOwned>(policy: &ManagedPolicy) -> Option<T> {
+    let mode = policy
+        .document
+        .as_ref()?
+        .pointer("/limits/maxRuntimeMode")?;
+    T::deserialize(mode).ok()
+}
+
+/// [`max_runtime_mode`] of the policy in force.
+pub fn ceiling<T: serde::de::DeserializeOwned>() -> Option<T> {
+    in_force().and_then(|policy| max_runtime_mode(policy))
+}
+
+/// [`ceiling`] as the orchestrator's dispatch limits read it.
+pub fn dispatch_ceiling() -> Option<dispatch_mode_limit::RuntimeMode> {
+    let mode = in_force()?
+        .document
+        .as_ref()?
+        .pointer("/limits/maxRuntimeMode")?;
+    dispatch_mode_limit::RuntimeMode::parse(mode.as_str()?)
+}
+
+/// The limits of `policy` this server does not enforce yet, which keep it from starting.
+pub fn unenforced_limits(policy: &ManagedPolicy) -> Vec<String> {
+    const ENFORCED: [&str; 3] = ["maxRuntimeMode", "providers", "worktreeLayoutCommands"];
+    let limits = (policy.document.as_ref())
+        .and_then(|document| document.get("limits"))
+        .and_then(Value::as_object);
+    (limits.into_iter().flatten())
+        // `true` restricts nothing.
+        .filter(|(name, value)| !ENFORCED.contains(&name.as_str()) && **value != Value::Bool(true))
+        .map(|(name, _)| format!("limits.{name}"))
+        .collect()
 }
 
 /// `deniedBy`: the organization whose policy switches `capability` off, or `None` when it is

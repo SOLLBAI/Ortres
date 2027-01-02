@@ -1,5 +1,6 @@
 //! `OrtresdWorktreePlans.ts`.
 
+use crate::orchestrator_host_ports::workspace::{full_access_off, layout_commands_off_by};
 use std::sync::Arc;
 
 use ortres_shared::project_settings::resolve_project_settings;
@@ -45,13 +46,12 @@ impl Server {
 
     pub(super) async fn task_folder_context(&self) -> Answer {
         let settings = self.settings().await?;
-        // A managed policy keeps this server from starting.
         Ok(json!({
             "settings": task_folder_settings(&settings),
             "worktreesDir": self.worktrees_dir(),
             "home": self.inputs.home,
-            "layoutCommandsOffBy": null,
-            "fullAccessOff": null,
+            "layoutCommandsOffBy": layout_commands_off_by(),
+            "fullAccessOff": full_access_off(),
         }))
     }
 
