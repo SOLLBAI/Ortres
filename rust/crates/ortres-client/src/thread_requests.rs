@@ -125,6 +125,14 @@ fn question(value: &Value) -> ThreadQuestion {
                 .and_then(Value::as_str)
                 .map(str::to_owned),
             required: flag(value, "required"),
+            min_selections: value
+                .get("minSelections")
+                .and_then(Value::as_u64)
+                .and_then(|count| u32::try_from(count).ok()),
+            max_selections: value
+                .get("maxSelections")
+                .and_then(Value::as_u64)
+                .and_then(|count| u32::try_from(count).ok()),
         },
     }
 }

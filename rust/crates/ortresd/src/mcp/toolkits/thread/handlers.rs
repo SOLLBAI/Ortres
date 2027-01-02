@@ -861,6 +861,8 @@ fn questions(stored: &Value) -> Vec<Value> {
                     "allowCustomAnswer",
                     "initialAnswer",
                     "required",
+                    "minSelections",
+                    "maxSelections",
                 ],
             );
             if let Some(options) = encoded.get_mut("options").and_then(Value::as_array_mut) {

@@ -67,6 +67,8 @@ fn choice(id: &str, labels: &[&str]) -> ThreadQuestion {
             allow_custom_answer: None,
             initial_answer: None,
             required: None,
+            min_selections: None,
+            max_selections: None,
         },
     }
 }
@@ -116,6 +118,8 @@ fn keeps_message_responses_available_after_the_originating_runtime_exits() {
                     allow_custom_answer: Some(false),
                     initial_answer: None,
                     required: Some(true),
+                    min_selections: None,
+                    max_selections: None,
                 },
             }],
         }]
