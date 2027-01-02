@@ -216,6 +216,22 @@ impl SidebarView {
         let requests = model::subagent_requests(&snapshot.threads);
         let running = !model::can_archive(thread);
         let project = self.folder_of(thread);
+        let current_project = thread.str("projectId");
+        let has_worktree = thread.str("worktreePath").is_some();
+        let move_targets = snapshot
+            .projects
+            .iter()
+            .filter(|project| {
+                project.str("archivedAt").is_none()
+                    && (Some(project.id()) != current_project || has_worktree)
+            })
+            .map(|project| {
+                (
+                    project.id().to_owned(),
+                    project.str("title").unwrap_or_default().to_owned(),
+                )
+            })
+            .collect();
         thread_entries(&ThreadMenu {
             can_operate: self.can_operate(cx),
             can_find,
@@ -241,6 +257,7 @@ impl SidebarView {
                     .str("projectId")
                     .and_then(|id| self.project(id))
                     .is_some_and(|project| self.is_scratch(project)),
+            move_targets,
             presets,
         })
     }
@@ -458,6 +475,26 @@ impl SidebarView {
                             notify(handle, Notification::success(strings::PROJECT_CREATED), cx)
                         }
                         Err(error) => notify_failure(handle, strings::FAILED_TURN, &error, cx),
+                    },
+                );
+            }
+            Pick::MoveToProject { project_id } => {
+                let command = json!({
+                    "type": "thread.workspace.move",
+                    "threadId": id,
+                    "projectId": project_id,
+                    "worktreePath": null,
+                    "expectedProjectId": thread.str("projectId").unwrap_or_default(),
+                    "expectedWorktreePath": thread.get("worktreePath").cloned().unwrap_or(Value::Null),
+                });
+                dispatch_in(
+                    cx,
+                    Some(self.environment_of(id)),
+                    command,
+                    move |_, answer, cx| {
+                        if let Err(error) = answer {
+                            notify_failure(handle, strings::FAILED_MOVE, &error, cx);
+                        }
                     },
                 );
             }

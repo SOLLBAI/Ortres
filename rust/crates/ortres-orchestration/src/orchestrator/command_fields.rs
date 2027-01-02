@@ -57,6 +57,13 @@ fn declared_fields(command_type: &str) -> Option<&'static [&'static str]> {
             "linkedPullRequest",
             "agentProfileId",
         ],
+        "thread.workspace.move" => &[
+            "threadId",
+            "projectId",
+            "worktreePath",
+            "expectedProjectId",
+            "expectedWorktreePath",
+        ],
         "thread.pull-request.link" => &[
             "threadId",
             "host",
