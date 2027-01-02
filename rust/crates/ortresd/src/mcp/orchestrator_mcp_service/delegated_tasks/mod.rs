@@ -464,6 +464,7 @@ async fn plan_delegation<T: TaskThreads>(
                 target,
                 providers: &providers,
                 skip_project_enablement_filter: is_retry,
+                skip_advertised_model_check: is_retry,
             },
             cwd.as_deref(),
         )

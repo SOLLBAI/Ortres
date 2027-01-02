@@ -31,6 +31,9 @@ pub struct ResolveTarget<'a> {
     pub providers: &'a [Value],
     /// Receipt replays start no work, so current settings do not count.
     pub skip_project_enablement_filter: bool,
+    /// The model can leave the catalog after its command was accepted. Only for a retry that starts
+    /// no run.
+    pub skip_advertised_model_check: bool,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -672,7 +675,7 @@ impl OrchestratorMcpService {
                 format!("Provider {instance_id} has no model available for inheritance."),
             ));
         };
-        if requested_model.is_some() {
+        if requested_model.is_some() && !input.skip_advertised_model_check {
             require_advertised_model(provider, model)?;
         }
         let advertised = advertised_model(provider, model);
