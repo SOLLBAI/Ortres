@@ -14173,5 +14173,9 @@
   "9dde9bab778ed74b": "Vous attend",
   "70dfac8b3a92e367": "Bloqué",
   "15166c1be00d83be": "Indisponible",
-  "9934be8a15d616f3": [["amount"]," (partiel)"]
+  "9934be8a15d616f3": [["amount"]," (partiel)"],
+  "294fd1fa2f0059bb": "Ce fil attend une approbation ou une question. Répondez-y avant de le clore.",
+  "7d7184edb7a90092": "Ce fil est encore en cours d’exécution. Arrêtez-le avant de le clore.",
+  "53f7d73f98628ed2": "Ce fil a un message en file d’attente. Envoyez-le ou retirez-le de la file d’attente avant de le clore.",
+  "f0970c9710922bea": "Ce fil exécute encore des agents ou des commandes en arrière-plan, et le clore y mettrait fin. Attendez qu’ils se terminent, ouvrez le fil pour les arrêter ou reportez-le plutôt."
 }

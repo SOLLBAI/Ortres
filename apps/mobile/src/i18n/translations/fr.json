@@ -5589,5 +5589,9 @@
   "a340a02fdce7dbbb": "L’application se connecte directement à l’adresse saisie. Les adresses du réseau local et de Tailscale n’utilisent pas les serveurs de T3 Tools.",
   "988aa861f1b7241d": "En savoir plus",
   "15166c1be00d83be": "Indisponible",
-  "9934be8a15d616f3": [["amount"]," (partiel)"]
+  "9934be8a15d616f3": [["amount"]," (partiel)"],
+  "294fd1fa2f0059bb": "Ce fil attend une approbation ou une question. Répondez-y avant de le clore.",
+  "7d7184edb7a90092": "Ce fil est encore en cours d’exécution. Arrêtez-le avant de le clore.",
+  "53f7d73f98628ed2": "Ce fil a un message en file d’attente. Envoyez-le ou retirez-le de la file d’attente avant de le clore.",
+  "f0970c9710922bea": "Ce fil exécute encore des agents ou des commandes en arrière-plan, et le clore y mettrait fin. Attendez qu’ils se terminent, ouvrez le fil pour les arrêter ou reportez-le plutôt."
 }

@@ -18,6 +18,7 @@ const state = vi.hoisted(() => ({
   pendingOrder: null as object | null,
   dropBusy: false,
   holdingRows: false,
+  failureError: null as Error | null,
   failedAction: null as string | null,
   titleOutcome: null as ThreadTitleRegenerationOutcome | null,
   archivedRefreshes: [] as string[],
@@ -32,6 +33,7 @@ const state = vi.hoisted(() => ({
   dialogs: [] as { onConfirm: () => void }[],
   alerts: [] as {
     title: string;
+    message?: string;
     buttons?: { text: string; onPress?: () => void }[];
   }[],
   afterRequest: undefined as (() => void) | undefined,
@@ -53,8 +55,8 @@ vi.mock("expo-haptics", () => ({
   ImpactFeedbackStyle: { Light: "light" },
 }));
 vi.mock("../../components/ui/Dialog", () => ({
-  alert: (title: string, _message: string, buttons?: { text: string; onPress?: () => void }[]) =>
-    state.alerts.push({ title, buttons }),
+  alert: (title: string, message: string, buttons?: { text: string; onPress?: () => void }[]) =>
+    state.alerts.push({ title, message, buttons }),
   confirm: (dialog: { onConfirm: () => void }) => state.dialogs.push(dialog),
 }));
 vi.mock("../archive/useArchivedThreadSnapshots", () => ({
@@ -176,7 +178,9 @@ vi.mock("../../state/threads", () => ({
             return AsyncResult.failure(Cause.fail(new Error("Thread operation denied")));
           }
           if (action === state.failedAction)
-            return AsyncResult.failure(Cause.fail(new Error("Server rejected action")));
+            return AsyncResult.failure(
+              Cause.fail(state.failureError ?? new Error("Server rejected action")),
+            );
           state.afterRequest?.();
           return AsyncResult.success(action === "regenerateTitle" ? state.titleOutcome : undefined);
         },
@@ -218,6 +222,7 @@ const mutationCases = [
 beforeEach(() => {
   state.connectedEnvironmentIds = [primaryEnvironmentId, otherEnvironmentId];
   state.failedAction = null;
+  state.failureError = null;
   state.titleOutcome = null;
   state.archivedRefreshes = [];
   state.onArchivedRefresh = undefined;
@@ -607,6 +612,20 @@ describe("thread action undo", () => {
     state.failedAction = "settle";
     expect(await useThreadListActions().settleThread(makeThread())).toBe(false);
     expect(readThreadUndoNotice()).toBeNull();
+  });
+
+  // regression: #5199 a settle refusal shows the translated sentence rather than the server's thread id
+  it("shows a localized settle refusal in its alert", async () => {
+    state.failedAction = "settle";
+    state.failureError = Object.assign(
+      new Error("Thread long-thread-id is still running. Stop it before settling."),
+      { i18nMessage: ["This thread is still running. Stop it before settling."] },
+    );
+    expect(await useThreadListActions().settleThread(makeThread())).toBe(false);
+    expect(state.alerts.at(-1)).toMatchObject({
+      title: "Could not settle thread",
+      message: "This thread is still running. Stop it before settling.",
+    });
   });
 
   it("stops restoring after a failed inverse command", async () => {

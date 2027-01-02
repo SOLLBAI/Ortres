@@ -16,6 +16,70 @@ pub enum CeilingRefusal {
     Turn,
 }
 
+/// Why a settle was refused. The client writes the sentence for each code.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SettleRefusalReason {
+    WaitingOnApproval,
+    Running,
+    QueuedMessage,
+    BackgroundWork,
+}
+
+impl SettleRefusalReason {
+    pub fn code(self) -> &'static str {
+        match self {
+            Self::WaitingOnApproval => "waiting-on-approval",
+            Self::Running => "running",
+            Self::QueuedMessage => "queued-message",
+            Self::BackgroundWork => "background-work",
+        }
+    }
+
+    pub fn sentence(self) -> &'static str {
+        match self {
+            Self::WaitingOnApproval => {
+                "This thread is waiting on an approval or question. Answer it before settling."
+            }
+            Self::Running => "This thread is still running. Stop it before settling.",
+            Self::QueuedMessage => {
+                "This thread has a queued message. Send it or remove it from the queue before settling."
+            }
+            Self::BackgroundWork => {
+                "This thread is still running background agents or commands, and settling would end them. Wait for them to finish, open the thread to stop them, or snooze it instead."
+            }
+        }
+    }
+}
+
+/// The cause of a refused `thread.settle`: only the reason, never the thread id.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SettleRefused {
+    pub reason: SettleRefusalReason,
+}
+
+impl SettleRefused {
+    pub fn new(reason: SettleRefusalReason) -> Self {
+        Self { reason }
+    }
+
+    /// As the `Schema.Defect` of the refusal encodes it.
+    pub fn to_value(&self) -> Value {
+        json!({
+            "name": "OrchestratorSettleRefusedError",
+            "message": self.to_string(),
+            "reason": self.reason.code(),
+        })
+    }
+}
+
+impl std::fmt::Display for SettleRefused {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self.reason.sentence())
+    }
+}
+
+impl std::error::Error for SettleRefused {}
+
 /// `OrchestratorV2Error`: one variant per error class, named without `Orchestrator…Error`.
 #[derive(Debug)]
 pub enum OrchestratorError {

@@ -5595,5 +5595,9 @@
   "a340a02fdce7dbbb": "Appen ansluter direkt till adressen du anger. Adresser i lokalt nätverk och Tailscale använder inte T3 Tools servrar.",
   "988aa861f1b7241d": "Mer information",
   "15166c1be00d83be": "Inte tillgänglig",
-  "9934be8a15d616f3": [["amount"]," (delvis)"]
+  "9934be8a15d616f3": [["amount"]," (delvis)"],
+  "294fd1fa2f0059bb": "Den här tråden väntar på ett godkännande eller svar på en fråga. Svara innan du markerar den som klar.",
+  "7d7184edb7a90092": "Den här tråden körs fortfarande. Stoppa den innan du markerar den som klar.",
+  "53f7d73f98628ed2": "Den här tråden har ett köat meddelande. Skicka det eller ta bort det från kön innan du markerar den som klar.",
+  "f0970c9710922bea": "Den här tråden kör fortfarande bakgrundsagenter eller kommandon, och att markera den som klar skulle avsluta dem. Vänta tills de är klara, öppna tråden för att stoppa dem eller snooza den i stället."
 }

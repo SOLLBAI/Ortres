@@ -14173,5 +14173,9 @@
   "9dde9bab778ed74b": "Esperando você",
   "70dfac8b3a92e367": "Travado",
   "15166c1be00d83be": "Indisponível",
-  "9934be8a15d616f3": [["amount"]," (parcial)"]
+  "9934be8a15d616f3": [["amount"]," (parcial)"],
+  "294fd1fa2f0059bb": "Esta thread está aguardando uma aprovação ou resposta a uma pergunta. Responda antes de concluí-la.",
+  "7d7184edb7a90092": "Esta thread ainda está em execução. Pare-a antes de concluí-la.",
+  "53f7d73f98628ed2": "Esta thread tem uma mensagem na fila. Envie-a ou remova-a da fila antes de concluí-la.",
+  "f0970c9710922bea": "Esta thread ainda está executando agentes ou comandos em segundo plano, e concluí-la os encerraria. Aguarde a conclusão, abra a thread para pará-los ou adie-a."
 }

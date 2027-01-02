@@ -86,25 +86,20 @@ impl Orchestrator {
             text(request, "kind") != Some("user_input")
                 || text(&request["responseCapability"], "type") != Some("message")
         }) {
-            Some("is waiting on an approval or question. Answer it before settling.")
+            Some(SettleRefusalReason::WaitingOnApproval)
         } else if running {
-            Some("is still running. Stop it before settling.")
+            Some(SettleRefusalReason::Running)
         } else if queued.iter().any(|run| !automatic(run)) {
-            Some("has a queued message. Send it or remove it from the queue before settling.")
+            Some(SettleRefusalReason::QueuedMessage)
         } else if session_work_is_awaited(&projection) {
             // Settling detaches the provider session, which ends the work running inside it.
             // Delegated tasks run in their own thread and survive.
-            Some(
-                "is still running background agents or commands, and settling would end them. Wait for them to finish, or press Stop, then settle.",
-            )
+            Some(SettleRefusalReason::BackgroundWork)
         } else {
             None
         };
-        if let Some(blocker) = blocker {
-            return Err(dispatch_error(
-                command,
-                format!("Thread {thread_id} {blocker}"),
-            ));
+        if let Some(reason) = blocker {
+            return Err(dispatch_error(command, SettleRefused::new(reason)));
         }
         for request in pending_requests {
             let respond = json!({

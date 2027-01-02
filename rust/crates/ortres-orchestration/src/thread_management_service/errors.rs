@@ -11,8 +11,8 @@ use serde_json::{Map, Value, json};
 
 use super::ThreadManagementSendMode;
 use crate::event_sink::write_effect::WriteCause;
-use crate::orchestrator::OrchestratorError;
 use crate::orchestrator::closure::is_defect;
+use crate::orchestrator::{OrchestratorError, SettleRefused};
 use crate::provider_commit_batch::BoxError;
 use crate::provider_session_manager::ProviderSessionManagerV2Error;
 
@@ -516,6 +516,9 @@ fn is_text(error: &(dyn Error + 'static)) -> bool {
 /// `Schema.Defect` of an error: its name, message and cause. A text stays a text, as the causes in
 /// the TypeScript services are.
 pub(crate) fn defect(error: &(dyn Error + 'static)) -> Value {
+    if let Some(error) = error.downcast_ref::<SettleRefused>() {
+        return error.to_value();
+    }
     if is_text(error) {
         return json!(error.to_string());
     }
