@@ -10,16 +10,35 @@ impl Orchestrator {
         command: &Value,
         events: &mut Events,
     ) -> Dispatched {
-        let projection = self
+        let mut projection = self
             .load_projection_for_command(
                 command,
-                &[ProjectionRecordField::Runs, ProjectionRecordField::Messages],
+                &[ProjectionRecordField::Runs],
                 ProjectionRecordFilter {
-                    message_roles: strings(&["user"]),
+                    run_statuses: strings(&["queued"]),
                     ..ProjectionRecordFilter::default()
                 },
             )
             .await?;
+        let message_ids: Vec<String> = projection
+            .runs
+            .iter()
+            .filter_map(|run| text(run, "userMessageId").map(str::to_owned))
+            .collect();
+        if !message_ids.is_empty() {
+            projection.messages = self
+                .load_projection_for_command(
+                    command,
+                    &[ProjectionRecordField::Messages],
+                    ProjectionRecordFilter {
+                        message_ids: Some(message_ids),
+                        message_roles: strings(&["user"]),
+                        ..ProjectionRecordFilter::default()
+                    },
+                )
+                .await?
+                .messages;
+        }
         let run_id = required(command, "runId");
         let queue = queued_run_projection(&projection)?;
         let queued_runs = queued_runs_in_delivery_order(&queue);

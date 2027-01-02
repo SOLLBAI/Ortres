@@ -27,26 +27,34 @@ impl Orchestrator {
     ) -> Dispatched<Option<CancelUnsettledEffects>> {
         use ProjectionRecordField as Field;
         let thread_id = required(command, "threadId");
+        let queued_run_id = required(command, "queuedRunId");
+        let mut run_ids = vec![queued_run_id.to_owned()];
+        if let Some(target_run_id) = text(command, "targetRunId") {
+            run_ids.push(target_run_id.to_owned());
+        }
+        let fields = [
+            Field::Runs,
+            Field::Nodes,
+            Field::Attempts,
+            Field::Messages,
+            Field::ProviderThreads,
+            Field::ProviderTurns,
+            Field::ProviderSessions,
+            Field::TurnItems,
+            Field::RuntimeRequests,
+            Field::Subagents,
+        ];
         let projection = self
             .load_projection_for_command(
                 command,
-                &[
-                    Field::Runs,
-                    Field::Nodes,
-                    Field::Attempts,
-                    Field::Messages,
-                    Field::ProviderThreads,
-                    Field::ProviderTurns,
-                    Field::ProviderSessions,
-                    Field::TurnItems,
-                    Field::RuntimeRequests,
-                    Field::Subagents,
-                ],
+                &fields,
                 // User messages measure a restart's model switch. Steering reads root and live
                 // nodes only.
                 ProjectionRecordFilter {
                     turn_item_types: strings(&["user_message"]),
+                    turn_item_run_ids: Some(run_ids.iter().cloned().map(Some).collect()),
                     message_roles: strings(&["user"]),
+                    message_run_ids: Some(run_ids),
                     omit_settled_leaf_nodes: true,
                     ..ProjectionRecordFilter::default()
                 },
@@ -59,7 +67,6 @@ impl Orchestrator {
                 format!("Thread {thread_id} is not active."),
             ));
         }
-        let queued_run_id = required(command, "queuedRunId");
         let queued_run = find(&projection.runs, Some(queued_run_id))
             .filter(|run| text(run, "status") == Some("queued"));
         let Some(queued_run) = queued_run else {

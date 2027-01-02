@@ -3,6 +3,8 @@
 use std::error::Error;
 use std::fmt;
 use std::sync::Arc;
+#[cfg(test)]
+use std::{cell::RefCell, collections::HashMap};
 
 use ortres_provider::provider_core::server_id_allocator::allocate::EventInput;
 use ortres_shared::keyed_lock::{self, KeyedLock};
@@ -92,6 +94,14 @@ impl Orchestrator {
         filter: ProjectionRecordFilter,
     ) -> Dispatched<ThreadRecords> {
         let thread_id = thread_id(command);
+        #[cfg(test)]
+        COMMAND_READ_FILTERS.with(|filters| {
+            filters
+                .borrow_mut()
+                .entry(command_type(command).to_owned())
+                .or_default()
+                .push((fields.to_vec(), filter.clone()));
+        });
         self.projection_store
             .get_thread_records(thread_id, fields, filter)
             .await
@@ -112,6 +122,25 @@ pub(crate) fn command_type(command: &Value) -> &str {
 /// The thread a command is dispatched on: `commandThreadId(command)`.
 pub(crate) fn thread_id(command: &Value) -> &str {
     command_thread_id(command).unwrap_or_default()
+}
+
+#[cfg(test)]
+thread_local! {
+    static COMMAND_READ_FILTERS: RefCell<
+        HashMap<String, Vec<(Vec<ProjectionRecordField>, ProjectionRecordFilter)>>,
+    > = RefCell::new(HashMap::new());
+}
+
+#[cfg(test)]
+pub(crate) fn command_read_filters(
+    command_type: &str,
+) -> Vec<(Vec<ProjectionRecordField>, ProjectionRecordFilter)> {
+    COMMAND_READ_FILTERS.with(|filters| {
+        let mut filters = filters.borrow_mut();
+        let recorded = filters.get(command_type).cloned().unwrap_or_default();
+        filters.insert(command_type.to_owned(), Vec::new());
+        recorded
+    })
 }
 
 /// A text that the contract requires.

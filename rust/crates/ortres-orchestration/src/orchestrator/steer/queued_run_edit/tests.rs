@@ -439,3 +439,79 @@ async fn automatic_messages_and_messages_that_are_gone_cannot_be_edited() {
         format!("Queued run {run_id} has no user message.")
     );
 }
+
+#[tokio::test]
+async fn queue_commands_read_only_the_queued_runs_messages() {
+    use crate::orchestrator::closure::command_read_filters;
+    use ortres_store::thread_records::ProjectionRecordField;
+
+    let world = busy().await;
+    let active_id = world.run("a", 1).await["id"].as_str().unwrap().to_owned();
+    let run_id = queued(&world, "queued", json!({}), json!({})).await;
+    let second = queued(&world, "second", json!({}), json!({})).await;
+
+    let check = |command_type: &str, expected_run_ids: &[&str], expected_message_ids: &[&str]| {
+        let reads = command_read_filters(command_type);
+        assert!(!reads.is_empty(), "{command_type} read nothing");
+        for (fields, filter) in reads {
+            if fields.contains(&ProjectionRecordField::Messages) {
+                let bounded = filter.message_run_ids.is_some() || filter.message_ids.is_some();
+                assert!(bounded, "{command_type} read every user message");
+                if let Some(runs) = &filter.message_run_ids {
+                    for run in runs {
+                        assert!(
+                            expected_run_ids.contains(&run.as_str()),
+                            "{command_type}: {run}"
+                        );
+                    }
+                }
+                if let Some(ids) = &filter.message_ids {
+                    for id in ids {
+                        assert!(
+                            expected_message_ids.contains(&id.as_str()),
+                            "{command_type}: {id}"
+                        );
+                    }
+                }
+            }
+        }
+    };
+
+    world
+        .dispatch(&edit("bounded", &run_id, json!({"text": "Tight."})))
+        .await
+        .unwrap();
+    check("queued-run.edit", &[&run_id], &["message:queued"]);
+
+    world
+        .dispatch(&on(
+            "a",
+            "queued-run.reorder",
+            json!({"commandId": "reorder:bounded", "runId": &second, "beforeRunId": &run_id}),
+        ))
+        .await
+        .unwrap();
+    check(
+        "queued-run.reorder",
+        &[],
+        &["message:queued", "message:second"],
+    );
+
+    world
+        .dispatch(&on(
+            "a",
+            "queued-message.promote-to-steer",
+            json!({
+                "commandId": "promote:bounded",
+                "queuedRunId": &run_id,
+                "targetRunId": &active_id,
+            }),
+        ))
+        .await
+        .unwrap();
+    check(
+        "queued-message.promote-to-steer",
+        &[&run_id, &active_id],
+        &["message:queued", "message:1"],
+    );
+}
