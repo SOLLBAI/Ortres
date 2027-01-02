@@ -1130,7 +1130,7 @@ async fn replayed_tools_follow_the_live_rules() {
                     .is_some_and(|id| id.ends_with(native_id))
                     .then_some(item)
             })
-            .last()
+            .next_back()
     };
     assert!(item_of("call_question").is_none());
     assert_eq!(item_of("sh_replayed").unwrap()["status"], json!("running"));
