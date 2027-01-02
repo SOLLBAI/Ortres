@@ -13,7 +13,7 @@ use super::*;
 use crate::git_execute::{GitFailure, GitResult, execute_git};
 use crate::storage_cleanup::BranchPullRequest;
 use crate::storage_cleanup::inputs::{Answer, CleanupLease, CleanupProject};
-use crate::storage_cleanup::testkit::{AT, database, execute, insert};
+use crate::storage_cleanup::testkit::{AT, NOW_MS, at, database, execute, insert};
 use crate::workspace::task_folders::{RemoveTaskFolder, TaskFolderRemoval};
 use crate::workspace::workspace_folders::TaskFolder;
 
@@ -822,6 +822,152 @@ async fn commit_at(repo: &str, seconds: i64) -> String {
         .unwrap();
     assert!(output.status.success());
     String::from_utf8(output.stdout).unwrap().trim().to_owned()
+}
+
+#[tokio::test]
+async fn expires_old_tool_outputs_only_with_the_retention_setting() {
+    let sql = database();
+    let old = at(-10 * DAY_MS);
+    let recent = at(-DAY_MS);
+    add_row(&sql, "thread-1", false, &json!({})).await;
+    for (run, ordinal, completed) in [
+        ("run-old", "1", old.as_str()),
+        ("run-recent", "2", recent.as_str()),
+    ] {
+        insert(
+            &sql,
+            "orchestration_v2_projection_runs",
+            run,
+            &[
+                ("run_id", Some(run)),
+                ("thread_id", Some("thread-1")),
+                ("ordinal", Some(ordinal)),
+                ("provider", Some("codex")),
+                ("status", Some("completed")),
+                ("requested_at", Some(completed)),
+                ("completed_at", Some(completed)),
+                ("payload_json", Some("{}")),
+            ],
+        )
+        .await;
+    }
+    let old_payload =
+        json!({ "type": "command_execution", "input": "make", "output": "old log" }).to_string();
+    let recent_payload =
+        json!({ "type": "dynamic_tool", "toolName": "read", "input": {}, "output": "recent log" })
+            .to_string();
+    for (item, run, kind, updated, payload) in [
+        (
+            "old-tool",
+            "run-old",
+            "command_execution",
+            old.as_str(),
+            old_payload.as_str(),
+        ),
+        (
+            "recent-tool",
+            "run-recent",
+            "dynamic_tool",
+            recent.as_str(),
+            recent_payload.as_str(),
+        ),
+    ] {
+        insert(
+            &sql,
+            "orchestration_v2_projection_turn_items",
+            item,
+            &[
+                ("turn_item_id", Some(item)),
+                ("thread_id", Some("thread-1")),
+                ("run_id", Some(run)),
+                ("ordinal", Some(if run == "run-old" { "1" } else { "2" })),
+                ("type", Some(kind)),
+                ("status", Some("completed")),
+                ("updated_at", Some(updated)),
+                ("payload_json", Some(payload)),
+            ],
+        )
+        .await;
+    }
+    insert(
+        &sql,
+        "orchestration_v2_projection_messages",
+        "message-1",
+        &[
+            ("message_id", Some("message-1")),
+            ("thread_id", Some("thread-1")),
+            ("role", Some("assistant")),
+            ("streaming", Some("0")),
+            ("created_at", Some(&old)),
+            ("updated_at", Some(&old)),
+            ("payload_json", Some("{}")),
+        ],
+    )
+    .await;
+
+    super::records::expire_old_tool_outputs(&sql, &Fake::default(), NOW_MS)
+        .await
+        .unwrap();
+    assert_eq!(
+        texts(
+            &sql,
+            "SELECT json_extract(payload_json, '$.output')
+             FROM orchestration_v2_projection_turn_items WHERE turn_item_id = 'old-tool'"
+        )
+        .await,
+        ["old log"]
+    );
+
+    let settings = json!({ "storageCleanup": { "toolCallsAfterDays": 7 } })
+        .as_object()
+        .unwrap()
+        .clone();
+    super::records::expire_old_tool_outputs(
+        &sql,
+        &Fake {
+            settings,
+            ..Fake::default()
+        },
+        NOW_MS,
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        texts(
+            &sql,
+            "SELECT coalesce(json_extract(payload_json, '$.output'), '<removed>')
+             FROM orchestration_v2_projection_turn_items WHERE turn_item_id = 'old-tool'"
+        )
+        .await,
+        ["<removed>"]
+    );
+    assert_eq!(
+        texts(
+            &sql,
+            "SELECT CAST(json_extract(payload_json, '$.outputOmitted') AS TEXT)
+             FROM orchestration_v2_projection_turn_items WHERE turn_item_id = 'old-tool'"
+        )
+        .await,
+        ["1"]
+    );
+    assert_eq!(
+        texts(
+            &sql,
+            "SELECT json_extract(payload_json, '$.output')
+             FROM orchestration_v2_projection_turn_items WHERE turn_item_id = 'recent-tool'"
+        )
+        .await,
+        ["recent log"]
+    );
+    assert_eq!(
+        texts(
+            &sql,
+            "SELECT message_id FROM orchestration_v2_projection_messages
+             WHERE message_id = 'message-1'"
+        )
+        .await,
+        ["message-1"]
+    );
 }
 
 #[tokio::test]

@@ -21,7 +21,7 @@ use super::files::{Removed, clean_files};
 use super::inputs::StorageCleanupInputs;
 use super::leftovers::{leftovers_path, retry_leftovers};
 use super::measure::OnReadDirectory;
-use super::records::clean_checkpoint_refs;
+use super::records::{clean_checkpoint_refs, expire_old_tool_outputs};
 use super::{
     CleanupError, Counts, Kind, Outcome, REPORT_ENTRY_LIMIT, Report, ReportEntry, Trigger,
     any_worktree_policy, inside, path_key, same_project_worktree_policies,
@@ -235,6 +235,9 @@ impl Cleanup {
         // The sweep retries this after a failed effect or a delete before a restart.
         if let Err(error) = inputs.clean_thread_records().await {
             tracing::warn!(%error, "deleted thread content purge failed");
+        }
+        if let Err(error) = Box::pin(expire_old_tool_outputs(&self.sql, inputs, now)).await {
+            tracing::warn!(%error, "old tool output cleanup failed");
         }
         for kind in [Kind::BrowserArtifacts, Kind::Logs] {
             Box::pin(self.clean_file_category(&settings, kind, now, &mut entries)).await;
