@@ -468,8 +468,31 @@ impl AcpSession {
         // Read delivery state after the awaits above, so a compaction that lands while the prompt
         // is prepared still resends the notes in this prompt.
         let app_context = app_context_entries(turn_input.app_context.as_deref());
+        let current_tag = super::acp_session::instruction_state_tag(instruction_state);
+        let recorded = turn_input
+            .provider_thread
+            .pointer("/nativeMetadata/deliveredInstructions")
+            .filter(|recorded| recorded["nativeThreadId"].as_str() == Some(session_id))
+            .cloned();
         let (previous_state, compaction_marker, entries, sent_instructions, links_pull_requests) =
             self.with_state(|state| {
+                if !state.restored_instruction_sessions.contains(session_id) {
+                    if let Some(recorded) = &recorded {
+                        state
+                            .restored_instruction_sessions
+                            .insert(session_id.to_owned());
+                        if recorded["instructions"].as_str() == Some(current_tag.as_str()) {
+                            state
+                                .prompt_instruction_states
+                                .insert(session_id.to_owned(), instruction_state);
+                        }
+                        if let Some(runtime) = recorded["runtimeInstructions"].as_str() {
+                            state
+                                .prompt_runtime_instructions
+                                .insert(session_id.to_owned(), runtime.to_owned());
+                        }
+                    }
+                }
                 (
                     state.prompt_instruction_states.get(session_id).copied(),
                     state.compaction_markers.get(session_id).copied(),
@@ -558,6 +581,7 @@ impl AcpSession {
             // A failed prompt may have been dropped, so the fresh runtime sends T3's notes again.
             state.prompt_instruction_states.clear();
             state.prompt_runtime_instructions.clear();
+            state.restored_instruction_sessions.clear();
             state.delivered_app_context.clear();
             state.compaction_markers.clear();
             state.completed_compaction_ids.clear();
@@ -698,7 +722,7 @@ impl AcpSession {
             return;
         }
         let parts = settle.prompt_parts.as_ref();
-        self.with_state(|state| {
+        let recorded = self.with_state(|state| {
             if let Some(sent) = parts.and_then(|parts| parts.instruction_state) {
                 state
                     .prompt_instruction_states
@@ -709,7 +733,50 @@ impl AcpSession {
                     .prompt_runtime_instructions
                     .insert(native_thread_id.clone(), sent);
             }
+            let instructions = state
+                .prompt_instruction_states
+                .get(&native_thread_id)
+                .map(|state| super::acp_session::instruction_state_tag(*state));
+            let runtime = state
+                .prompt_runtime_instructions
+                .get(&native_thread_id)
+                .cloned();
+            if instructions.is_none() && runtime.is_none() {
+                return None;
+            }
+            let mut record = serde_json::Map::new();
+            record.insert(
+                "nativeThreadId".to_owned(),
+                Value::String(native_thread_id.clone()),
+            );
+            if let Some(instructions) = instructions {
+                record.insert("instructions".to_owned(), Value::String(instructions));
+            }
+            if let Some(runtime) = runtime {
+                record.insert("runtimeInstructions".to_owned(), Value::String(runtime));
+            }
+            let record = Value::Object(record);
+            let metadata = state
+                .native_metadata_by_session_id
+                .entry(native_thread_id.clone())
+                .or_insert_with(|| json!({}));
+            if !metadata.is_object() {
+                *metadata = json!({});
+            }
+            metadata["deliveredInstructions"] = record.clone();
+            Some(record)
         });
+        if let Some(record) = recorded {
+            let mut turn = lock(context);
+            if turn.native_thread_id == native_thread_id {
+                if !turn.native_metadata.as_ref().is_some_and(Value::is_object) {
+                    turn.native_metadata = Some(json!({}));
+                }
+                if let Some(metadata) = turn.native_metadata.as_mut() {
+                    metadata["deliveredInstructions"] = record;
+                }
+            }
+        }
         let kept = {
             let turn = lock(context);
             !turn.interrupted
@@ -1604,6 +1671,38 @@ mod tests {
         assert_eq!(texts(&third), texts(&first));
         assert!(third.compaction_marker.is_some());
         assert_eq!(texts(&resolve(" /help").await), [" /help"]);
+    }
+
+    #[tokio::test]
+    async fn a_resumed_session_does_not_resend_unchanged_instructions() {
+        let original = TestSession::open(|_| {}).await;
+        let first = original
+            .session
+            .resolve_prompt_parts(&input("Go"), "root")
+            .await
+            .unwrap();
+        let state = first.instruction_state.unwrap();
+        let instructions = first.runtime_instructions.clone().unwrap();
+
+        let resumed = TestSession::open(|_| {}).await;
+        let mut resumed_input = input("Go");
+        resumed_input.provider_thread["nativeMetadata"] = json!({
+            "deliveredInstructions": {
+                "nativeThreadId": "root",
+                "instructions": crate::provider_acp::server_adapter::acp_session::instruction_state_tag(state),
+                "runtimeInstructions": instructions,
+            }
+        });
+        let parts = resumed
+            .session
+            .resolve_prompt_parts(&resumed_input, "root")
+            .await
+            .unwrap();
+        assert_eq!(texts(&parts), ["<note>N</note>", "Go"]);
+        assert_eq!(
+            (parts.instruction_state, parts.runtime_instructions),
+            (None, None)
+        );
     }
 
     #[tokio::test]

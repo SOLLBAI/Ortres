@@ -88,6 +88,11 @@ impl AcpSession {
                 .compaction_markers
                 .insert(session_id.to_owned(), marker);
             state.delivered_app_context.remove(session_id);
+            if let Some(metadata) = state.native_metadata_by_session_id.get_mut(session_id)
+                && let Some(metadata) = metadata.as_object_mut()
+            {
+                metadata.remove("deliveredInstructions");
+            }
             state.active_turn.clone()
         });
         if let Some(turn) = turn {
@@ -95,6 +100,11 @@ impl AcpSession {
             if turn.native_thread_id == session_id {
                 turn.app_context_offered = None;
                 turn.app_context_committed_sequence.clear();
+                if let Some(metadata) = turn.native_metadata.as_mut()
+                    && let Some(metadata) = metadata.as_object_mut()
+                {
+                    metadata.remove("deliveredInstructions");
+                }
             }
         }
     }
