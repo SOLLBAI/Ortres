@@ -3,6 +3,7 @@
 
 pub mod session;
 mod strings;
+pub mod usage;
 #[cfg(test)]
 #[allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
 mod tests;
@@ -529,7 +530,14 @@ impl Overview {
                                     .min_w_0()
                                     .truncate()
                                     .child(kit::provider_model(workspace.providers(), member)),
-                            ),
+                            )
+                            .children(usage::member_usage(member, |id| workspace.thread(id)).map(
+                                |usage| {
+                                    div()
+                                        .flex_none()
+                                        .child(usage::usage_label(usage))
+                                },
+                            )),
                     ),
             )
             .child(kit::status_pill(
@@ -1022,6 +1030,14 @@ impl Render for Overview {
             (Some(_), false) => s::TEAM,
             (None, _) => s::AGENT_DETAILS,
         };
+        let tokens = (!on_rules)
+            .then(|| {
+                let group = group.as_ref()?;
+                let members = document::members(doc, text(group, "id"));
+                let refs: Vec<&Value> = members.to_vec();
+                usage::team_tokens(&refs, |id| workspace.thread(id)).map(usage::tokens)
+            })
+            .flatten();
         let header = div()
             .h(px(44.))
             .flex_none()
@@ -1053,6 +1069,14 @@ impl Render for Overview {
                     .font_weight(FontWeight::SEMIBOLD)
                     .child(title),
             )
+            .children(tokens.map(|tokens| {
+                div()
+                    .flex_none()
+                    .px_1()
+                    .text_size(theme.typography.text_3xs)
+                    .text_color(theme.colors.muted_foreground)
+                    .child(tokens)
+            }))
             .child(
                 IconButton::new("overview-close", IconName::X)
                     .label(s::CLOSE_OVERVIEW)
