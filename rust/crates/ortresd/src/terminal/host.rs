@@ -513,9 +513,21 @@ impl TerminalHost {
         let evicted: Vec<String> = (inactive.into_iter().take(excess))
             .map(|(key, _)| key.clone())
             .collect();
+        let mut closed = Vec::new();
         for key in evicted {
-            state.sessions.remove(&key);
+            let Some(session) = state.sessions.remove(&key) else {
+                continue;
+            };
             state.closed.insert(key);
+            closed.push(json!({
+                "type": "closed",
+                "threadId": session.thread_id,
+                "terminalId": session.terminal_id,
+                "sequence": session.event_sequence + 1,
+            }));
+        }
+        for event in &closed {
+            self.publish(state, event);
         }
     }
 
