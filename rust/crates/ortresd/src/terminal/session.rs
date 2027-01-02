@@ -510,20 +510,41 @@ impl Viewers {
         true
     }
 
-    /// The first attached viewer to answer a terminal query keeps answering until it detaches.
+    /// `acceptsQueryReply`: the first attached viewer to answer a terminal query keeps answering
+    /// until it detaches or falls behind. A reply from another shifts ownership to it.
     pub fn accepts_reply(&mut self, key: &str, viewer: Option<&str>) -> bool {
-        let mut viewers = self.0.get_mut(key);
+        self.accepts_reply_while(key, viewer, |_| false)
+    }
+
+    pub fn accepts_reply_while(
+        &mut self,
+        key: &str,
+        viewer: Option<&str>,
+        behind: impl Fn(&str) -> bool,
+    ) -> bool {
+        let viewers = self.0.get_mut(key);
         let entry = viewer.and_then(|viewer| viewers.as_ref()?.get(viewer));
         if viewer.is_some() && entry.is_none() {
+            return false;
+        }
+        if viewer.is_some_and(&behind) {
             return false;
         }
         if entry.is_some_and(|entry| entry.answers_queries) {
             return true;
         }
-        let owned = (viewers.iter().flat_map(|viewers| viewers.values()))
-            .any(|other| other.answers_queries);
+        let owned = viewers.as_ref().is_some_and(|viewers| {
+            viewers
+                .iter()
+                .any(|(id, other)| other.answers_queries && !behind(id))
+        });
         if owned {
             return false;
+        }
+        if let Some(viewers) = viewers.as_mut() {
+            for other in viewers.values_mut() {
+                other.answers_queries = false;
+            }
         }
         if let Some(entry) = viewer.and_then(|viewer| viewers.as_mut()?.get_mut(viewer)) {
             entry.answers_queries = true;

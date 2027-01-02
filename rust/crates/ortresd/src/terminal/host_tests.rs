@@ -653,6 +653,38 @@ async fn one_attached_viewer_answers_terminal_queries() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn a_stalled_viewer_hands_query_replies_to_another_viewer() {
+    let t = fixture();
+    let (first, _) = t.attach(t.attach_input(), Some("first")).await;
+    let (_second, _) = t.attach(t.attach_input(), Some("second")).await;
+    let reply = "\x1b[1;1R";
+    let write = |viewer: &str| {
+        let mut input = write_input("term-1", reply);
+        input.reply = true;
+        t.host.write(&input, Some(viewer)).unwrap();
+    };
+
+    // The first viewer to answer owns replies; the other's duplicate is dropped.
+    write("first");
+    write("second");
+    // Once the owner falls behind, the other viewer takes over.
+    t.host
+        .set_viewer_behind("thread-1", "term-1", "first", true);
+    write("first");
+    write("second");
+    // While the new owner is ahead, the caught-up old owner still does not answer.
+    t.host
+        .set_viewer_behind("thread-1", "term-1", "first", false);
+    write("first");
+    write("second");
+    drop(first);
+    assert_eq!(
+        t.pty.process(0).written(),
+        [reply.as_bytes().to_vec(), reply.as_bytes().to_vec()]
+    );
+}
+
+#[tokio::test(start_paused = true)]
 async fn resumed_attaches_do_not_respawn_a_closed_terminal() {
     let t = fixture();
     t.open(t.input()).await;
