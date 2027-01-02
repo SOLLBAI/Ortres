@@ -271,6 +271,7 @@ fn takes_only_inputs_node_keeps_as_they_are() {
     let launch = with(ids.clone(), json!({ "cwd": "/repo" }));
     let taken = [
         (OPEN, launch.clone()),
+        (OPEN, with(launch.clone(), json!({ "cwd": " /repo " }))),
         (
             OPEN,
             with(
@@ -310,7 +311,9 @@ fn takes_only_inputs_node_keeps_as_they_are() {
     let many: Map<String, Value> = (0..129).map(|i| (format!("K{i}"), json!(""))).collect();
     let left = [
         (OPEN, ids.clone()),
-        (OPEN, with(launch.clone(), json!({ "cwd": " /repo" }))),
+        (OPEN, with(launch.clone(), json!({ "cwd": "" }))),
+        (OPEN, with(launch.clone(), json!({ "cwd": "   " }))),
+        (OPEN, with(launch.clone(), json!({ "worktreePath": "" }))),
         (OPEN, with(launch.clone(), json!({ "threadId": "" }))),
         (
             OPEN,
@@ -351,6 +354,18 @@ fn takes_only_inputs_node_keeps_as_they_are() {
     for (tag, input) in &left {
         assert!(!is_valid_input(tag, input), "{tag} {input}");
     }
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn opens_a_terminal_in_a_folder_whose_name_ends_in_a_space() {
+    let fixture = quiet();
+    let cwd = fixture.dir.path().join("folder ");
+    std::fs::create_dir(&cwd).unwrap();
+    let input = with(fixture.terminal(), json!({ "cwd": cwd.to_string_lossy() }));
+    let opened = soon(fixture.operator().call(OPEN, input)).await.unwrap();
+    assert_eq!(opened["status"], "running");
+    assert_eq!(opened["cwd"], json!(cwd.to_string_lossy()));
 }
 
 #[tokio::test]
