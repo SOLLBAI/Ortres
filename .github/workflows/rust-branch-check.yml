@@ -174,7 +174,7 @@ jobs:
         run: |
           if [ -n "$PACKAGE" ]; then
             read -ra names <<< "$PACKAGE"
-            timeout 1500 cargo test --locked "${names[@]/#/-p=}" $FEATURES --no-fail-fast -- --skip a_429_usage_limit_keeps_the_reset_time --skip retry_registration --skip reports_open_code_retry_as_a_visible
+            timeout 1500 cargo test --locked "${names[@]/#/-p=}" $FEATURES --no-fail-fast
           else
             cargo test --locked --workspace --exclude ortres-types $FEATURES --no-fail-fast
           fi
