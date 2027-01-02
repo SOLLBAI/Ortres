@@ -57,6 +57,29 @@ describe("workspace retention", () => {
     expect(retained.messages["agent"]?.length).toBe(MESSAGE_RETENTION);
   });
 
+  it("never drops open work, nor the finished task a waiting one depends on", () => {
+    const full = state();
+    const retained = retainWorkspaceState({
+      ...full,
+      tasks: [
+        { id: "first", status: "completed" },
+        { id: "waiting", status: "queued", queue: { afterIds: ["first"] } },
+        { id: "working", status: "running" },
+        ...full.tasks,
+      ],
+      groupRequests: [{ id: "running", status: "running" }, ...(full.groupRequests ?? [])],
+    } as unknown as AgentsWorkspaceState);
+    expect(retained.tasks.length).toBe(TASK_RETENTION);
+    expect(retained.tasks.slice(0, 4).map((task) => task.id)).toEqual([
+      "first",
+      "waiting",
+      "working",
+      "t9",
+    ]);
+    expect(retained.groupRequests?.length).toBe(REQUEST_RETENTION);
+    expect(retained.groupRequests?.[0]?.id).toBe("running");
+  });
+
   it("leaves a state already under the caps untouched", () => {
     const small = {
       ...state(),
