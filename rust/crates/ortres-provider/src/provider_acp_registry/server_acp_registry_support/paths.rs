@@ -936,6 +936,10 @@ pub async fn inspect(
         if command.is_empty() {
             return Ok(AcpRegistryInspection::Unconfigured);
         }
+        let command = ortres_paths::expand_home_path(
+            &command,
+            &ortres_shared::host_process::home_directory(),
+        );
         let executable = (deps.resolve_executable)(command.clone()).await;
         if let Some(executable) = &executable {
             let _ = validate_local_executable(executable, "");

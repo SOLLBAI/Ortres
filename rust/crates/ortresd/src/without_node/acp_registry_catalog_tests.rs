@@ -257,6 +257,29 @@ async fn keeps_a_prepared_binary_until_an_instance_uses_it() {
 }
 
 #[tokio::test]
+async fn resolves_a_local_command_under_the_home_directory() {
+    let home = Home::new();
+    let catalog = home.offline_catalog();
+    let name = if cfg!(windows) { "dsh.exe" } else { "dsh" };
+    let program = home.path.join(name);
+    fs::write(&program, "").unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt as _;
+        fs::set_permissions(&program, fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    let mut environment = home.environment();
+    environment.insert("HOME".to_owned(), home.path.to_str().unwrap().to_owned());
+    let settings: AcpRegistrySettings =
+        serde_json::from_value(json!({ "source": "local", "commandPath": format!("~/{name}") }))
+            .unwrap();
+    let resolved = AcpRegistryCatalog::resolve(&catalog, &settings, "/work", &environment)
+        .await
+        .unwrap();
+    assert_eq!(resolved.spawn.command, program.to_str().unwrap().to_owned());
+}
+
+#[tokio::test]
 async fn removes_the_folder_of_an_agent_that_unpacks_itself() {
     let home = Home::new();
     let catalog = home.offline_catalog();
