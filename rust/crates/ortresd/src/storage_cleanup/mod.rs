@@ -28,6 +28,7 @@ pub mod leftovers;
 pub mod live;
 pub mod measure;
 pub mod orphans;
+pub mod rebuildable;
 pub mod records;
 pub mod service;
 #[cfg(test)]
@@ -56,6 +57,16 @@ pub fn sentence(text: &str) -> String {
     match characters.next() {
         Some(first) => first.to_uppercase().chain(characters).collect(),
         None => String::new(),
+    }
+}
+
+/// `Intl.ListFormat("en")`: `a`, `a and b`, `a, b, and c`.
+pub fn format_names(names: &[String]) -> String {
+    match names {
+        [] => String::new(),
+        [only] => only.clone(),
+        [first, second] => format!("{first} and {second}"),
+        [rest @ .., last] => format!("{}, and {last}", rest.join(", ")),
     }
 }
 
@@ -162,6 +173,9 @@ pub struct ReportEntry {
     pub bytes: Option<u64>,
     #[serde(default)]
     pub files: Option<u64>,
+    /// Space freed inside a worktree that was kept; `bytes` is the size of what was removed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bytes_freed: Option<u64>,
 }
 
 impl ReportEntry {
@@ -177,6 +191,7 @@ impl ReportEntry {
             thread_title: None,
             bytes: None,
             files: None,
+            bytes_freed: None,
         }
     }
 
