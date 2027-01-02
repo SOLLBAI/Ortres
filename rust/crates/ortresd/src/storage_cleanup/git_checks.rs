@@ -23,6 +23,19 @@ const KIB: usize = 1024;
 /// How many `ls-files -s -v` bytes are read before the checkout counts as not inspected.
 const FLAGGED_LIST_LIMIT: usize = 256 * KIB * KIB;
 const SUBMODULE_LIMIT: &str = "submodule inspection exceeded the limit";
+/// What Git keeps while an operation is paused. A status can be clean meanwhile, with local edits
+/// only in the operation's autostash.
+const PAUSED_OPERATION_STATES: [&str; 8] = [
+    "rebase-merge",
+    "rebase-apply",
+    "MERGE_HEAD",
+    "MERGE_AUTOSTASH",
+    "CHERRY_PICK_HEAD",
+    "REVERT_HEAD",
+    // Holds the rest of a multi-commit pick or revert after `git commit` ends a conflict.
+    "sequencer",
+    "BISECT_LOG",
+];
 
 fn owned(args: &[&str]) -> Vec<String> {
     args.iter().map(|arg| (*arg).to_owned()).collect()
@@ -120,11 +133,36 @@ pub async fn branch_changed(
     cwd: &str,
     branch: Option<&str>,
 ) -> Result<bool, CleanupError> {
-    let index = read_branch(inputs, cwd, &["rev-parse", "--git-path", "index"], None).await?;
-    let Some(index) = index else {
+    let mut path_args = vec![
+        "rev-parse".to_owned(),
+        "--git-path".to_owned(),
+        "index".to_owned(),
+        "--git-path".to_owned(),
+        "reftable".to_owned(),
+    ];
+    for state in PAUSED_OPERATION_STATES {
+        path_args.push("--git-path".to_owned());
+        path_args.push(state.to_owned());
+    }
+    let borrowed_args: Vec<&str> = path_args.iter().map(String::as_str).collect();
+    let Some(paths) = read_branch(inputs, cwd, &borrowed_args, None).await? else {
         return Ok(true);
     };
-    let index = path_resolve(&[cwd, js_trim(&index.stdout)]);
+    let text = js_trim(&paths.stdout);
+    let mut lines = text
+        .split('\n')
+        .map(|line| line.strip_suffix('\r').unwrap_or(line));
+    let Some(index) = lines.next() else {
+        return Ok(true);
+    };
+    let Some(reftable) = lines.next() else {
+        return Ok(true);
+    };
+    let states: Vec<&str> = lines.collect();
+    if index.is_empty() || reftable.is_empty() || states.len() != PAUSED_OPERATION_STATES.len() {
+        return Ok(true);
+    }
+    let index = path_resolve(&[cwd, index]);
     if exists(&format!("{index}.lock")).await? {
         return Err(git_command_error(
             "StorageCleanup.branchChanged",
@@ -133,6 +171,19 @@ pub async fn branch_changed(
             "Git index is locked. Status will resume when the index lock is removed.",
         ));
     }
+    // Even on a branch, a paused operation can have clean status and hold edits only in its
+    // autostash.
+    for state in states {
+        if exists(&path_resolve(&[cwd, state])).await? {
+            return Ok(true);
+        }
+    }
+    // Reftable repositories store a single stopped pick or revert as a ref, with no file.
+    if exists(&path_resolve(&[cwd, reftable])).await?
+        && paused_operation_ref(inputs, cwd, &[]).await?
+    {
+        return Ok(true);
+    }
     // Detached HEAD exits 1; full refs avoid shortening when a tag shares the branch name.
     let head = read_branch(inputs, cwd, &["symbolic-ref", "--quiet", "HEAD"], Some(1)).await?;
     let Some(head) = head else {
@@ -140,29 +191,6 @@ pub async fn branch_changed(
     };
     // Removal keeps branches but drops a detached HEAD, so only commits held elsewhere are safe.
     if head.exit_code != Some(0) {
-        // A paused rebase, merge or bisect would lose its progress (and any autostash).
-        let operations = [
-            "rev-parse",
-            "--git-path",
-            "rebase-merge",
-            "--git-path",
-            "rebase-apply",
-            "--git-path",
-            "MERGE_HEAD",
-            "--git-path",
-            "MERGE_AUTOSTASH",
-            "--git-path",
-            "BISECT_LOG",
-        ];
-        let Some(operations) = read_branch(inputs, cwd, &operations, None).await? else {
-            return Ok(true);
-        };
-        for state in js_trim(&operations.stdout).split('\n') {
-            let state = state.strip_suffix('\r').unwrap_or(state);
-            if exists(&path_resolve(&[cwd, state])).await? {
-                return Ok(true);
-            }
-        }
         let unreachable = [
             "rev-list",
             "--max-count=1",
@@ -177,6 +205,26 @@ pub async fn branch_changed(
     let reference = js_trim(&head.stdout);
     let name = reference.strip_prefix("refs/heads/").map(js_trim);
     Ok(name != branch)
+}
+
+/// Reftable repositories store a single stopped pick or revert as a ref, with no file.
+async fn paused_operation_ref(
+    inputs: &dyn StorageCleanupInputs,
+    cwd: &str,
+    repository_args: &[&str],
+) -> Result<bool, CleanupError> {
+    for reference in ["CHERRY_PICK_HEAD", "REVERT_HEAD"] {
+        let mut args = owned(repository_args);
+        args.extend(owned(&["show-ref", "--exists", reference]));
+        let mut run = GitRun::new("StorageCleanup.pausedOperationRef", cwd, args);
+        run.allow_non_zero_exit = true;
+        let result = inputs.execute(run).await?;
+        // Exit code 2 means the ref is missing. Keep the worktree on any other failure.
+        if result.exit_code != Some(2) {
+            return Ok(true);
+        }
+    }
+    Ok(false)
 }
 
 struct Flagged {
@@ -565,6 +613,25 @@ async fn submodule_checks(
             if !js_trim(&unpushed.stdout).is_empty() {
                 return Ok(SubmoduleRemoval::keep(
                     "submodule has commits not on a remote-tracking ref",
+                ));
+            }
+            for state in PAUSED_OPERATION_STATES {
+                if exists(&join(&directory, state)).await? {
+                    return Ok(SubmoduleRemoval::keep(
+                        "submodule has a git operation in progress",
+                    ));
+                }
+            }
+            if exists(&join(&directory, "reftable")).await?
+                && paused_operation_ref(
+                    inputs,
+                    cwd,
+                    &["--git-dir", directory.as_str(), "--work-tree", cwd],
+                )
+                .await?
+            {
+                return Ok(SubmoduleRemoval::keep(
+                    "submodule has a git operation in progress",
                 ));
             }
             pending.push(join(&directory, "modules"));

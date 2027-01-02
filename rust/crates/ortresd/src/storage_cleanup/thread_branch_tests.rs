@@ -191,6 +191,37 @@ async fn removes_a_clean_detached_worktree_only_when_every_commit_is_on_a_branch
     assert_eq!(fixture.run().await.entries[0].outcome, Outcome::Removed);
 }
 
+#[tokio::test]
+async fn keeps_a_branch_worktree_with_a_paused_cherry_pick() {
+    let fixture = fixture().await;
+    let worktree = fixture.worktree.clone();
+    // A worktree on a branch, not detached, can still be stopped on a clean cherry-pick.
+    let mut run = GitRun::new(
+        "cleanup-test",
+        &worktree,
+        vec!["cherry-pick".to_owned(), "main".to_owned()],
+    );
+    run.allow_non_zero_exit = true;
+    let paused = execute_git("git", &run).await.unwrap();
+    assert_ne!(paused.exit_code, Some(0));
+    assert_eq!(fixture.run().await.entries[0].outcome, Outcome::Kept);
+    git(&worktree, &["cherry-pick", "--abort"]).await;
+    assert_eq!(fixture.run().await.entries[0].outcome, Outcome::Removed);
+}
+
+#[tokio::test]
+async fn keeps_a_branch_worktree_with_a_sequencer_folder() {
+    let fixture = fixture().await;
+    let worktree = fixture.worktree.clone();
+    // A multi-commit pick keeps its remaining commits in the sequencer folder.
+    let git_dir = git(&worktree, &["rev-parse", "--absolute-git-dir"]).await;
+    let sequencer = format!("{}/sequencer", git_dir.trim());
+    fs::create_dir_all(&sequencer).unwrap();
+    assert_eq!(fixture.run().await.entries[0].outcome, Outcome::Kept);
+    fs::remove_dir_all(&sequencer).unwrap();
+    assert_eq!(fixture.run().await.entries[0].outcome, Outcome::Removed);
+}
+
 fn allocated_bytes(path: &std::path::Path) -> u64 {
     let metadata = fs::metadata(path).unwrap();
     #[cfg(unix)]
