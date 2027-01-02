@@ -29,6 +29,23 @@ pub const REMOVE_AGENT_SKILL: &str = "server.removeAgentSkill";
 pub const UPDATE_AGENT_SKILL: &str = "server.updateAgentSkill";
 pub const REMOVE_AGENT_MCP_SERVER: &str = "server.removeAgentMcpServer";
 pub const SET_AGENT_MCP_SERVER_ENABLED: &str = "server.setAgentMcpServerEnabled";
+pub const UPSERT_AGENT_MCP_SERVER: &str = "server.upsertAgentMcpServer";
+pub const IMPORT_AGENT_MCP_SERVERS: &str = "server.importAgentMcpServers";
+
+/// Names that mean the same two methods: forms save one server, imports add several.
+fn canonical(tag: &str) -> &str {
+    match tag {
+        "server.createAgentMcpServer"
+        | "server.updateAgentMcpServer"
+        | "server.saveAgentMcpServer"
+        | "marketplace.addServer"
+        | "marketplace.editServer" => UPSERT_AGENT_MCP_SERVER,
+        "server.importAgentMcpServer"
+        | "marketplace.importMcpServers"
+        | "marketplace.importServers" => IMPORT_AGENT_MCP_SERVERS,
+        _ => tag,
+    }
+}
 
 /// Names a plain object inherits, which Node's `sectionRecord[name]` would read through.
 const INHERITED: [&str; 12] = [
@@ -108,6 +125,7 @@ fn is_plain_path(path: &str) -> bool {
 /// The method's input struct in packages/contracts/src/agentAssets.ts; anything it would reject or
 /// rewrite goes to Node.
 pub fn is_valid_input(tag: &str, payload: &Value) -> bool {
+    let tag = canonical(tag);
     let has = |key: &str| text(payload, key).is_some();
     let directory = || text(payload, "directory").is_some_and(is_plain_path);
     let server = || text(payload, "name").is_some_and(|name| !INHERITED.contains(&name));
@@ -122,17 +140,38 @@ pub fn is_valid_input(tag: &str, payload: &Value) -> bool {
             SET_AGENT_MCP_SERVER_ENABLED => {
                 server() && payload.get("enabled").is_some_and(Value::is_boolean)
             }
+            UPSERT_AGENT_MCP_SERVER => {
+                server()
+                    && (payload.get("transport").is_some_and(Value::is_object)
+                        || payload.get("definition").is_some_and(Value::is_object)
+                        || payload.get("command").is_some()
+                        || payload.get("url").is_some())
+                    && (payload.get("scope").and_then(Value::as_str) != Some("project")
+                        || text(payload, "projectPath").is_some())
+            }
+            IMPORT_AGENT_MCP_SERVERS => {
+                payload.get("scope").and_then(Value::as_str) != Some("project")
+                    || text(payload, "projectPath").is_some()
+            }
             _ => false,
         }
 }
 
 /// The answer to one of the six methods. `payload` passed [`is_valid_input`].
 pub async fn answer(tag: &str, host: &AgentAssetsHost, payload: Value) -> Result<Value, Failure> {
+    let tag = canonical(tag);
     let requested = requested_roots(&payload)
         .filter(|_| is_valid_input(tag, &payload))
         .ok_or_else(|| hand_back_because(HandBack::Gate))?;
-    let needs_projects =
-        !requested.is_empty() || matches!(tag, INSTALL_AGENT_SKILL | UPDATE_AGENT_SKILL);
+    let needs_projects = !requested.is_empty()
+        || matches!(
+            tag,
+            INSTALL_AGENT_SKILL
+                | UPDATE_AGENT_SKILL
+                | UPSERT_AGENT_MCP_SERVER
+                | IMPORT_AGENT_MCP_SERVERS
+                | REMOVE_AGENT_MCP_SERVER
+        );
     let projects = if needs_projects {
         let db = host.db.clone();
         tokio::task::spawn_blocking(move || db.read(project_roots))
@@ -199,11 +238,22 @@ enum Edit {
     RemoveServer {
         name: String,
         path: Option<String>,
+        project_root: Option<String>,
     },
     EnableServer {
         name: String,
         path: Option<String>,
         enabled: bool,
+    },
+    UpsertServer {
+        name: String,
+        project_root: Option<String>,
+        definition: Value,
+        enabled: bool,
+    },
+    ImportServers {
+        project_root: Option<String>,
+        definitions: Vec<(String, Value)>,
     },
 }
 
@@ -222,15 +272,60 @@ impl Edit {
             REMOVE_AGENT_MCP_SERVER => Self::RemoveServer {
                 name: get("name")?,
                 path: get("path"),
+                project_root: project_root(payload),
             },
             SET_AGENT_MCP_SERVER_ENABLED => Self::EnableServer {
                 name: get("name")?,
                 path: get("path"),
                 enabled: payload.get("enabled")?.as_bool()?,
             },
+            UPSERT_AGENT_MCP_SERVER => Self::UpsertServer {
+                name: get("name")?,
+                project_root: project_root(payload),
+                definition: payload
+                    .get("transport")
+                    .or_else(|| payload.get("definition"))
+                    .or_else(|| payload.get("server"))
+                    .cloned()
+                    .unwrap_or_else(|| payload.clone()),
+                enabled: payload
+                    .get("enabled")
+                    .and_then(Value::as_bool)
+                    .unwrap_or(true),
+            },
+            IMPORT_AGENT_MCP_SERVERS => Self::ImportServers {
+                project_root: project_root(payload),
+                definitions: payload
+                    .get("servers")
+                    .and_then(Value::as_array)
+                    .map(|servers| {
+                        servers
+                            .iter()
+                            .filter_map(|entry| {
+                                let name = text(entry, "name")?.to_string();
+                                let definition = entry
+                                    .get("transport")
+                                    .or_else(|| entry.get("definition"))
+                                    .cloned()
+                                    .unwrap_or_else(|| entry.clone());
+                                Some((name, definition))
+                            })
+                            .collect()
+                    })
+                    .unwrap_or_default(),
+            },
             _ => return None,
         })
     }
+}
+
+fn project_root(payload: &Value) -> Option<String> {
+    let scope = payload.get("scope").and_then(Value::as_str);
+    if scope.is_some_and(|scope| scope != "project" && scope != "environment") {
+        return None;
+    }
+    let path = text(payload, "projectPath").or_else(|| text(payload, "projectRoot"))?;
+    (scope == Some("project") || scope.is_none()).then(|| path.to_string())
 }
 
 /// The projects as they were when the request began.
@@ -315,11 +410,38 @@ impl Scan {
             Edit::Install { directory } => scanner.install_skill(directory, roots).await,
             Edit::Remove { slug } => scanner.remove_skill(slug, roots).await,
             Edit::Update { slug, directory } => scanner.update_skill(slug, directory, roots).await,
-            Edit::RemoveServer { name, path: None } => scanner.remove_mcp_server(name, roots).await,
+            Edit::RemoveServer {
+                name,
+                path: None,
+                project_root,
+            } => {
+                scanner
+                    .remove_owned_mcp_server(name, project_root.as_deref(), roots)
+                    .await
+            }
             Edit::RemoveServer {
                 name,
                 path: Some(path),
+                project_root: _,
             } => scanner.remove_harness_mcp_server(name, path, roots).await,
+            Edit::UpsertServer {
+                name,
+                project_root,
+                definition,
+                enabled,
+            } => {
+                scanner
+                    .upsert_mcp_server(name, project_root.as_deref(), definition, *enabled, roots)
+                    .await
+            }
+            Edit::ImportServers {
+                project_root,
+                definitions,
+            } => {
+                scanner
+                    .import_mcp_servers(project_root.as_deref(), definitions.clone(), roots)
+                    .await
+            }
             Edit::EnableServer {
                 name,
                 path: None,
