@@ -3,6 +3,7 @@
 
 use std::future::Future;
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
@@ -17,7 +18,10 @@ use crate::output_protocol::MAX_QUEUED_OUTPUT;
 use crate::server_settings_codec::schema::{is_slug, longer_than};
 use crate::terminal_host::{HostOptions, Listener, Subscription, TerminalHost};
 use crate::terminal_launch::{Newest, NodeLaunch, NodePorts};
-use crate::terminal_output_stream::{OUTPUT_WINDOW, Subscribe, terminal_output_stream};
+use crate::terminal_output_stream::{
+    BehindCallback, OUTPUT_WINDOW, Subscribe, terminal_output_stream,
+    terminal_output_stream_with_behind,
+};
 use crate::terminal_processes::SystemProcesses;
 use crate::terminal_pty::PtyAdapter;
 use crate::terminal_sequence::retained_history;
@@ -381,6 +385,21 @@ fn attach(
     let resync = resync(host.clone(), ids.clone(), maximum);
     stream::once(async move {
         // Recovery from an overflow swaps the subscription; the viewer and its size stay.
+        let behind = Arc::new(AtomicBool::new(false));
+        let set_behind: BehindCallback = Arc::new({
+            let (host, ids, viewer, behind) = (
+                host.clone(),
+                ids.clone(),
+                viewer.clone(),
+                Arc::clone(&behind),
+            );
+            move |behind_now| {
+                if behind.swap(behind_now, Ordering::SeqCst) != behind_now {
+                    host.set_viewer_behind(&ids.thread_id, &ids.terminal_id, &viewer, behind_now);
+                }
+            }
+        });
+        let reset = BehindReset(Arc::clone(&set_behind));
         let guard = host.retain_viewer(&ids.thread_id, &ids.terminal_id, &viewer);
         let subscribe: Subscribe = Box::new(move |listener| {
             let (host, viewer) = (host.clone(), viewer.clone());
@@ -398,13 +417,27 @@ fn attach(
             }
             .boxed()
         });
-        terminal_output_stream(subscribe, Some(resync), MAX_QUEUED_OUTPUT).map(move |batch| {
-            let _attached = &guard;
+        terminal_output_stream_with_behind(
+            subscribe,
+            Some(resync),
+            MAX_QUEUED_OUTPUT,
+            Some(set_behind),
+        )
+        .map(move |batch| {
+            let _attached = (&guard, &reset);
             batch
         })
     })
     .flatten()
     .boxed()
+}
+
+struct BehindReset(BehindCallback);
+
+impl Drop for BehindReset {
+    fn drop(&mut self) {
+        (self.0)(false);
+    }
 }
 
 /// `observeOutputStream`.
