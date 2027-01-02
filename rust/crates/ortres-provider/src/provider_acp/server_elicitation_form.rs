@@ -531,7 +531,7 @@ pub fn parse_elicitation_form(
                     None
                 }
             }
-            Field::Text if !required.contains(&id) => Some(false),
+            _ if !required.contains(&id) => Some(false),
             _ => None,
         };
 
@@ -828,6 +828,51 @@ mod tests {
             assert!(form.questions.is_empty());
             assert_eq!(form.content(&Map::new()), Some(Map::new()));
         }
+    }
+
+    #[test]
+    fn marks_optional_choices_numbers_and_booleans_optional_and_omits_blank_answers() {
+        let schema = json!({
+            "type": "object",
+            "properties": {
+                "limit": { "type": "integer" },
+                "ratio": { "type": "number" },
+                "retries": { "type": "integer" },
+                "threshold": { "type": "number" },
+                "color": { "type": "string", "enum": ["red", "blue"] },
+                "confirm": { "type": "boolean" },
+            },
+            "required": ["retries", "threshold"],
+        });
+        let form = parse_elicitation_form(&schema, "Configure limits", false).unwrap();
+        let required: Vec<_> = form
+            .questions
+            .iter()
+            .map(|question| (question.id.as_str(), question.required))
+            .collect();
+        assert_eq!(
+            required,
+            [
+                ("limit", Some(false)),
+                ("ratio", Some(false)),
+                ("retries", None),
+                ("threshold", None),
+                ("color", Some(false)),
+                ("confirm", Some(false)),
+            ]
+        );
+        assert_eq!(
+            form.content(&answers(
+                json!({ "limit": "", "ratio": "", "retries": "3", "threshold": "0.5" })
+            )),
+            Some(answers(json!({ "retries": 3, "threshold": 0.5 })))
+        );
+        assert_eq!(
+            form.content(&answers(
+                json!({ "limit": "", "ratio": "", "retries": "", "threshold": "0.5" })
+            )),
+            None
+        );
     }
 
     #[test]

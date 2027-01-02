@@ -193,7 +193,10 @@ impl OpenCodeElicitationForm {
     pub fn respond(&self, answers: &Map<String, Value>) -> ElicitationResponse {
         let mut content = BTreeMap::new();
         for question in &self.questions {
-            let Some(Value::String(answer)) = answers.get(&question.id) else {
+            let Some(answer) = answers.get(&question.id) else {
+                continue;
+            };
+            let Value::String(answer) = answer else {
                 return cancel_response();
             };
             let companion_id = format!("{}{}", question.id, COMPANION_SUFFIX);
@@ -517,7 +520,7 @@ mod tests {
         };
         assert_eq!(
             respond(&form, json!({})),
-            Some(json!({ "action": "cancel" }))
+            Some(json!({ "action": "accept", "content": {} }))
         );
         assert_eq!(
             respond(&form, json!({ "q0": "  " })),

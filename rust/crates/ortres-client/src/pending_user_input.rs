@@ -241,7 +241,17 @@ pub fn build_pending_user_input_answers(
 ) -> Option<Vec<(String, PendingUserInputAnswer)>> {
     let mut entries: Vec<(String, PendingUserInputAnswer)> = Vec::new();
     for question in questions {
-        let answer = resolve_pending_user_input_answer(question, draft_answers.get(&question.id))?;
+        let draft = draft_answers.get(&question.id);
+        let answer = resolve_pending_user_input_answer(question, draft);
+        let Some(answer) = answer else {
+            // An optional single choice left unselected is skipped: it gets no entry.
+            if question.required == Some(false)
+                && draft.and_then(|draft| draft.attachments_blocked) != Some(true)
+            {
+                continue;
+            }
+            return None;
+        };
         if let Some(entry) = entries.iter_mut().find(|(id, _)| id == &question.id) {
             entry.1 = answer;
         } else {
@@ -674,6 +684,76 @@ mod tests {
             &drafts(vec![("extras", PendingUserInputDraftAnswer::default())]),
         );
         assert_eq!(answers, None);
+    }
+
+    #[test]
+    fn build_omits_an_unselected_optional_single_choice() {
+        let extras = PendingUserInputQuestion {
+            id: "extras".to_string(),
+            options: vec![
+                PendingUserInputOption {
+                    label: "true".to_string(),
+                    value: Some("true".to_string()),
+                },
+                PendingUserInputOption {
+                    label: "false".to_string(),
+                    value: Some("false".to_string()),
+                },
+            ],
+            allow_custom_answer: Some(false),
+            required: Some(false),
+            ..single()
+        };
+        let mode = PendingUserInputQuestion {
+            id: "mode".to_string(),
+            options: vec![
+                PendingUserInputOption {
+                    label: r#""""#.to_string(),
+                    value: Some(String::new()),
+                },
+                PendingUserInputOption {
+                    label: "fast".to_string(),
+                    value: Some("fast".to_string()),
+                },
+            ],
+            allow_custom_answer: Some(false),
+            required: Some(false),
+            ..single()
+        };
+        assert_eq!(
+            build_pending_user_input_answers(&[extras.clone(), mode.clone()], &HashMap::new()),
+            Some(Vec::new())
+        );
+        let chosen = drafts(vec![
+            ("extras", draft_with_selected(&["false"])),
+            ("mode", draft_with_selected(&[""])),
+        ]);
+        assert_eq!(
+            build_pending_user_input_answers(&[extras.clone(), mode.clone()], &chosen),
+            Some(vec![
+                ("extras".to_string(), text_answer("false")),
+                ("mode".to_string(), text_answer("")),
+            ])
+        );
+        let blocked = drafts(vec![(
+            "extras",
+            PendingUserInputDraftAnswer {
+                attachments_blocked: Some(true),
+                ..PendingUserInputDraftAnswer::default()
+            },
+        )]);
+        assert_eq!(
+            build_pending_user_input_answers(&[extras.clone(), mode.clone()], &blocked),
+            None
+        );
+        let required = PendingUserInputQuestion {
+            required: None,
+            ..extras
+        };
+        assert_eq!(
+            build_pending_user_input_answers(&[required, mode], &HashMap::new()),
+            None
+        );
     }
 
     #[test]
