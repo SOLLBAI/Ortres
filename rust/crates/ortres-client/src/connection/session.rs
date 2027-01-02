@@ -161,7 +161,20 @@ impl Session {
                     Ok(Message::Text(text)) => Some(text.as_str().to_owned()),
                     _ => None,
                 })
-            });
+            })
+            .then(|frame| async move {
+                if ortres_protocol::frame::is_compressed_frame(&frame) {
+                    tokio::task::spawn_blocking(move || {
+                        ortres_protocol::frame::decompress_frame(&frame)
+                    })
+                    .await
+                    .ok()
+                    .flatten()
+                } else {
+                    Some(frame)
+                }
+            })
+            .filter_map(|frame| std::future::ready(frame));
         let (rpc, run) = RpcClient::new(incoming, outgoing);
         let (socket_closed, socket_closed_rx) = watch::channel(None);
         let socket_task = tokio::spawn(async move {

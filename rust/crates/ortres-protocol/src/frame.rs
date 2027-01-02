@@ -1,11 +1,99 @@
 //! WebSocket text framing: effect's JSON serialization, plus the frame parts
 //! from `packages/shared/src/socketFrameParts.ts`, requested with `?frameParts`.
 
+use std::io::{Read as _, Write as _};
+
+use flate2::Compression;
+use flate2::read::GzDecoder;
+use flate2::write::GzEncoder;
 use serde_json::Value;
 
 pub const FRAME_PARTS_QUERY_PARAM: &str = "frameParts";
+/// A client that opts into compressed frames sends this at connect time; older clients stay plain.
+pub const FRAME_COMPRESSION_QUERY_PARAM: &str = "compressFrames";
+/// Other names accepted so a client can ask for compression without knowing the exact one.
+pub const FRAME_COMPRESSION_QUERY_ALIASES: [&str; 5] = [
+    "compress",
+    "compression",
+    "compressedFrames",
+    "frameCompression",
+    "gzip",
+];
+/// Frames shorter than this travel as they are: compressing them costs more than it saves.
+pub const COMPRESS_FRAME_MIN_BYTES: usize = 1024;
+const COMPRESSED_PREFIX: char = '\u{1f}';
+const MAX_DECOMPRESSED_BYTES: u64 = 64 << 20;
+const BASE64URL: &[u8] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
 pub const FRAME_PART_BYTES: usize = 48 * 1024;
 const PART_PREFIX: char = '\u{1e}';
+
+/// Encodes a large text frame as a compressed text frame, so it passes through text channels such
+/// as an encrypted socket as UTF-8.
+pub fn compress_frame(frame: &str) -> String {
+    let mut encoder = GzEncoder::new(Vec::new(), Compression::default());
+    let mut output = String::new();
+    if encoder.write_all(frame.as_bytes()).is_err() {
+        return frame.to_owned();
+    }
+    let Ok(compressed) = encoder.finish() else {
+        return frame.to_owned();
+    };
+    output.push(COMPRESSED_PREFIX);
+    base64url_encode(&mut output, &compressed);
+    output
+}
+
+pub fn is_compressed_frame(frame: &str) -> bool {
+    frame.starts_with(COMPRESSED_PREFIX)
+}
+
+/// The plain frame of a compressed one; `None` when it cannot be read.
+pub fn decompress_frame(frame: &str) -> Option<String> {
+    let encoded = frame.strip_prefix(COMPRESSED_PREFIX)?;
+    let compressed = base64url_decode(encoded)?;
+    let mut decoder = GzDecoder::new(compressed.as_slice());
+    let mut plain = Vec::new();
+    let mut limited = (&mut decoder).take(MAX_DECOMPRESSED_BYTES + 1);
+    limited.read_to_end(&mut plain).ok()?;
+    if plain.len() as u64 > MAX_DECOMPRESSED_BYTES {
+        return None;
+    }
+    String::from_utf8(plain).ok()
+}
+
+fn base64url_encode(output: &mut String, bytes: &[u8]) {
+    for chunk in bytes.chunks(3) {
+        let buffer = (u32::from(chunk[0]) << 16)
+            | (u32::from(*chunk.get(1).unwrap_or(&0)) << 8)
+            | u32::from(*chunk.get(2).unwrap_or(&0));
+        for index in 0..chunk.len() + 1 {
+            output.push(BASE64URL[(buffer >> (18 - 6 * index)) as usize & 0x3f] as char);
+        }
+    }
+}
+
+fn base64url_decode(text: &str) -> Option<Vec<u8>> {
+    let mut output = Vec::with_capacity(text.len() * 3 / 4);
+    let mut buffer = 0u32;
+    let mut bits = 0u32;
+    for byte in text.bytes() {
+        let value = match byte {
+            b'A'..=b'Z' => byte - b'A',
+            b'a'..=b'z' => byte - b'a' + 26,
+            b'0'..=b'9' => byte - b'0' + 52,
+            b'-' => 62,
+            b'_' => 63,
+            _ => return None,
+        };
+        buffer = (buffer << 6) | u32::from(value);
+        bits += 6;
+        if bits >= 8 {
+            bits -= 8;
+            output.push((buffer >> bits) as u8);
+        }
+    }
+    Some(output)
+}
 /// What the client's joiner yields for a held-back part, so it counts as liveness.
 pub const PART_RECEIVED_FRAME: &str = r#"{"_tag":"Pong"}"#;
 
@@ -147,6 +235,29 @@ mod tests {
     use super::*;
     use pretty_assertions::assert_eq;
     use serde_json::json;
+
+    #[test]
+    fn a_large_frame_round_trips_compressed_and_plain_small_frames_stay_as_they_are() {
+        let mut snapshot = String::from("[{\"thread\":{\"id\":\"thread-1\",\"items\":[");
+        for index in 0..2_000 {
+            snapshot.push_str(&format!(
+                "{{\"id\":\"item-{index}\",\"type\":\"assistant_message\",\"text\":\"message {index}\"}},"
+            ));
+        }
+        snapshot.push_str("]}}]");
+        let compressed = compress_frame(&snapshot);
+        assert!(is_compressed_frame(&compressed));
+        assert!(
+            compressed.len() * 2 < snapshot.len(),
+            "{} compressed to {}",
+            snapshot.len(),
+            compressed.len()
+        );
+        assert_eq!(decompress_frame(&compressed), Some(snapshot));
+        let small = r#"{"_tag":"Ping"}"#;
+        assert!(!is_compressed_frame(small));
+        assert_eq!(decompress_frame(small), None);
+    }
 
     #[test]
     fn half_an_emoji_becomes_a_replacement_character() {

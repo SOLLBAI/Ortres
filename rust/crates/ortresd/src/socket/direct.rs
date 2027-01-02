@@ -17,7 +17,10 @@ use axum::extract::ws::{Message, WebSocket, WebSocketUpgrade};
 use axum::http::request::Parts;
 use axum::http::{HeaderMap, HeaderValue, Response, StatusCode, header};
 use futures::{FutureExt as _, Sink, Stream};
-use ortres_protocol::frame::{FRAME_PARTS_QUERY_PARAM, decode_frame};
+use ortres_protocol::frame::{
+    COMPRESS_FRAME_MIN_BYTES, FRAME_COMPRESSION_QUERY_ALIASES, FRAME_COMPRESSION_QUERY_PARAM,
+    FRAME_PARTS_QUERY_PARAM, compress_frame, decode_frame,
+};
 use ortres_protocol::message::error_defect;
 use ortres_protocol::{Exit, Failure, FromServer, RequestId, Router, Session, encode_frames};
 use ortres_shared::js_text::js_trim;
@@ -245,6 +248,7 @@ struct Admitted {
     /// What to encrypt the socket with, when the client asked for that.
     identity: Option<ServerIdentity>,
     split_frames: bool,
+    compressed_frames: bool,
     settings_client: SettingsClient,
 }
 
@@ -335,6 +339,16 @@ async fn admit(
         split_frames: url
             .query_pairs()
             .any(|(name, _)| name == FRAME_PARTS_QUERY_PARAM),
+        compressed_frames: url.query_pairs().any(|(name, value)| {
+            let name = name.as_ref();
+            let asked = name == FRAME_COMPRESSION_QUERY_PARAM
+                || FRAME_COMPRESSION_QUERY_ALIASES.contains(&name);
+            asked
+                && matches!(
+                    value.as_ref(),
+                    "" | "1" | "true" | "yes" | "on" | "gzip" | "deflate"
+                )
+        }),
         settings_client: SettingsClient::from_query(parts.uri.query().unwrap_or_default()),
     })
 }
@@ -399,7 +413,13 @@ impl Admitted {
                     tracing::error!(error = error.tag(), "could not check a socket's session");
                 }
             }
-            () = converse(&mut client, &self.client.scopes, router, self.split_frames) => {}
+            () = converse(
+                &mut client,
+                &self.client.scopes,
+                router,
+                self.split_frames,
+                self.compressed_frames,
+            ) => {}
         }
         client.end().await;
     }
@@ -411,6 +431,7 @@ async fn converse<S, E>(
     scopes: &[String],
     router: Router,
     split_frames: bool,
+    compressed_frames: bool,
 ) where
     S: Stream<Item = Result<Message, E>> + Sink<Message> + Unpin,
     E: Display,
@@ -445,6 +466,15 @@ async fn converse<S, E>(
             // The values are not needed while the text goes out.
             drop(reply);
             for frame in frames {
+                let frame = if compressed_frames && frame.len() >= COMPRESS_FRAME_MIN_BYTES {
+                    let source = frame.clone();
+                    match tokio::task::spawn_blocking(move || compress_frame(&source)).await {
+                        Ok(compressed) => compressed,
+                        Err(_) => frame,
+                    }
+                } else {
+                    frame
+                };
                 if client.send(Message::Text(frame.into())).await.is_err() {
                     return;
                 }
