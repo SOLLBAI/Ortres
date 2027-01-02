@@ -643,6 +643,7 @@ impl OpenCode2Session {
             Err(failure) => {
                 let message = "Could not check whether an OpenCode command started.";
                 self.log_failure(message, &failure);
+                self.settle_unchecked(state, turn, session_id).await;
                 return Ok(());
             }
         }
@@ -654,6 +655,7 @@ impl OpenCode2Session {
             Ok(false) => {}
             Err(failure) => {
                 self.log_failure("Could not check whether an OpenCode command ran.", &failure);
+                self.settle_unchecked(state, turn, session_id).await;
                 return Ok(());
             }
         }
@@ -662,6 +664,31 @@ impl OpenCode2Session {
             self.end_execution(state, turn, success_of(turn));
         }
         Ok(())
+    }
+
+    /// The outcome of a command whose status check failed is unknown, so fail it visibly. A held
+    /// end means an execution ran during the check and owns the turn; a trailing execution end is
+    /// swallowed and the next turn rechecks OpenCode.
+    async fn settle_unchecked(
+        self: &Arc<Self>,
+        state: &Arc<ThreadState>,
+        turn: &Arc<ActiveTurn>,
+        session_id: &str,
+    ) {
+        let _permit = self.lock.lock().await;
+        if !state.is_active(turn) || self.is_busy(session_id) || turn.fields().held_end.is_some() {
+            return;
+        }
+        self.mark_unsettled(state);
+        let terminal = if turn.fields().interrupted {
+            TurnTerminal::Interrupted
+        } else {
+            failed(
+                "Ortres couldn't confirm how the OpenCode command ended.",
+                OrchestrationV2ProviderFailureClass::ProviderError,
+            )
+        };
+        self.finish_turn(state, &terminal, ThreadDisposition::Reusable);
     }
 
     /// `ensureThread`.
