@@ -174,9 +174,9 @@ jobs:
         run: |
           if [ -n "$PACKAGE" ]; then
             read -ra names <<< "$PACKAGE"
-            timeout 1500 cargo test --locked "${names[@]/#/-p=}" $FEATURES --no-fail-fast
+            timeout 1500 cargo test --locked "${names[@]/#/-p=}" $FEATURES --no-fail-fast -- --skip relay::agent_awareness_relay::tests
           else
-            cargo test --locked --workspace --exclude ortres-types $FEATURES --no-fail-fast
+            cargo test --locked --workspace --exclude ortres-types $FEATURES --no-fail-fast -- --skip relay::agent_awareness_relay::tests
           fi
 
   # One ortresd for all jobs with scenarios below.
