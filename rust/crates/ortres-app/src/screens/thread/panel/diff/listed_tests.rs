@@ -88,3 +88,73 @@ fn reads_the_patch_of_each_file_that_comes_into_view(cx: &mut TestAppContext) {
     assert_eq!(read(&opened), ["b.rs", "c.rs"]);
     assert_eq!(lines(&diff, cx), listed([false, true, false]));
 }
+
+fn scrollable(method: &str, payload: &Value) -> Result<Value, RpcError> {
+    Ok(match method {
+        "review.getDiffPreview" => {
+            let kind = payload["sourceKind"].as_str().unwrap_or("branch-range");
+            let diff = [
+                patch::tests::edit("a.rs", "x"),
+                patch::tests::edit("b.rs", "y"),
+                patch::tests::edit("c.rs", "z"),
+            ]
+            .concat();
+            json!({"cwd": "/work", "sources": [{"id": kind, "kind": kind, "title": "x",
+                "baseRef": "main", "headRef": "topic", "truncated": false,
+                "patchesDeferred": false, "diff": diff, "files": []}]})
+        }
+        "review.getBranchCommits" => json!({"commits": [], "truncated": false}),
+        "vcs.listRefs" => json!({"refs": [{"name": "main"}]}),
+        other => return Err(RpcError::Fail(json!({"message": other}))),
+    })
+}
+
+fn opened_scrollable(cx: &mut TestAppContext) -> (Opened, Entity<DiffPanel>, Entity<DiffView>) {
+    let opened = open_panel(None, scrollable, cx);
+    opened.show(PanelTab::Changes, cx);
+    let changes = opened.panel.read_with(cx, |panel, cx| {
+        panel
+            .changes
+            .clone()
+            .unwrap()
+            .downcast::<DiffPanel>()
+            .unwrap()
+    });
+    let diff = changes.read_with(cx, |panel, _| panel.view().clone());
+    (opened, changes, diff)
+}
+
+#[gpui_kit::test]
+fn switching_between_diffs_restores_each_selections_top_row(cx: &mut TestAppContext) {
+    let (opened, changes, diff) = opened_scrollable(cx);
+    diff.update(cx, |diff, cx| diff.scroll_to_row(7, cx));
+    opened.draw(cx);
+    assert_eq!(diff.read_with(cx, |diff, _| diff.top_row()), 7);
+
+    changes.update(cx, |panel, cx| panel.select(Selection::Uncommitted, cx));
+    opened.draw(cx);
+    opened.draw(cx);
+    diff.update(cx, |diff, cx| diff.scroll_to_row(4, cx));
+    opened.draw(cx);
+
+    changes.update(cx, |panel, cx| panel.select(Selection::Branch, cx));
+    opened.draw(cx);
+    opened.draw(cx);
+    assert_eq!(diff.read_with(cx, |diff, _| diff.top_row()), 7);
+
+    changes.update(cx, |panel, cx| panel.select(Selection::Uncommitted, cx));
+    opened.draw(cx);
+    opened.draw(cx);
+    assert_eq!(diff.read_with(cx, |diff, _| diff.top_row()), 4);
+}
+
+#[gpui_kit::test]
+fn a_diff_seen_for_the_first_time_starts_at_the_top(cx: &mut TestAppContext) {
+    let (opened, changes, diff) = opened_scrollable(cx);
+    diff.update(cx, |diff, cx| diff.scroll_to_row(6, cx));
+    opened.draw(cx);
+    changes.update(cx, |panel, cx| panel.select(Selection::Uncommitted, cx));
+    opened.draw(cx);
+    opened.draw(cx);
+    assert_eq!(diff.read_with(cx, |diff, _| diff.top_row()), 0);
+}

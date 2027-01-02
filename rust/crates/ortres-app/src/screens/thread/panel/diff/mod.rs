@@ -39,7 +39,7 @@ use self::links::commit_url;
 use self::load::{Commit, Loaded, Selection, Target, read_commits, read_patch, read_refs};
 use self::repositories::{Reached, Repository};
 use self::turns::{Turn, turns};
-use self::view::{DiffOptions, DiffView, Post, stat};
+use self::view::{DiffOptions, DiffView, Post, ScrollPlace, stat};
 use super::linked;
 use super::shared::{
     READ_FILES, code_font, failed, failure, folder, is_connected, may, menu_button, message,
@@ -124,6 +124,8 @@ pub struct DiffPanel {
     pull_request: Entity<FromChat>,
     /// A comment was being written when this was last looked at.
     was_writing: bool,
+    /// Where each selection was scrolled to, so returning to it keeps its place.
+    scroll: HashMap<String, ScrollPlace>,
     _subscriptions: [Subscription; 3],
 }
 
@@ -282,6 +284,7 @@ impl DiffPanel {
             hide_tests: false,
             pull_request,
             was_writing: false,
+            scroll: HashMap::new(),
             _subscriptions: subscriptions,
         };
         this.follow(cx);
@@ -337,6 +340,7 @@ impl DiffPanel {
         }
         let asked = self.context.read(cx).asked_diff();
         if let Some((count, diff)) = asked.filter(|(count, _)| *count != self.asked) {
+            self.remember_scroll(cx);
             self.asked = *count;
             self.selection = Selection::Tool(diff.clone());
             cx.notify();
@@ -508,6 +512,7 @@ impl DiffPanel {
         // A commit or a base of the repository being left means nothing in the next one.
         self.base = None;
         if matches!(self.selection, Selection::Commit(_)) {
+            self.remember_scroll(cx);
             self.selection = Selection::Branch;
         }
         self.commits = None;
@@ -716,9 +721,14 @@ impl DiffPanel {
         self.loaded = loaded;
         let same = self.shown.is_some() && self.shown == self.target;
         self.shown.clone_from(&self.target);
+        let place = self.scroll.get(&self.section_id()).cloned();
         if is_listed {
             self.diff
                 .update(cx, |diff, cx| diff.set_listed(listed, same, cx));
+            if !same && let Some(place) = &place {
+                self.diff
+                    .update(cx, |diff, cx| diff.restore_scroll(place, cx));
+            }
             let document = self.diff.read(cx).document().clone();
             let hide_tests = self.hide_tests;
             self.files.update(cx, |files, cx| {
@@ -736,8 +746,17 @@ impl DiffPanel {
                 diff.refresh_document(document, cx);
             } else {
                 diff.set_document(document, cx);
+                if let Some(place) = &place {
+                    diff.restore_scroll(place, cx);
+                }
             }
         });
+    }
+
+    fn remember_scroll(&mut self, cx: &App) {
+        if let Some(place) = self.diff.read(cx).scroll_place() {
+            self.scroll.insert(self.section_id(), place);
+        }
     }
 
     /// Reads the commits and branches for the menus, once per folder and base.
@@ -792,6 +811,9 @@ impl DiffPanel {
     }
 
     fn select(&mut self, selection: Selection, cx: &mut Context<Self>) {
+        if self.selection != selection {
+            self.remember_scroll(cx);
+        }
         self.selection = selection;
         self.part = None;
         self.follow(cx);
