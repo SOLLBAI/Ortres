@@ -48,6 +48,7 @@ mod uninstall;
 mod uninstall_places;
 mod up;
 mod update;
+mod usage;
 
 pub use service_launcher::run_internal;
 
@@ -183,6 +184,7 @@ fn run(invocation: &Invocation, host: &Host) -> Result<i32, Failure> {
             ["triage"] => triage::run(invocation, host),
             ["uninstall"] => uninstall::run(invocation, host).await.map(|()| 0),
             ["update"] => update::run(invocation, host).await.map(|()| 0),
+            ["usage", _] => usage::run(invocation, host).await.map(|()| 0),
             _ => Err(Failure::from("This command is not here.".to_owned())),
         }
     })

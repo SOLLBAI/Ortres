@@ -261,3 +261,43 @@ Use `Ctrl+Shift+1/2/3/4` (`Cmd+Shift+1/2/3/4` on macOS) for the past
 24 hours, 7 days, 30 days, or 90 days. Period shortcuts do nothing on Limits.
 Press `Escape` to return to the previous page. Customize these shortcuts in
 **Settings → Keybindings**.
+
+## Read usage from the command line
+
+These commands read local history and cached limits without changing any
+settings or consuming resets:
+
+```sh
+t3 usage tokens [--since YYYY-MM-DD] [--until YYYY-MM-DD] [--json]
+t3 usage cost [--since YYYY-MM-DD] [--until YYYY-MM-DD] [--json]
+t3 usage limits [--json]
+```
+
+`tokens` and `cost` scan the same local history as the Usage page, so the
+totals for the same days match it, including Muse session history, Cursor
+account usage (cached or fetched inline), and local models from cached provider
+snapshots and enabled inference servers' model lists. Days are inclusive UTC
+calendar days and default to today; `--since` must not be after `--until`. Each
+command prints a table by default and JSON with `--json`. Use `--base-dir` to
+select an Ortres data folder other than the default. The commands only read:
+they never refresh provider snapshots or write Cursor/provider state. Any
+source that is genuinely unread or fails is marked failed in `sources` and
+listed in `notices`.
+
+The JSON for `tokens` contains the Usage page summary fields (`contractVersion`,
+`readAt`, `timeZone`, `sinceDay`, `untilDay`, `buckets`, `sources`, `pricing`,
+`scanDurationMs`) plus `totals` (`uncachedInputTokens`, `cachedInputTokens`,
+`cacheCreationTokens`, `outputTokens`, `reasoningTokens`), `totalTokens`
+(uncached input, cached input, cache creation, and output), and `notices`.
+
+The JSON for `cost` contains the same summary fields plus `notices`,
+`costKind` (`api-equivalent`), `costUsd`, `cacheSavingsUsd`, and
+`unpricedRecords`. This is estimated API-equivalent cost, not what a
+subscription charged.
+
+The JSON for `limits` contains `readAt`, `cached`, `accounts` (with `id`,
+`driver`, `displayName`, `email`, `plan`, `sourceLabel`, and `limits` with
+`checkedAt`, `windows` including `remainingPercent`, and optional
+`resetCredits`), `quotaSources`, and `notices`. It reads cached provider
+snapshots; run the server or refresh a provider in the app to update them.
+

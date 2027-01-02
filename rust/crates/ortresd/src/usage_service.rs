@@ -30,9 +30,9 @@ use crate::usage_scan_cache::CachedFile;
 use crate::usage_state::{Saved, UsageState};
 use crate::usage_summary::DayFormatter;
 use crate::usage_transcript::{
-    CLAUDE_FORMAT, CodexParsePosition, GROK_FORMAT, TranscriptFile, TranscriptParsePosition,
-    list_transcript_files, map_concurrently, read_codex_transcript_records,
-    read_pi_transcript_records, read_transcript_records,
+    CLAUDE_FORMAT, CodexParsePosition, GROK_FORMAT, MUSE_FORMAT, TranscriptFile,
+    TranscriptParsePosition, list_transcript_files, map_concurrently,
+    read_codex_transcript_records, read_pi_transcript_records, read_transcript_records,
 };
 use ortres_provider::provider_cursor::server_cursor_usage_accounts::ProviderUsageScan;
 use serde_json::{Map, Value, json};
@@ -448,6 +448,10 @@ pub struct DriverInstances {
     /// `museUsageReader.directories` lists nothing. Anything else hands back: Muse's home comes
     /// from probing its binary.
     pub muse_installed: Option<bool>,
+    /// Muse instances with the binary path to probe for `museHome`.
+    pub muse: Vec<(UsageInstance, String)>,
+    /// Session roots resolved for local CLI scans without a running server.
+    pub muse_directories: Vec<String>,
     pub antigravity: Vec<UsageInstance>,
     pub cursor: Vec<UsageInstance>,
     /// `Some(false)` when no Cursor instance has an API key (`CURSOR_API_KEY` or a stored
@@ -514,6 +518,7 @@ enum Format {
     Claude,
     Codex,
     Grok,
+    Muse,
     Pi(&'static str),
 }
 
@@ -602,11 +607,11 @@ fn read_file(
     });
     let path = file.path.as_str();
     let read = match format {
-        Format::Claude | Format::Grok => {
-            let format = if format == Format::Claude {
-                &CLAUDE_FORMAT
-            } else {
-                &GROK_FORMAT
+        Format::Claude | Format::Grok | Format::Muse => {
+            let format = match format {
+                Format::Claude => &CLAUDE_FORMAT,
+                Format::Grok => &GROK_FORMAT,
+                _ => &MUSE_FORMAT,
             };
             read_transcript_records(path, format, position.as_ref())?
                 .map(|result| (result, Vec::new(), Value::Null))
@@ -945,6 +950,14 @@ fn scan_window(
                 transcript_dirs.push((provider, Format::Pi(provider), directory, None));
             }
         }
+    }
+    for directory in &instances.muse_directories {
+        transcript_dirs.push((
+            "muse",
+            Format::Muse,
+            directory.clone(),
+            Some("session.jsonl"),
+        ));
     }
     let state = scan.state;
     let state_dir = Path::new(scan.state_dir);
