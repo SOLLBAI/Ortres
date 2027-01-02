@@ -383,16 +383,23 @@ async fn hands_back_before_anything_is_written() {
         (tag == SEARCH_HOST)
             .then(|| json!({ "platform": PLATFORM, "architecture": "x64", "packageManagers": [] }))
     });
+    let busy = error_of(f.prepare(&refusing).await);
     assert_eq!(
-        f.prepare(&refusing).await,
-        Err(hand_back_because(HandBack::Lease))
+        busy,
+        failed(
+            "install_failed",
+            "Another action is still using this. Try again when it is done."
+        )
     );
     // Node may have given it late, so it goes back all the same.
     assert_eq!(released(&refusing).unwrap().get("preparedAgentId"), None);
     let expired = node_on(PLATFORM, || Some(json!(false)));
     assert_eq!(
-        f.prepare(&expired).await,
-        Err(hand_back_because(HandBack::Lease))
+        error_of(f.prepare(&expired).await),
+        failed(
+            "install_failed",
+            "Another action is still using this. Try again when it is done."
+        )
     );
     let escaping = f
         .catalog
