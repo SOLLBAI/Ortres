@@ -105,6 +105,57 @@ async fn stops_each_working_child_once_and_what_it_delegated() {
 }
 
 #[tokio::test]
+async fn stop_with_hundreds_of_finished_tasks_reads_only_active_children() {
+    let mut tasks = vec![child_task("active", "running")];
+    let mut threads = vec![thread("active", json!([]), json!([]))];
+    for index in 0..200 {
+        let child = format!("finished-{index}");
+        tasks.push(child_task(&child, "completed"));
+        threads.push(thread(
+            &child,
+            json!([{ "id": format!("run-{index}"), "ordinal": 1, "status": "completed" }]),
+            json!([]),
+        ));
+    }
+    threads[0] = thread(PARENT, json!([]), json!(tasks));
+    let world = world(threads, FakeOrchestrator::default());
+    world.threads.stop_delegated_tasks(stop()).await.unwrap();
+    assert_eq!(stopped_threads(&world), ["active"]);
+    let read = world
+        .threads
+        .services
+        .orchestrator
+        .records_read
+        .lock()
+        .unwrap();
+    assert_eq!(read.as_slice(), [PARENT, "active"]);
+}
+
+#[tokio::test]
+async fn stop_still_stops_follow_up_work_on_a_finished_tasks_thread() {
+    let world = world(
+        [
+            thread(
+                PARENT,
+                json!([]),
+                json!([child_task("follow-up", "completed")]),
+            ),
+            thread(
+                "follow-up",
+                json!([
+                    { "id": "run-1", "ordinal": 1, "status": "completed" },
+                    { "id": "run-2", "ordinal": 2, "status": "queued" },
+                ]),
+                json!([]),
+            ),
+        ],
+        FakeOrchestrator::default(),
+    );
+    world.threads.stop_delegated_tasks(stop()).await.unwrap();
+    assert_eq!(stopped_threads(&world), ["follow-up"]);
+}
+
+#[tokio::test]
 async fn a_task_that_cannot_be_stopped_does_not_keep_the_others_running() {
     let refuse = |command: &Value| OrchestratorError::Dispatch {
         command_id: text(command, "commandId").unwrap().to_owned(),

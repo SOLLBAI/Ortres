@@ -31,6 +31,30 @@ fn is_app_owned(task: &Value) -> bool {
     text(task, "origin") == Some("app_owned")
 }
 
+/// Whether a thread's own records hold running or queued work, or work waiting on a tool.
+pub(super) fn records_have_active_work(child: &ThreadRecords) -> bool {
+    if !child.thread["deletedAt"].is_null() {
+        return false;
+    }
+    let active_run = child.runs.iter().any(|run| {
+        matches!(
+            text(run, "status"),
+            Some("preparing" | "starting" | "running" | "queued")
+        ) || !run["delegatedCompletion"]["delivery"].is_null()
+    });
+    let active_subagent = child.subagents.iter().any(is_work_active);
+    let active_item = child.turn_items.iter().any(|item| {
+        matches!(
+            text(item, "type"),
+            Some("command_execution" | "dynamic_tool" | "subagent" | "link_request")
+        ) && matches!(
+            text(item, "status"),
+            Some("pending" | "running" | "waiting")
+        )
+    });
+    active_run || active_subagent || active_item
+}
+
 /// `childNeedsStop`. Mirrors what the orchestrator's `thread.stop` would change; a clause missing
 /// here leaves that work running.
 fn child_needs_stop(child: &ThreadRecords) -> bool {
@@ -102,11 +126,28 @@ impl<O: ThreadManagementOrchestrator> ThreadManagement<O> {
                 )
                 .await?
                 .subagents;
-            let active_children: HashSet<&str> = subagents
+            let candidate_ids: Vec<String> = subagents
+                .iter()
+                .filter(|task| is_app_owned(task))
+                .filter_map(|task| text(task, "childThreadId"))
+                .map(str::to_owned)
+                .collect::<HashSet<_>>()
+                .into_iter()
+                .collect();
+            let mut active_children: HashSet<String> = subagents
                 .iter()
                 .filter(|task| is_app_owned(task) && is_work_active(task))
                 .filter_map(|task| text(task, "childThreadId"))
+                .map(str::to_owned)
                 .collect();
+            if !candidate_ids.is_empty() {
+                active_children.extend(
+                    self.services
+                        .orchestrator
+                        .list_children_with_active_work(&candidate_ids)
+                        .await?,
+                );
+            }
             let mut first_failure = None;
             let mut stopped_children = HashSet::new();
             for task in subagents.iter().filter(|task| is_app_owned(task)) {
@@ -117,10 +158,8 @@ impl<O: ThreadManagementOrchestrator> ThreadManagement<O> {
                     None => self.stop_remote_task(&input, task).await,
                     // Follow-up tasks reuse a child thread; walk its subtree only once.
                     Some(child) if !stopped_children.insert(child) => continue,
-                    Some(child) => {
-                        let is_active = active_children.contains(child);
-                        self.stop_child_thread(&input, child, is_active).await
-                    }
+                    Some(child) if !active_children.contains(child) => continue,
+                    Some(child) => self.stop_child_thread(&input, child, true).await,
                 };
                 let Err(error) = stopped else { continue };
                 if error.is_defect() {

@@ -348,6 +348,26 @@ impl OrchestratorV2 {
         records.map_err(projection_error(thread_id))
     }
 
+    /// Which of these threads, or their descendants, have running or queued work, in one query.
+    pub async fn list_children_with_active_work(
+        &self,
+        thread_ids: &[String],
+    ) -> Result<Vec<String>, OrchestratorError> {
+        if thread_ids.is_empty() {
+            return Ok(Vec::new());
+        }
+        let store = &self.orchestrator.projection_store;
+        store
+            .list_children_with_active_work(thread_ids)
+            .await
+            .map_err(projection_error(
+                thread_ids
+                    .first()
+                    .map(String::as_str)
+                    .unwrap_or("thread:shell"),
+            ))
+    }
+
     /// `listAppOwnedChildThreadIds`.
     pub async fn list_app_owned_child_thread_ids(
         &self,
