@@ -21,14 +21,27 @@ type Draft = { readonly picked: ReadonlyArray<string>; readonly text: string };
 
 /** One question's answer as the provider takes it: typed text wins over picked options. */
 export function questionAnswer(
-  question: Pick<Question, "multiSelect">,
+  question: Pick<Question, "multiSelect" | "minSelections" | "maxSelections">,
   draft: Draft | undefined,
 ): string | ReadonlyArray<string> | null {
   const text = draft?.text.trim() ?? "";
-  if (text.length > 0) return text;
+  if (text.length > 0) {
+    return question.multiSelect === true &&
+      ((question.minSelections ?? 0) > 1 ||
+        (question.maxSelections !== undefined && question.maxSelections < 1))
+      ? null
+      : text;
+  }
   const picked = draft?.picked ?? [];
   if (picked.length === 0) return null;
-  return question.multiSelect === true ? picked : picked[0]!;
+  if (question.multiSelect !== true) return picked[0]!;
+  if (
+    picked.length < (question.minSelections ?? 0) ||
+    (question.maxSelections !== undefined && picked.length > question.maxSelections)
+  ) {
+    return null;
+  }
+  return picked;
 }
 
 function QuestionCard({
@@ -81,7 +94,10 @@ function QuestionCard({
                             picked: selected
                               ? current.picked.filter((item) => item !== value)
                               : question.multiSelect === true
-                                ? [...current.picked, value]
+                                ? question.maxSelections !== undefined &&
+                                  current.picked.length >= question.maxSelections
+                                  ? current.picked
+                                  : [...current.picked, value]
                                 : [value],
                           }))
                         }

@@ -6,6 +6,24 @@ export interface PendingUserInputQuestion {
   readonly allowCustomAnswer?: boolean | undefined;
   readonly initialAnswer?: string | undefined;
   readonly required?: boolean | undefined;
+  readonly minSelections?: number | undefined;
+  readonly maxSelections?: number | undefined;
+}
+
+function selectionLimits(question: PendingUserInputQuestion): {
+  min: number;
+  max: number | undefined;
+} {
+  if (question.multiSelect !== true) return { min: 0, max: undefined };
+  return {
+    min: question.minSelections ?? 0,
+    max: question.maxSelections,
+  };
+}
+
+function selectionCountAllowed(question: PendingUserInputQuestion, count: number): boolean {
+  const { min, max } = selectionLimits(question);
+  return count >= min && (max === undefined || count <= max);
 }
 
 export interface PendingUserInputDraftAnswer {
@@ -70,7 +88,7 @@ export function resolvePendingUserInputAnswer(
         ? (draft?.customAnswer ?? null)
         : normalizeDraftAnswer(draft?.customAnswer);
   if (customAnswer !== null && customAnswer.length > 0) {
-    return customAnswer;
+    return selectionCountAllowed(question, 1) ? customAnswer : null;
   }
   if (question.required === false && question.options.length === 0) {
     return "";
@@ -82,9 +100,15 @@ export function resolvePendingUserInputAnswer(
     (question.allowCustomAnswer !== false && (draft?.attachmentCount ?? 0) > 0 ? "" : null);
   if (question.multiSelect) {
     // Checking nothing answers "none of these" unless the provider requires a choice.
-    return selectedOptionValues.length > 0
-      ? selectedOptionValues
-      : (fallback ?? (question.required ? null : []));
+    if (selectedOptionValues.length > 0) {
+      return selectionCountAllowed(question, selectedOptionValues.length)
+        ? selectedOptionValues
+        : null;
+    }
+    if (selectionCountAllowed(question, 0)) {
+      return fallback ?? (question.required ? null : []);
+    }
+    return null;
   }
   return selectedOptionValues[0] ?? fallback;
 }
@@ -142,9 +166,14 @@ export function togglePendingUserInputOptionSelection(
       question,
       draft?.selectedOptionValues,
     );
+    const atMax =
+      selectionLimits(question).max !== undefined &&
+      selectedOptionValues.length >= (selectionLimits(question).max ?? 0);
     const nextSelectedOptionValues = selectedOptionValues.includes(resolvedOptionValue)
       ? selectedOptionValues.filter((value) => value !== resolvedOptionValue)
-      : [...selectedOptionValues, resolvedOptionValue];
+      : atMax
+        ? selectedOptionValues
+        : [...selectedOptionValues, resolvedOptionValue];
 
     return {
       customAnswer: "",

@@ -295,7 +295,13 @@ impl State {
                 )),
             );
             out.insert("options".to_owned(), Value::Array(options));
-            for field in ["multiSelect", "allowCustomAnswer", "required"] {
+            for field in [
+                "multiSelect",
+                "allowCustomAnswer",
+                "required",
+                "minSelections",
+                "maxSelections",
+            ] {
                 if let Some(value) = question.get(field).filter(|value| !value.is_null()) {
                     out.insert(field.to_owned(), value.clone());
                 }

@@ -37,6 +37,8 @@ fn question(id: &str, labels: &[&str]) -> ThreadQuestion {
             allow_custom_answer: None,
             initial_answer: None,
             required: None,
+            min_selections: None,
+            max_selections: None,
         },
     }
 }
