@@ -292,27 +292,31 @@ impl InferenceDiscovery {
 
     /// Reading stops at the cap, so an unrelated service answering with a large body cannot fill
     /// memory.
-    async fn get(&self, url: String) -> Option<Listed> {
+    async fn get(&self, url: String) -> Result<Listed, String> {
         let read = async {
             let request = http_request(url, "", None);
-            let mut response = (self.services.client)(request).await.ok()?;
+            let mut response = (self.services.client)(request)
+                .await
+                .map_err(|_| "connection refused".to_owned())?;
             let mut body = Vec::new();
             while let Some(chunk) = response.body.next().await {
-                let chunk = chunk.ok()?;
+                let chunk = chunk.map_err(|_| "response interrupted".to_owned())?;
                 if body.len() + chunk.len() > MAX_BODY_BYTES {
-                    return Some(Listed {
+                    return Ok(Listed {
                         status: response.status,
                         body: None,
                     });
                 }
                 body.extend_from_slice(&chunk);
             }
-            Some(Listed {
+            Ok(Listed {
                 status: response.status,
                 body: Some(decode_text(&body)),
             })
         };
-        timeout_option(&self.services.sleep, PROBE_TIMEOUT_MS, read).await?
+        timeout_option(&self.services.sleep, PROBE_TIMEOUT_MS, read)
+            .await
+            .unwrap_or_else(|| Err("timed out".to_owned()))
     }
 
     /// An empty POST costs no generation: a served route rejects it as invalid.
@@ -323,8 +327,8 @@ impl InferenceDiscovery {
         matches!(answer.await, Some(Ok(response)) if rejects_only_the_body(response.status))
     }
 
-    /// The `InferenceDiscoveredServer` at `candidate`.
-    async fn probe(&self, candidate: &Candidate) -> Option<Value> {
+    /// The `InferenceDiscoveredServer` at `candidate`, or why it did not answer as one.
+    async fn probe(&self, candidate: &Candidate) -> Result<Option<Value>, String> {
         let base = &candidate.base;
         let listed = self.get(format!("{base}/models")).await?;
         let mut server = json!({ "baseUrl": base });
@@ -336,14 +340,21 @@ impl InferenceDiscovery {
             // found only by listing listeners is some other service, such as macOS AirPlay on
             // 5000 and 7000.
             if candidate.from_listener && listed.body.is_none_or(|body| body.is_empty()) {
-                return None;
+                return Ok(None);
             }
             server["status"] = json!("needs-key");
             server["models"] = json!([]);
-            return Some(server);
+            return Ok(Some(server));
         }
-        let body = listed.body.filter(|_| is_ok(listed.status))?;
-        let list = read_model_list(&body).filter(|list| !list.models.is_empty())?;
+        let body = listed
+            .body
+            .ok_or_else(|| "response was too large".to_owned())?;
+        if !is_ok(listed.status) {
+            return Err(format!("HTTP {}", listed.status));
+        }
+        let list = read_model_list(&body)
+            .filter(|list| !list.models.is_empty())
+            .ok_or_else(|| "not a model server".to_owned())?;
         let checks = PROTOCOL_PATHS
             .into_iter()
             .filter(|(protocol, _)| AGENT_PROTOCOLS.contains(protocol))
@@ -360,7 +371,7 @@ impl InferenceDiscovery {
         if !protocols.is_empty() {
             server["apiProtocols"] = json!(protocols);
         }
-        Some(server)
+        Ok(Some(server))
     }
 
     /// `discover`: an `InferenceDiscoveryResult`.
@@ -384,6 +395,24 @@ impl InferenceDiscovery {
         } else {
             ListeningPorts::default()
         };
+        // Addresses the user configured or typed are worth an error when they do not answer;
+        // speculative ports from the listener scan are only ignored.
+        let requested: HashSet<String> =
+            input
+                .base_url
+                .as_deref()
+                .and_then(|base_url| match parse_base_url(base_url) {
+                    Some(Endpoint::Usable { base, .. }) => endpoint_key(&base, hostname),
+                    _ => None,
+                })
+                .into_iter()
+                .chain(registered.iter().filter_map(|(_, base_url)| {
+                    match parse_base_url(base_url) {
+                        Some(Endpoint::Usable { base, .. }) => endpoint_key(&base, hostname),
+                        _ => None,
+                    }
+                }))
+                .collect();
         let candidates = discovery_candidates(&DiscoveryCandidatesInput {
             host,
             base_url: input.base_url.as_deref(),
@@ -392,13 +421,28 @@ impl InferenceDiscovery {
             hostname,
         });
         let found: Mutex<Vec<Value>> = Mutex::default();
+        let failures: Mutex<Vec<Value>> = Mutex::default();
         let probes: Vec<BoxFuture<'_, ()>> = candidates
             .iter()
             .map(|candidate| {
                 async {
-                    if let Some(server) = self.probe(candidate).await {
-                        let mut found = found.lock().unwrap_or_else(PoisonError::into_inner);
-                        found.push(server);
+                    match self.probe(candidate).await {
+                        Ok(Some(server)) => {
+                            let mut found = found.lock().unwrap_or_else(PoisonError::into_inner);
+                            found.push(server);
+                        }
+                        Ok(None) => {}
+                        Err(reason) => {
+                            let key = endpoint_key(&candidate.base, hostname).unwrap_or_default();
+                            if !candidate.from_listener && requested.contains(&key) {
+                                let mut failures =
+                                    failures.lock().unwrap_or_else(PoisonError::into_inner);
+                                failures.push(json!({
+                                    "baseUrl": candidate.base,
+                                    "reason": reason,
+                                }));
+                            }
+                        }
                     }
                 }
                 .boxed()
@@ -416,7 +460,23 @@ impl InferenceDiscovery {
                 .cmp(&rank(right))
                 .then_with(|| locale_compare(&base_url(left), &base_url(right)))
         });
-        json!({ "servers": servers, "searchedListeningPorts": listeners.searched })
+        let mut failures = failures
+            .into_inner()
+            .unwrap_or_else(PoisonError::into_inner);
+        failures.sort_by(|left, right| {
+            locale_compare(
+                left["baseUrl"].as_str().unwrap_or_default(),
+                right["baseUrl"].as_str().unwrap_or_default(),
+            )
+        });
+        let mut result = json!({
+            "servers": servers,
+            "searchedListeningPorts": listeners.searched,
+        });
+        if !failures.is_empty() {
+            result["failures"] = json!(failures);
+        }
+        result
     }
 }
 
