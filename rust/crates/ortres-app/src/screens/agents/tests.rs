@@ -37,6 +37,44 @@ fn a_team_opens_with_the_keyboard_and_closes_its_panel_with_escape(cx: &mut Test
     page.read_with(cx, |page, _| assert!(page.overview.is_none()));
 }
 
+#[gpui_kit::test]
+fn team_bubble_keeps_its_size_after_returning_from_other_tabs(cx: &mut TestAppContext) {
+    let (page, cx) = open(cx, team());
+    let workspace = page.read_with(cx, |page, _| page.workspace.clone());
+    workspace.update(cx, |workspace, cx| {
+        workspace.edit(
+            |doc| {
+                doc["messages"]["team-shop"] = serde_json::json!([{
+                    "id": "stable", "role": "agent", "senderId": "mia",
+                    "text": "Status: **ready for review.**",
+                    "at": "2027-01-01T10:00:00.000Z", "visibility": "group"
+                }]);
+            },
+            cx,
+        );
+    });
+    for _ in 0..3 {
+        cx.update(|window, cx| window.render_frame(cx));
+        cx.run_until_parked();
+    }
+    let size = cx.update(|window, _| window.find("team-bubble-stable").bounds().size);
+    for tab in [Tab::Tasks, Tab::Workflow] {
+        page.update(cx, |page, cx| {
+            page.tab = tab;
+            cx.notify();
+        });
+        cx.update(|window, cx| window.render_frame(cx));
+        page.update(cx, |page, cx| {
+            page.tab = Tab::Chat;
+            cx.notify();
+        });
+        cx.update(|window, cx| {
+            window.render_frame(cx);
+            assert_eq!(window.find("team-bubble-stable").bounds().size, size);
+        });
+    }
+}
+
 /// Stands for the shell, which chooses what its route asks for while it draws.
 struct Routed {
     page: Entity<AgentsPage>,
