@@ -140,6 +140,32 @@ const BUILD_POLICY_TYPE: &str = "0609b952-1397-4640-95ec-e00a01b2c241";
 const STATUS_POLICY_TYPE: &str = "cbdc66da-9728-4af8-aada-9a5a32e4a226";
 // Other policy types wait on people or restrict pushes, so they would read as checks that never end.
 const CHECK_POLICY_TYPES: [&str; 2] = [BUILD_POLICY_TYPE, STATUS_POLICY_TYPE];
+// Blocking policies that wait on people are reported in the merge state, not as checks.
+const PEOPLE_POLICY_TYPES: [&str; 4] = [
+    "fa4e907d-c16b-4a4c-9dfa-4906e5d171dd",
+    "fd2167ab-b0be-447a-8ec8-39368250530e",
+    "c6a1889d-b943-4856-b76f-9e46bb6b0df2",
+    "40e92b44-2fe1-4dd6-b3d8-74a9c21d0c6e",
+];
+pub const WAITING_FOR_APPROVAL: &str = "waiting-for-approval";
+
+fn waits_for_approval(raw: &RawPolicyEvaluation) -> bool {
+    let configuration = &raw.configuration;
+    if configuration.is_enabled == Some(Some(false))
+        || configuration.is_deleted == Some(Some(true))
+        || configuration.is_blocking != Some(Some(true))
+    {
+        return false;
+    }
+    let type_id = configuration.policy_type.id.to_lowercase();
+    if !PEOPLE_POLICY_TYPES.contains(&type_id.as_str()) {
+        return false;
+    }
+    !matches!(
+        js_trim(&raw.status).to_lowercase().as_str(),
+        "approved" | "notapplicable"
+    )
+}
 
 /// Azure reports `queued` for a build that will never start on its own, so name those apart.
 fn to_policy_check_progress(raw: &RawPolicyEvaluation) -> (&'static str, Option<&'static str>) {
@@ -241,8 +267,18 @@ fn to_policy_check(raw: &RawPolicyEvaluation, is_draft: bool) -> Option<PullRequ
 #[derive(Debug, Clone, PartialEq)]
 pub struct AzureDevOpsPolicyCheckPage {
     pub checks: Vec<PullRequestCheck>,
+    /// A blocking people policy is unmet.
+    pub waiting_for_approval: bool,
+    pub merge_state: Option<&'static str>,
     /// Evaluations of every policy type, so filtered rows cannot hide a next page.
     pub raw_count: usize,
+}
+
+/// What the policy pages say about a pull request's checks and approval gate.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct AzureDevOpsPolicyChecks {
+    pub checks: Vec<PullRequestCheck>,
+    pub waiting_for_approval: bool,
 }
 
 /// Unlike the tolerant decoders above, one bad row fails the page: a lost required check reads as
@@ -252,11 +288,14 @@ pub fn decode_policy_checks_json(
     is_draft: bool,
 ) -> Result<AzureDevOpsPolicyCheckPage, String> {
     let decoded: Vec<RawPolicyEvaluation> = decode_json(raw)?;
+    let waiting_for_approval = decoded.iter().any(waits_for_approval);
     Ok(AzureDevOpsPolicyCheckPage {
         checks: decoded
             .iter()
             .filter_map(|evaluation| to_policy_check(evaluation, is_draft))
             .collect(),
+        waiting_for_approval,
+        merge_state: waiting_for_approval.then_some(WAITING_FOR_APPROVAL),
         raw_count: decoded.len(),
     })
 }
@@ -1042,6 +1081,46 @@ mod tests {
                 "pending"
             );
         }
+    }
+
+    #[test]
+    fn reports_a_blocking_reviewer_policy_as_waiting_for_approval() {
+        let reviewer_policy = |status: &str, blocking: bool| {
+            evaluation(
+                status,
+                Value::Null,
+                json!({}),
+                json!({
+                    "isBlocking": blocking,
+                    "type": {
+                        "id": "fd2167ab-b0be-447a-8ec8-39368250530e",
+                        "displayName": "Required reviewers",
+                    },
+                }),
+            )
+        };
+        let blocked =
+            decode_policy_checks_json(&json!([reviewer_policy("queued", true)]).to_string(), false)
+                .unwrap();
+        assert!(blocked.checks.is_empty());
+        assert!(blocked.waiting_for_approval);
+        assert_eq!(blocked.merge_state, Some(WAITING_FOR_APPROVAL));
+
+        for status in ["approved", "notApplicable"] {
+            let met = decode_policy_checks_json(
+                &json!([reviewer_policy(status, true)]).to_string(),
+                false,
+            )
+            .unwrap();
+            assert!(!met.waiting_for_approval);
+            assert_eq!(met.merge_state, None);
+        }
+        let optional = decode_policy_checks_json(
+            &json!([reviewer_policy("queued", false)]).to_string(),
+            false,
+        )
+        .unwrap();
+        assert!(!optional.waiting_for_approval);
     }
 
     #[test]

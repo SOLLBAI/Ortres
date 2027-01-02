@@ -16,7 +16,7 @@ use regex::Regex;
 
 use super::server_azure_dev_ops_cli::AzureDevOpsCliError;
 use super::server_azure_dev_ops_pull_request_json::decode_pull_request_list_json::{
-    AzureDevOpsChangeEntry, AzureDevOpsItemContent, AzureDevOpsIteration,
+    AzureDevOpsChangeEntry, AzureDevOpsItemContent, AzureDevOpsIteration, AzureDevOpsPolicyChecks,
 };
 use super::server_azure_dev_ops_pull_request_json::{
     AzureDevOpsPullRequest, AzureDevOpsRepositoryLocation, PullRequestLabel,
@@ -24,9 +24,7 @@ use super::server_azure_dev_ops_pull_request_json::{
 use crate::server_pull_request_provider::provider_diff_file_contents::{
     PullRequestAction, PullRequestInvolvement, PullRequestMergeMethod,
 };
-use crate::server_pull_request_provider::{
-    ProviderListCursor, PullRequestCheck, PullRequestComment,
-};
+use crate::server_pull_request_provider::{ProviderListCursor, PullRequestComment};
 
 /// `AzureDevOpsPullRequestCliError`. The TS `command` field is always `az`.
 #[derive(Debug, Clone, PartialEq)]
@@ -238,7 +236,7 @@ pub trait AzureDevOpsPullRequestCli: Send + Sync {
         cwd: String,
         number: i64,
         is_draft: bool,
-    ) -> CliFuture<'_, Vec<PullRequestCheck>>;
+    ) -> CliFuture<'_, AzureDevOpsPolicyChecks>;
 
     fn list_threads(
         &self,

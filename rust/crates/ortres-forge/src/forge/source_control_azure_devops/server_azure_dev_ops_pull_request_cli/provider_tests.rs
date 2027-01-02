@@ -81,7 +81,7 @@ struct Mock {
     gate: Option<Semaphore>,
     iterations: Option<CliOutcome<Vec<AzureDevOpsIteration>>>,
     changes: Option<CliOutcome<Vec<AzureDevOpsChangeEntry>>>,
-    checks: Option<CliOutcome<Vec<PullRequestCheck>>>,
+    checks: Option<CliOutcome<AzureDevOpsPolicyChecks>>,
     item: Option<Item>,
     /// A batch that returns nothing, so every file takes the per-file read.
     blobs: Option<Blobs>,
@@ -129,7 +129,7 @@ impl AzureDevOpsPullRequestCli for Mock {
         _: String,
         _: i64,
         _: bool,
-    ) -> CliFuture<'_, Vec<PullRequestCheck>> {
+    ) -> CliFuture<'_, AzureDevOpsPolicyChecks> {
         answered(self.checks.clone().expect("listPolicyChecks"))
     }
 
@@ -325,7 +325,7 @@ impl<'a> Slice<'a> {
 
 fn detail_mock() -> Mock {
     Mock {
-        checks: Some(Ok(Vec::new())),
+        checks: Some(Ok(AzureDevOpsPolicyChecks::default())),
         ..Mock::default()
     }
 }
@@ -362,7 +362,7 @@ async fn leaves_the_head_unavailable_when_the_iteration_read_is_missing_or_faile
 async fn reads_the_pull_request_once_for_overlapping_detail_and_conversation_then_its_diff() {
     let (api, mock) = provider(Mock {
         gate: Some(Semaphore::new(0)),
-        checks: Some(Ok(Vec::new())),
+        checks: Some(Ok(AzureDevOpsPolicyChecks::default())),
         item: Some(Box::new(|_| (0, Ok(item(side("new", 2, 4)))))),
         ..mock(listed(&["a.ts"]))
     });
@@ -392,7 +392,10 @@ fn check(status: &str) -> PullRequestCheck {
 
 fn policies(checks: CliOutcome<Vec<PullRequestCheck>>) -> AzureDevOpsPullRequestProvider {
     let (api, _) = provider(Mock {
-        checks: Some(checks),
+        checks: Some(checks.map(|checks| AzureDevOpsPolicyChecks {
+            checks,
+            waiting_for_approval: false,
+        })),
         ..mock(Vec::new())
     });
     api
@@ -429,6 +432,31 @@ async fn leaves_the_last_known_state_alone_when_the_policies_cannot_be_read() {
         .await
         .unwrap();
     assert_eq!(checks_state, None);
+}
+
+#[tokio::test]
+async fn reports_unmet_reviewer_policies_as_waiting_for_approval() {
+    let (api, _) = provider(Mock {
+        checks: Some(Ok(AzureDevOpsPolicyChecks {
+            checks: vec![check("success")],
+            waiting_for_approval: true,
+        })),
+        ..mock(Vec::new())
+    });
+    let detail = api.get_change_request(&repository(), 7).await.unwrap();
+    assert_eq!(detail.mergeability, "waiting-for-approval");
+    assert_eq!(detail.checks[0].status, "success");
+    assert_eq!(detail.checks[0].required, Some(true));
+
+    let (summary, checks_state) = api
+        .get_change_request_summary(&repository(), 7)
+        .await
+        .unwrap();
+    assert_eq!(
+        summary.mergeability.as_deref(),
+        Some("waiting-for-approval")
+    );
+    assert_eq!(checks_state, Some(Some("passing".to_owned())));
 }
 
 #[tokio::test]

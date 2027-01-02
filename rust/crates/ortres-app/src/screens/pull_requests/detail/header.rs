@@ -61,6 +61,25 @@ impl PullRequestScreen {
             .child(self.title_row(detail, window, cx))
             .child(self.author_row(detail, cx))
             .child(self.branch_row(detail, cx))
+            .when(
+                detail.is_open() && detail.mergeability == "waiting-for-approval",
+                |header| {
+                    header.child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap_1()
+                            .text_xs()
+                            .text_color(self.theme.colors.warning_foreground)
+                            .child(icon(
+                                AssetIcon::TriangleAlert,
+                                14.,
+                                self.theme.colors.warning_foreground,
+                            ))
+                            .child(copy::WAITING_FOR_APPROVAL),
+                    )
+                },
+            )
     }
 
     /// Check out, and Resolve conflicts where there are some.

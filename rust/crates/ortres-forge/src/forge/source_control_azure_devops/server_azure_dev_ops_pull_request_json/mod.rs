@@ -415,7 +415,7 @@ pub fn to_state(raw: &RawPullRequest) -> PullRequestState {
 pub fn to_mergeability(value: Option<&str>) -> PullRequestMergeability {
     match value.unwrap_or("").trim().to_lowercase().as_str() {
         "succeeded" => "mergeable".to_string(),
-        "conflicts" | "failure" | "rejectedbypolicy" => "conflicting".to_string(),
+        "conflicts" | "failure" => "conflicting".to_string(),
         _ => "unknown".to_string(),
     }
 }

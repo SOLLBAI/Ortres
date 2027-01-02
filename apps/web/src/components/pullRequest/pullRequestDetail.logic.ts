@@ -113,6 +113,7 @@ export function resolvePullRequestPrimaryControl(input: {
   if (input.mergeability === "conflicting") return "resolve";
   if (input.isDraft) return input.canMarkReady ? "ready" : null;
   if (input.autoMergeEnabled) return "auto-merge-armed";
+  if (input.mergeability === "waiting-for-approval") return null;
   if (!input.hasMergeMethod) return null;
   if (
     input.autoMergeEnabled === false &&

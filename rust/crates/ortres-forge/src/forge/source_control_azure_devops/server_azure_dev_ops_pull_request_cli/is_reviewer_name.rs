@@ -21,10 +21,10 @@ use crate::forge::source_control_azure_devops::server_azure_dev_ops_cli::normali
     AzureDevOpsCli, ExecuteInput, text_option,
 };
 use crate::forge::source_control_azure_devops::server_azure_dev_ops_pull_request_json::decode_pull_request_list_json::{
-    AzureDevOpsItemContent, AzureDevOpsIteration, decode_item_content_json,
-    decode_iteration_changes_json, decode_iterations_json, decode_labels_json,
-    decode_policy_checks_json, decode_pull_request_json, decode_pull_request_list_json,
-    decode_threads_json, decode_viewer_json,
+    AzureDevOpsItemContent, AzureDevOpsIteration, AzureDevOpsPolicyChecks,
+    decode_item_content_json, decode_iteration_changes_json, decode_iterations_json,
+    decode_labels_json, decode_policy_checks_json, decode_pull_request_json,
+    decode_pull_request_list_json, decode_threads_json, decode_viewer_json,
 };
 use crate::forge::source_control_azure_devops::server_azure_dev_ops_pull_request_json::{
     AzureDevOpsPullRequest, AzureDevOpsRepositoryLocation, PullRequestLabel,
@@ -253,9 +253,10 @@ impl AzureDevOpsPullRequestCliLive {
         cwd: &str,
         number: i64,
         is_draft: bool,
-    ) -> Result<Vec<PullRequestCheck>, AzureDevOpsPullRequestCliError> {
+    ) -> Result<AzureDevOpsPolicyChecks, AzureDevOpsPullRequestCliError> {
         let unreadable = |cause: &str| unreadable(cwd, "listPolicyChecks", cause);
         let mut checks = Vec::new();
+        let mut waiting_for_approval = false;
         for skip in (0..MAX_POLICY_EVALUATIONS).step_by(POLICY_EVALUATIONS_PER_PAGE) {
             let mut args = strings(&["repos", "pr", "policy", "list"]);
             args.extend(strings(&DETECT_ARGS));
@@ -272,11 +273,15 @@ impl AzureDevOpsPullRequestCliLive {
             }
             let page = decode_policy_checks_json(js_trim(&result.stdout), is_draft)
                 .map_err(|cause| unreadable(&cause))?;
+            waiting_for_approval |= page.waiting_for_approval;
             checks.extend(page.checks);
             if page.raw_count < POLICY_EVALUATIONS_PER_PAGE {
                 // `sortChecks`, whose port takes its own copy of this type.
                 checks.sort_by_key(|check| !matches!(&*check.status, "failure" | "cancelled"));
-                return Ok(checks);
+                return Ok(AzureDevOpsPolicyChecks {
+                    checks,
+                    waiting_for_approval,
+                });
             }
         }
         Err(unreadable("Policy evaluations exceeded the read limit"))
@@ -436,7 +441,7 @@ impl AzureDevOpsPullRequestCli for AzureDevOpsPullRequestCliLive {
         cwd: String,
         number: i64,
         is_draft: bool,
-    ) -> CliFuture<'_, Vec<PullRequestCheck>> {
+    ) -> CliFuture<'_, AzureDevOpsPolicyChecks> {
         Box::pin(async move { self.policy_checks(&cwd, number, is_draft).await })
     }
 

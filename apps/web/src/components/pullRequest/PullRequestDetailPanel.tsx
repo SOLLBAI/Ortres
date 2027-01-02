@@ -705,8 +705,11 @@ export function PullRequestDetailPanel({
   });
   const stackOwnsMerge = supportsStackActions && nativeStack !== null;
   const stackAutoMerge = supportsStackActions && detail?.capabilities.stackAutoMerge === true;
+  const waitingForApproval = detail?.mergeability === "waiting-for-approval";
   const mergeBlockedReason = canMergeSinglePullRequest
-    ? null
+    ? waitingForApproval
+      ? gt("Waiting for approval")
+      : null
     : nativeStackQuery.error
       ? gt("Couldn't check stack membership")
       : gt("Checking stack membership…");
@@ -1459,6 +1462,7 @@ export function PullRequestDetailPanel({
   const showsAutoMerge =
     canMergeSinglePullRequest &&
     detail?.state === "open" &&
+    !waitingForApproval &&
     ((autoMergeArmed && can("disable-auto-merge")) ||
       (!autoMergeArmed &&
         primaryAction !== "enable-auto-merge" &&
@@ -1469,6 +1473,7 @@ export function PullRequestDetailPanel({
   const showsMergeNow =
     canMergeSinglePullRequest &&
     detail?.state === "open" &&
+    !waitingForApproval &&
     (primaryAction === "enable-auto-merge" || primaryAction === "auto-merge-armed") &&
     can("merge") &&
     !detail.isDraft &&
@@ -1476,6 +1481,7 @@ export function PullRequestDetailPanel({
     allowedMergeMethods.length > 0;
   const showsMergeMethods =
     detail?.state === "open" &&
+    !waitingForApproval &&
     can("merge") &&
     !detail.isDraft &&
     !conflicting &&

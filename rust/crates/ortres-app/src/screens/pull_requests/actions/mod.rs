@@ -98,7 +98,11 @@ pub(super) fn offers(detail: &Detail, primary: Option<Primary>, single: bool) ->
     let open = detail.is_open();
     let armed = open && detail.auto_merge_enabled == Some(true);
     let methods = detail.merge_methods().len();
-    let mergeable = open && !detail.is_draft && !detail.conflicting() && methods > 0;
+    let mergeable = open
+        && !detail.is_draft
+        && !detail.conflicting()
+        && detail.mergeability != "waiting-for-approval"
+        && methods > 0;
     let auto_primary = matches!(
         primary,
         Some(Primary::EnableAutoMerge | Primary::AutoMergeArmed)
