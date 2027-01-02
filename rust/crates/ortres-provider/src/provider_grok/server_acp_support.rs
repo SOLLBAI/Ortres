@@ -161,8 +161,8 @@ pub fn make_grok_acp_runtime(
         initialize_meta: Some(GROK_ACP_INITIALIZE_META.clone()),
         // Grok's session/load can stay unanswered after replay finishes.
         session_load_replay_idle_readiness: Some(true),
-        // macOS lacks a stable libproc identity provider for Grok's nested detached tool groups.
-        own_descendant_process_groups: Some(launch.platform == "linux"),
+        // Grok detaches nested tool groups; both Linux and macOS can collect and stop them.
+        own_descendant_process_groups: Some(matches!(launch.platform, "linux" | "darwin")),
         own_detached_process_group: Some(true),
         process_group_platform: Some(launch.platform.to_owned()),
         ..options
@@ -332,7 +332,7 @@ mod tests {
     #[tokio::test]
     async fn launches_grok_with_its_sign_in_and_process_ownership() {
         for (binary_path, command, key, method, platform, descendants) in [
-            ("", "grok", " ", "cached_token", "darwin", false),
+            ("", "grok", " ", "cached_token", "darwin", true),
             (
                 "/opt/grok",
                 "/opt/grok",
