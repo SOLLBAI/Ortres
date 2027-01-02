@@ -26,6 +26,8 @@ pub struct Layout {
     pub details: bool,
     /// The threads whose right panel is open.
     pub open_panels: HashSet<String>,
+    /// Threads whose panel opens as soon as it is there, whatever was saved for it.
+    pub opening_panels: HashSet<String>,
     /// The threads whose terminal drawer is open.
     pub open_drawers: HashSet<String>,
     /// How often the right panel button was pressed, and for which thread.
@@ -38,6 +40,7 @@ impl Default for Layout {
         Self {
             details: true,
             open_panels: HashSet::new(),
+            opening_panels: HashSet::new(),
             open_drawers: HashSet::new(),
             right_presses: 0,
             right_for: String::new(),

@@ -153,7 +153,15 @@ impl PanelView {
                 context.work_id().unwrap_or_default()
             )
         };
-        let tabs = Tabs::read(stored(cx).as_ref(), &thread, |tab| is_known(tab, &others));
+        let mut tabs = Tabs::read(stored(cx).as_ref(), &thread, |tab| is_known(tab, &others));
+        let work = context.read(cx).work_id().unwrap_or_default().to_owned();
+        if cx
+            .try_global::<Layout>()
+            .is_some_and(|layout| layout.opening_panels.contains(&work))
+        {
+            cx.default_global::<Layout>().opening_panels.remove(&work);
+            tabs.open = true;
+        }
         let events = cx.subscribe_in(&context, window, |this, _, event, window, cx| {
             // The terminal's drawer takes the terminals over when a command opens it.
             if let ThreadEvent::Command(command) = event

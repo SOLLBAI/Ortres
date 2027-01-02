@@ -2363,7 +2363,9 @@ pub fn open_shell_window_at(
     if let Some(route::ThreadRouteTarget::Server { thread_id, .. }) =
         Route::parse(&route).thread_target()
     {
-        cx.default_global::<Layout>().open_panels.insert(thread_id);
+        cx.default_global::<Layout>()
+            .opening_panels
+            .insert(thread_id);
     }
     gpui_kit::open_window(options, cx, move |window, cx| {
         crate::theme::apply_to_gpui_kit(&theme, cx);

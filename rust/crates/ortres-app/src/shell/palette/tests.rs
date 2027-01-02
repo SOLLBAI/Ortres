@@ -327,11 +327,7 @@ fn copies_the_highlighted_thread_link_or_the_open_thread(cx: &mut TestAppContext
         Some("https://app.t3.codes/threads/local/t-composer")
     );
 
-    palette.update_in(cx, |palette, window, cx| {
-        palette
-            .input
-            .update(cx, |input, cx| input.set_value("reconnect", window, cx));
-    });
+    cx.simulate_input("reconnect");
     cx.run_until_parked();
     palette.read_with(cx, |palette, _| {
         assert_eq!(
