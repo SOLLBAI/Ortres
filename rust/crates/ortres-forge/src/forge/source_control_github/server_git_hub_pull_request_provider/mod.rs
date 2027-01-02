@@ -317,6 +317,7 @@ fn check(name: &str, status: &str, description: &str, url: Option<String>) -> Pu
         status: status.to_string(),
         description: Some(description.to_string()),
         url,
+        native_id: None,
         required: None,
         placeholder: None,
     }
@@ -705,6 +706,7 @@ impl GitHubPullRequestProvider {
                 status: check.status.clone(),
                 description: check.description.clone(),
                 url: check.url.clone(),
+                native_id: None,
                 required: check.required,
                 placeholder: None,
             })

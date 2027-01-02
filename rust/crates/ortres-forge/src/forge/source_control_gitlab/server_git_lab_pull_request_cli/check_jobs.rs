@@ -48,8 +48,11 @@ impl GitLabPullRequestCli {
                     cwd,
                     host,
                     path: format!("{path}/trace"),
+                    method: None,
+                    stdin: None,
+                    headers: Vec::new(),
                     max_output_bytes: Some(CHECK_LOG_MAX_BYTES),
-                    ..Default::default()
+                    timeout_ms: None,
                 })
                 .await
             {
@@ -80,7 +83,12 @@ impl GitLabPullRequestCli {
                         url: check.url.clone(),
                         log: None,
                         truncated: false,
-                        detail: Some(error.detail().to_owned()),
+                        detail: Some(
+                            error
+                                .user_facing_detail
+                                .clone()
+                                .unwrap_or_else(|| error.detail().to_owned()),
+                        ),
                     });
                 }
                 Err(error) => return Err(error),
@@ -115,14 +123,20 @@ impl GitLabPullRequestCli {
                     host,
                     path: format!("{path}/retry"),
                     method: Some("POST"),
-                    ..Default::default()
+                    stdin: None,
+                    headers: Vec::new(),
+                    max_output_bytes: None,
+                    timeout_ms: None,
                 })
                 .await
             {
                 Ok(_) => None,
-                Err(GitLabPullRequestCliError::Cli(GitLabCliError::Command(error))) => {
-                    Some(error.detail().to_owned())
-                }
+                Err(GitLabPullRequestCliError::Cli(GitLabCliError::Command(error))) => Some(
+                    error
+                        .user_facing_detail
+                        .clone()
+                        .unwrap_or_else(|| error.detail().to_owned()),
+                ),
                 Err(error) => return Err(error),
             };
             outcomes.insert(path, detail);

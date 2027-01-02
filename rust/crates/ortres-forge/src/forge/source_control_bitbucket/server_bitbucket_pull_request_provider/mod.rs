@@ -7,29 +7,36 @@
 #![allow(clippy::result_large_err)]
 
 use std::collections::HashMap;
-use std::sync::Arc;
+use std::sync::{Arc, LazyLock};
 
 use futures::try_join;
+use ortres_provider::provider_failure::encode_uri_component;
 use ortres_shared::js_text::{js_trim, locale_compare};
+use regex::Regex;
+use serde_json::Value;
 
 use crate::forge::source_control_bitbucket::server_bitbucket_api::{
     BitbucketApiError, bitbucket_serves_host,
 };
+use crate::forge::source_control_bitbucket::server_bitbucket_api::origin_of::BitbucketRequestContext;
 use crate::forge::source_control_bitbucket::server_bitbucket_pull_request_api::{
     BitbucketCommentList, BitbucketPullRequestApi, BitbucketPullRequestApiError, CommentInput,
     CommentOnCommentInput, GetFileRevisionsInput, GetPullRequestDiffInput, ListPullRequestsInput,
+    MAX_STEP_LOGS, PipelineInput, PipelineRerunInput, PipelineStepLogInput, PipelineUuidInput,
     PullRequestInput, RepositoryInput, RunActionInput, SetCommentResolutionInput,
-    SetReviewerRequestInput, SubmitReviewInput, UpdateChangeRequestInput,
+    SetReviewerRequestInput, SubmitReviewInput, UpdateChangeRequestInput, repository_segments,
 };
 use crate::forge::source_control_bitbucket::server_bitbucket_pull_request_json::{
     self as bitbucket_json, BitbucketPullRequest,
 };
+use crate::forge::source_control_bitbucket::server_bitbucket_pull_request_json::decode_pipeline_json::BitbucketPipeline;
 use crate::forge::source_control_bitbucket::server_bitbucket_source_control_provider::RequestContext;
 use crate::forge::source_control_bitbucket::shared_definition::KIND;
 use crate::server_pull_request_checks;
 use crate::server_pull_request_provider::provider_diff_file_contents::{
-    ProviderFileRevisions, ProviderRepositoryRef, PullRequestAction, PullRequestCapabilities,
-    PullRequestChecks, PullRequestEditCapabilities, PullRequestListFilters, PullRequestListState,
+    ProviderCheckLog, ProviderCheckReference, ProviderCheckRerun, ProviderFileRevisions,
+    ProviderRepositoryRef, PullRequestAction, PullRequestCapabilities, PullRequestChecks,
+    PullRequestEditCapabilities, PullRequestListFilters, PullRequestListState,
     PullRequestMergeMethod, PullRequestPreview, PullRequestReviewCapabilities,
     PullRequestReviewCommentDraft, PullRequestReviewVerdict, PullRequestReviewerCandidateList,
     PullRequestReviewerCapabilities, UnavailableRequirement,
@@ -39,6 +46,7 @@ use crate::server_pull_request_provider::{
     ProviderChangeRequestPage, ProviderChangeRequestSummary, ProviderDiffSlice, ProviderListCursor,
     PullRequestActor, PullRequestCheck, PullRequestComment, PullRequestMergeCapabilities,
     PullRequestProviderError, PullRequestProviderFailure, PullRequestViewerPermissions,
+    tail_log_lines,
 };
 
 type Outcome<A> = Result<A, PullRequestProviderError>;
@@ -202,6 +210,112 @@ fn recover_read<A>(read: ApiOutcome<A>, fallback: A) -> ApiOutcome<A> {
     }
 }
 
+const PIPELINE_RESULT_ORIGIN: &str = "bitbucket.org";
+/// Bitbucket links a run by its path, or in the fragment of `addon/pipelines/home`.
+static PIPELINE_RESULT_LINK: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(
+        r"^/([^/]+)/([^/]+)/(?:pipelines|addon/pipelines/home#!)/results/([1-9]\d*)(?:[/#]|$)",
+    )
+    .unwrap_or_else(|_| match Regex::new("$^") {
+        Ok(regex) => regex,
+        Err(_) => std::process::abort(),
+    })
+});
+const NOT_A_PIPELINE: &str =
+    "This check does not link to a Bitbucket Pipelines run in this repository.";
+const NO_STEP_LOG: &str = "Bitbucket holds no log for this step.";
+const PIPELINES_READ_DENIED: &str = "Your Bitbucket token can't read Pipelines. Use an API token with the read:pipeline:bitbucket scope, or an access token with Pipelines read access.";
+const PIPELINES_WRITE_DENIED: &str = "Your Bitbucket token can't run Pipelines. Use an API token with the write:pipeline:bitbucket scope, or an access token with Pipelines write access.";
+
+#[derive(Debug, Clone)]
+struct PipelineRun {
+    key: String,
+    build_number: String,
+    /// The commit the check's status is on.
+    commit: String,
+}
+
+#[derive(Debug, Clone)]
+struct CheckLogData {
+    log: Option<String>,
+    truncated: bool,
+    detail: Option<String>,
+}
+
+fn no_log(detail: String) -> CheckLogData {
+    CheckLogData {
+        log: None,
+        truncated: false,
+        detail: Some(detail),
+    }
+}
+
+/// The pipeline a check links to, when the link stays in this repository.
+fn pipeline_run_of(
+    check: &ProviderCheckReference,
+    workspace: &str,
+    slug: &str,
+) -> Option<PipelineRun> {
+    let commit = check.native_id.as_deref()?;
+    let link = reqwest::Url::parse(check.url.as_deref()?).ok()?;
+    if link.scheme() != "https" || link.host_str() != Some(PIPELINE_RESULT_ORIGIN) {
+        return None;
+    }
+    let combined = match link.fragment() {
+        Some(fragment) => format!("{}#{}", link.path(), fragment),
+        None => link.path().to_owned(),
+    };
+    let captures = PIPELINE_RESULT_LINK.captures(&combined)?;
+    let link_workspace = captures.get(1)?.as_str();
+    let link_slug = captures.get(2)?.as_str();
+    let build_number = captures.get(3)?.as_str();
+    if !link_workspace.eq_ignore_ascii_case(workspace) || !link_slug.eq_ignore_ascii_case(slug) {
+        return None;
+    }
+    Some(PipelineRun {
+        key: format!("{build_number}:{commit}"),
+        build_number: build_number.to_owned(),
+        commit: commit.to_owned(),
+    })
+}
+
+/// Sign-in and rate-limit failures fail the call; the rest are this check's.
+fn or_check_detail<T>(
+    read: ApiOutcome<T>,
+    denied: &str,
+    not_found: &str,
+) -> ApiOutcome<Result<T, String>> {
+    let error = match read {
+        Ok(value) => return Ok(Ok(value)),
+        Err(error) => error,
+    };
+    let propagate = matches!(
+        &error,
+        BitbucketPullRequestApiError::BitbucketApiError(api_error)
+            if matches!(
+                api_error,
+                BitbucketApiError::BitbucketResponseError { status: 429, .. }
+                    | BitbucketApiError::BitbucketResponseBodyReadError { status: 429, .. }
+                    | BitbucketApiError::SourceControlRateLimitPausedError(_)
+                    | BitbucketApiError::SettingsSecretUnresolvedError(_)
+            )
+    );
+    if propagate {
+        return Err(error);
+    }
+    let detail = match &error {
+        BitbucketPullRequestApiError::BitbucketApiError(
+            BitbucketApiError::BitbucketResponseError { status: 403, .. },
+        ) => denied.to_owned(),
+        BitbucketPullRequestApiError::BitbucketApiError(
+            BitbucketApiError::BitbucketResponseError { status: 404, .. }
+            | BitbucketApiError::BitbucketResponseBodyReadError { status: 404, .. },
+        ) => not_found.to_owned(),
+        _ => error.detail(),
+    };
+    Ok(Err(detail))
+}
+
 /// `resolvePullRequestAuthorFilter` from the contracts, which `ortres-types` does not carry.
 fn resolve_pull_request_author_filter(author: &str, viewer: &str) -> String {
     let trimmed = js_trim(author);
@@ -245,6 +359,7 @@ fn checks_of(checks: Vec<server_pull_request_checks::PullRequestCheck>) -> Vec<P
             status: check.status,
             description: check.description,
             url: check.url,
+            native_id: check.native_id,
             required: None,
             placeholder: None,
         })
@@ -417,6 +532,266 @@ impl BitbucketPullRequestProvider {
             state: pull_request.state,
             checks: checks_of(checks),
         })
+    }
+
+    async fn pipeline_of(
+        &self,
+        context: &BitbucketRequestContext,
+        input: &ProviderRepositoryRef,
+        run: &PipelineRun,
+    ) -> ApiOutcome<Result<BitbucketPipeline, String>> {
+        let read = self
+            .api
+            .get_pipeline(
+                context,
+                PipelineInput {
+                    repository: input.repository.clone(),
+                    build_number: run.build_number.clone(),
+                },
+            )
+            .await;
+        let pipeline = or_check_detail(
+            read,
+            PIPELINES_READ_DENIED,
+            &format!(
+                "Bitbucket has no pipeline {} in this repository.",
+                run.build_number
+            ),
+        )?;
+        let pipeline = match pipeline {
+            Ok(pipeline) => pipeline,
+            Err(detail) => return Ok(Err(detail)),
+        };
+        if !pipeline
+            .commit
+            .as_deref()
+            .is_some_and(|commit| commit.eq_ignore_ascii_case(&run.commit))
+        {
+            return Ok(Err(
+                "This check links to a pipeline that built another commit.".to_owned(),
+            ));
+        }
+        Ok(Ok(pipeline))
+    }
+
+    async fn pipeline_log(
+        &self,
+        context: &BitbucketRequestContext,
+        input: &ProviderRepositoryRef,
+        run: Option<PipelineRun>,
+        tail_lines: usize,
+    ) -> ApiOutcome<CheckLogData> {
+        let Some(run) = run else {
+            return Ok(no_log(NOT_A_PIPELINE.to_owned()));
+        };
+        let pipeline = match self.pipeline_of(context, input, &run).await? {
+            Ok(pipeline) => pipeline,
+            Err(detail) => return Ok(no_log(detail)),
+        };
+        let listed = self
+            .api
+            .list_pipeline_steps(
+                context,
+                PipelineUuidInput {
+                    repository: input.repository.clone(),
+                    pipeline_uuid: pipeline.uuid.clone(),
+                },
+            )
+            .await;
+        let listed = match or_check_detail(
+            listed,
+            PIPELINES_READ_DENIED,
+            "Bitbucket has no steps for this pipeline.",
+        )? {
+            Ok(listed) => listed,
+            Err(detail) => return Ok(no_log(detail)),
+        };
+        let failed: Vec<_> = listed.iter().filter(|step| step.failed).collect();
+        // A check that is not failing has no failed step, so its last step stands for it.
+        let shown: Vec<_> = if !failed.is_empty() {
+            failed
+                .iter()
+                .take(MAX_STEP_LOGS.min(tail_lines))
+                .copied()
+                .collect()
+        } else {
+            listed
+                .iter()
+                .filter(|step| step.ran)
+                .next_back()
+                .into_iter()
+                .collect()
+        };
+        if shown.is_empty() {
+            return Ok(no_log("No step of this pipeline has run.".to_owned()));
+        }
+        let lines = tail_lines / shown.len();
+        let mut logs: Vec<String> = Vec::new();
+        let mut notes: Vec<String> = Vec::new();
+        let mut truncated = false;
+        for step in &shown {
+            let read = self
+                .api
+                .read_pipeline_step_log(
+                    context,
+                    PipelineStepLogInput {
+                        repository: input.repository.clone(),
+                        pipeline_uuid: pipeline.uuid.clone(),
+                        step_uuid: step.uuid.clone(),
+                    },
+                )
+                .await;
+            let read = or_check_detail(read, PIPELINES_READ_DENIED, NO_STEP_LOG)?;
+            match read {
+                Ok(step_log) if !step_log.body.is_empty() => {
+                    // Bitbucket ends a finished step's log with a blank line, which would take a
+                    // line of the tail.
+                    let (tail, cut) = tail_log_lines(step_log.body.trim_end(), lines);
+                    logs.push(format!("Step: {}\n{tail}", step.name));
+                    truncated |= cut || step_log.truncated;
+                    if step_log.truncated {
+                        notes.push(format!(
+                            "{}: The log is too large; this is from its start.",
+                            step.name
+                        ));
+                    }
+                }
+                Ok(_) => notes.push(format!("{}: {NO_STEP_LOG}", step.name)),
+                Err(detail) => notes.push(format!("{}: {detail}", step.name)),
+            }
+        }
+        let unshown: Vec<&str> = failed
+            .iter()
+            .skip(shown.len())
+            .map(|step| step.name.as_str())
+            .collect();
+        if !unshown.is_empty() {
+            notes.push(format!("Failed steps not shown: {}.", unshown.join(", ")));
+        }
+        Ok(CheckLogData {
+            log: (!logs.is_empty()).then(|| logs.join("\n\n")),
+            truncated,
+            detail: (!notes.is_empty()).then(|| notes.join(" ")),
+        })
+    }
+
+    /// Null once the pipeline has started again, else why it did not.
+    async fn rerun_pipeline(
+        &self,
+        context: &BitbucketRequestContext,
+        input: &ProviderRepositoryRef,
+        run: &PipelineRun,
+    ) -> ApiOutcome<Option<String>> {
+        let pipeline = match self.pipeline_of(context, input, run).await? {
+            Ok(pipeline) => pipeline,
+            Err(detail) => return Ok(Some(detail)),
+        };
+        if !pipeline.completed {
+            return Ok(Some(
+                "This pipeline has not finished, so there is nothing to re-run.".to_owned(),
+            ));
+        }
+        let Some(rerun_body) = pipeline.rerun_body else {
+            return Ok(Some(
+                "Bitbucket's API cannot repeat this pipeline as it ran. Re-run it in Bitbucket."
+                    .to_owned(),
+            ));
+        };
+        let body: Value = match serde_json::from_str(&rerun_body) {
+            Ok(body) => body,
+            Err(error) => return Ok(Some(error.to_string())),
+        };
+        let started = self
+            .api
+            .rerun_pipeline(
+                context,
+                PipelineRerunInput {
+                    repository: input.repository.clone(),
+                    body,
+                },
+            )
+            .await;
+        let started = or_check_detail(
+            started,
+            PIPELINES_WRITE_DENIED,
+            "Bitbucket has no Pipelines for this repository.",
+        )?;
+        Ok(started.err())
+    }
+
+    pub async fn get_check_logs(
+        &self,
+        input: &ProviderRepositoryRef,
+        checks: &[ProviderCheckReference],
+        tail_lines: usize,
+    ) -> Outcome<Vec<ProviderCheckLog>> {
+        let context = (self.request_context)();
+        let segments = repository_segments(&input.repository).map_err(fail("getCheckLogs"))?;
+        let mut logs = Vec::with_capacity(checks.len());
+        for check in checks {
+            let run = pipeline_run_of(check, &segments.workspace, &segments.slug);
+            let data = self
+                .pipeline_log(&context, input, run, tail_lines)
+                .await
+                .map_err(fail("getCheckLogs"))?;
+            logs.push(ProviderCheckLog {
+                name: check.name.clone(),
+                url: check.url.clone(),
+                log: data.log,
+                truncated: data.truncated,
+                detail: data.detail,
+            });
+        }
+        Ok(logs)
+    }
+
+    pub async fn rerun_checks(
+        &self,
+        input: &ProviderRepositoryRef,
+        checks: &[ProviderCheckReference],
+    ) -> Outcome<Vec<ProviderCheckRerun>> {
+        let context = (self.request_context)();
+        let segments = repository_segments(&input.repository).map_err(fail("rerunChecks"))?;
+        let located: Vec<(&ProviderCheckReference, Option<PipelineRun>)> = checks
+            .iter()
+            .map(|check| {
+                (
+                    check,
+                    pipeline_run_of(check, &segments.workspace, &segments.slug),
+                )
+            })
+            .collect();
+        // Checks that share a pipeline start it again once.
+        let mut runs: Vec<PipelineRun> = Vec::new();
+        for (_, run) in &located {
+            if let Some(run) = run
+                && !runs.iter().any(|seen| seen.key == run.key)
+            {
+                runs.push(run.clone());
+            }
+        }
+        let mut outcomes: HashMap<String, Option<String>> = HashMap::new();
+        for run in &runs {
+            let detail = self
+                .rerun_pipeline(&context, input, run)
+                .await
+                .map_err(fail("rerunChecks"))?;
+            outcomes.insert(run.key.clone(), detail);
+        }
+        Ok(located
+            .into_iter()
+            .map(|(check, run)| {
+                let detail = match run {
+                    None => Some(NOT_A_PIPELINE.to_owned()),
+                    Some(run) => outcomes.get(&run.key).cloned().unwrap_or(None),
+                };
+                ProviderCheckRerun {
+                    name: check.name.clone(),
+                    rerun: detail.is_none(),
+                    detail,
+                }
+            })
+            .collect())
     }
 
     /// The preview's `projectId` and `repository` are the service's to fill in.

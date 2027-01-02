@@ -689,7 +689,7 @@ impl ForgejoPullRequestProvider {
             std::collections::HashMap::new();
         for run in runs {
             let path = format!("{repository}/actions/runs/{run}/rerun");
-            let detail = match self.request(at, &path, Some("POST"), None).await {
+            let detail = match self.send(at, &path, Some("POST"), None).await {
                 Ok(_) => None,
                 Err(failed) => Some(failed.error.detail),
             };
@@ -751,13 +751,16 @@ impl ForgejoPullRequestProvider {
         let checks: Vec<Value> = forgejo_checks(&statuses, &pr.html_url)
             .into_iter()
             .map(|check| {
-                json!({
+                let mut value = json!({
                     "name": check.name,
                     "status": check.status,
                     "description": check.description,
                     "url": check.url,
-                    "nativeId": check.url.as_deref().and_then(forgejo_actions_run_id),
-                })
+                });
+                if let Some(native_id) = check.url.as_deref().and_then(forgejo_actions_run_id) {
+                    value["nativeId"] = json!(native_id);
+                }
+                value
             })
             .collect();
         mark_required_forgejo_checks(&checks, &policy)
@@ -1258,5 +1261,50 @@ mod tests {
         let detail = api.get_change_request(&reference(), 3).await.unwrap();
         assert_eq!(detail.merge_capabilities.fast_forward, Some(false));
         assert!(detail.merge_capabilities.merge);
+    }
+
+    #[tokio::test]
+    async fn reads_action_job_logs_and_reruns_the_run() {
+        let api = ForgejoPullRequestProvider::make(Arc::new(|input| {
+            let path = input.path.clone();
+            let method = input.method.clone();
+            Box::pin(async move {
+                let stdout = if path.ends_with("/logs") {
+                    "line1\nline2\n".to_owned()
+                } else if path.ends_with("/jobs") {
+                    json!([{
+                        "id": 9, "name": "unit", "status": "completed", "conclusion": "failure",
+                    }])
+                    .to_string()
+                } else if path.ends_with("/rerun") && method.as_deref() == Some("POST") {
+                    "{}".to_owned()
+                } else {
+                    "{}".to_owned()
+                };
+                Ok(SourceControlProcessOutput {
+                    exit_code: json!(0),
+                    stdout,
+                    stderr: String::new(),
+                    stdout_truncated: false,
+                    stderr_truncated: false,
+                    stdout_invalid_utf8: None,
+                    stderr_invalid_utf8: None,
+                })
+            })
+        }));
+        let check = ProviderCheckReference {
+            name: "ci / unit".to_owned(),
+            url: Some("https://forge.example:3000/maria/project/actions/runs/5".to_owned()),
+            native_id: Some("5".to_owned()),
+        };
+        let logs = api
+            .get_check_logs(&reference(), std::slice::from_ref(&check), 1)
+            .await
+            .unwrap();
+        assert_eq!(logs[0].log.as_deref(), Some("line2"));
+        assert_eq!(logs[0].detail, None);
+        let reruns = api.rerun_checks(&reference(), &[check]).await.unwrap();
+        assert!(reruns[0].rerun);
+        assert_eq!(reruns[0].detail, None);
     }
 }

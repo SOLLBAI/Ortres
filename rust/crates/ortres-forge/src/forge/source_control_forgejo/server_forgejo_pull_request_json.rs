@@ -492,6 +492,7 @@ pub fn forgejo_checks(statuses: &[ForgejoStatus], pull_request_url: &str) -> Vec
                     description,
                     url,
                     status,
+                    native_id: None,
                 },
                 None,
                 Some(at),

@@ -644,7 +644,7 @@ impl GitLabPullRequestProvider {
         tail_lines: usize,
     ) -> Outcome<Vec<ProviderCheckLog>> {
         self.cli
-            .read_check_logs(&input.cwd, Some(&input.host), checks, tail_lines)
+            .read_check_logs(&input.cwd, Some(input.host.as_str()), checks, tail_lines)
             .await
             .map_err(fail("getCheckLogs"))
     }
@@ -655,7 +655,7 @@ impl GitLabPullRequestProvider {
         checks: &[ProviderCheckReference],
     ) -> Outcome<Vec<ProviderCheckRerun>> {
         self.cli
-            .rerun_checks(&input.cwd, Some(&input.host), checks)
+            .rerun_checks(&input.cwd, Some(input.host.as_str()), checks)
             .await
             .map_err(fail("rerunChecks"))
     }

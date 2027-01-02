@@ -529,6 +529,7 @@ fn dedupe_checks(entries: Vec<CheckEntry>) -> Vec<PullRequestCheck> {
                     status: entry.check.status.clone(),
                     description: None,
                     url: Some(index.to_string()),
+                    native_id: None,
                 },
                 entry.workflow_name.clone(),
                 entry.at.clone(),

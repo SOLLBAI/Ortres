@@ -73,7 +73,7 @@ pub struct PullRequestCheck {
     pub url: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub required: Option<bool>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(rename = "nativeId", default, skip_serializing_if = "Option::is_none")]
     pub native_id: Option<String>,
     /**
      * Not a check: it stands for ones the host could not list, such as workflow runs awaiting
