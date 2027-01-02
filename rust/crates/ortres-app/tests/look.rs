@@ -38,18 +38,18 @@ mod windows {
                 let opening = cx.update(ortres_app::open_app_window);
                 let Ok((window, _)) = opening.await else { std::process::exit(1) };
                 let _ = window.update(cx, |_, window, _| window.activate_window());
-                wait(cx, 3000).await;
+                wait(cx, 1200).await;
                 save("page");
                 cx.update(|cx| ortres_app::shell::navigate("/settings/general", cx));
-                wait(cx, 2000).await;
+                wait(cx, 700).await;
                 save("sheet");
                 cx.update(ortres_app::shell::close_modal);
-                wait(cx, 1000).await;
+                wait(cx, 300).await;
                 save("closed");
                 let _ = window.update(cx, |_, window, cx| {
                     window.open_dialog(cx, |dialog, _, _| dialog.title("A dialog").child("Some text"));
                 });
-                wait(cx, 1500).await;
+                wait(cx, 600).await;
                 save("dialog");
                 let at = std::time::Instant::now();
                 let _ = ortres_winfd::active_window_picture();
