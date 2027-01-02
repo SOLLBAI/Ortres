@@ -1368,7 +1368,22 @@ impl AcpSession {
             let read_text_file = Arc::clone(&file_system.read_text_file);
             target_runtime
                 .handle_read_text_file(request_handler(self, move |session, request, _| {
-                    read_text_file(request, session.client_policy_context().policy.cwd)
+                    let policy = session.client_policy_context().policy;
+                    let extra_roots =
+                        policy
+                            .workspace
+                            .as_ref()
+                            .map_or_else(Vec::new, |workspace| {
+                                workspace
+                                    .extra_roots
+                                    .iter()
+                                    .cloned()
+                                    .chain(
+                                        workspace.folders.iter().map(|folder| folder.path.clone()),
+                                    )
+                                    .collect()
+                            });
+                    read_text_file(request, policy.cwd, extra_roots)
                 }))
                 .await;
             if let Some(write_text_file) = file_system.write_text_file.clone() {
