@@ -73,20 +73,23 @@ impl FlagScan {
     }
 }
 
+const CLEAN_HEAD_STATUS_ARGS: [&str; 8] = [
+    "-c",
+    "core.fsmonitor=false",
+    "status",
+    "--porcelain=v2",
+    "--branch",
+    "--no-ahead-behind",
+    "--untracked-files=normal",
+    "--ignore-submodules=none",
+];
+
 impl GitCheckpoints {
     /// The commit that the folder matches, with nothing changed, staged or untracked. `None`: it
     /// does not match, or Git has reasons not to say.
     pub async fn resolve_clean_head(&self, cwd: &str) -> Result<Option<String>, Value> {
         // One status reads both, so a moving HEAD cannot pair one commit with another's cleanliness.
-        let args = [
-            "-c",
-            "core.fsmonitor=false",
-            "status",
-            "--porcelain=v2",
-            "--branch",
-            "--untracked-files=normal",
-            "--ignore-submodules=none",
-        ];
+        let args = CLEAN_HEAD_STATUS_ARGS;
         let mut run = Run::new(CLEAN_HEAD_OPERATION, cwd, &args);
         // A status that refreshes the index would take the lock a user's Git command needs.
         let env = [("GIT_OPTIONAL_LOCKS".to_owned(), "0".to_owned())];
