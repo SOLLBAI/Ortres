@@ -172,6 +172,9 @@ pub struct BrowserView {
     returns: Option<FocusHandle>,
     /// The keys whose press went to the page, so that only their release follows.
     pressed: Vec<String>,
+    /// Text an input method is still composing, shown over the page until a commit replaces it.
+    pub(super) composing: Option<String>,
+    caret: Point<Pixels>,
     width: Entity<InputState>,
     height: Entity<InputState>,
     toolbar_size: Option<(u32, u32)>,
@@ -347,6 +350,8 @@ impl BrowserView {
             accept_focus: cx.focus_handle(),
             returns: None,
             pressed: Vec::new(),
+            composing: None,
+            caret: point(px(0.), px(0.)),
             width,
             height,
             toolbar_size: None,
@@ -1074,6 +1079,7 @@ impl BrowserView {
         let Some(at) = self.page_point(event.position, false) else {
             return;
         };
+        self.caret = event.position - self.stage.origin;
         self.flush();
         let again = self
             .pointer
@@ -1777,6 +1783,8 @@ impl BrowserView {
     /// The picture, and what lies over it.
     fn render_stage(&self, theme: &Theme, cx: &mut Context<Self>) -> AnyElement {
         let view = cx.entity().downgrade();
+        let painted = cx.entity();
+        let focus = self.focus.clone();
         let drawn = self.stage;
         let measure = canvas(
             move |bounds, window, cx| {
@@ -1788,7 +1796,13 @@ impl BrowserView {
                     });
                 }
             },
-            |_, _, _, _| {},
+            move |bounds, _, window, cx| {
+                window.handle_input(
+                    &focus,
+                    ElementInputHandler::new(bounds, painted.clone()),
+                    cx,
+                );
+            },
         )
         .absolute()
         .size_full();
@@ -1845,6 +1859,19 @@ impl BrowserView {
         stage
             .child(measure)
             .children(picture)
+            .children(self.composing.as_ref().map(|text| {
+                div()
+                    .absolute()
+                    .left(self.caret.x)
+                    .top(self.caret.y)
+                    .px_1()
+                    .rounded(px(4.))
+                    .border_1()
+                    .border_color(theme.colors.border)
+                    .bg(theme.colors.popover)
+                    .text_color(theme.colors.popover_foreground)
+                    .child(text.clone())
+            }))
             .children(self.render_agent_pointer(theme))
             .children(self.render_over(theme, cx))
             .test_support()
@@ -2526,6 +2553,106 @@ fn modifiers(held: &Modifiers) -> u8 {
         | u8::from(held.control) << 1
         | u8::from(held.platform) << 2
         | u8::from(held.shift) << 3
+}
+
+/// Text typed through an input method is composed over the page and sent once on commit.
+impl EntityInputHandler for BrowserView {
+    fn text_for_range(
+        &mut self,
+        _: std::ops::Range<usize>,
+        _: &mut Option<std::ops::Range<usize>>,
+        _: &mut Window,
+        _: &mut Context<Self>,
+    ) -> Option<String> {
+        None
+    }
+
+    fn selected_text_range(
+        &mut self,
+        _: bool,
+        _: &mut Window,
+        _: &mut Context<Self>,
+    ) -> Option<UTF16Selection> {
+        Some(UTF16Selection {
+            range: 0..0,
+            reversed: false,
+        })
+    }
+
+    fn marked_text_range(
+        &self,
+        _: &mut Window,
+        _: &mut Context<Self>,
+    ) -> Option<std::ops::Range<usize>> {
+        self.composing
+            .as_ref()
+            .map(|text| 0..text.encode_utf16().count())
+    }
+
+    fn unmark_text(&mut self, _: &mut Window, cx: &mut Context<Self>) {
+        if self.composing.take().is_some() {
+            cx.notify();
+        }
+    }
+
+    fn replace_text_in_range(
+        &mut self,
+        _: Option<std::ops::Range<usize>>,
+        text: &str,
+        _: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let had_composition = self.composing.take().is_some();
+        if !self.has_control() || self.dialog_open() {
+            if had_composition {
+                cx.notify();
+            }
+            return;
+        }
+        if !text.is_empty() {
+            self.send(json!({ "type": "text", "text": text }));
+        }
+        if had_composition || !text.is_empty() {
+            cx.notify();
+        }
+    }
+
+    fn replace_and_mark_text_in_range(
+        &mut self,
+        _: Option<std::ops::Range<usize>>,
+        text: &str,
+        _: Option<std::ops::Range<usize>>,
+        _: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.composing = (!text.is_empty()).then(|| text.to_owned());
+        cx.notify();
+    }
+
+    fn bounds_for_range(
+        &mut self,
+        _: std::ops::Range<usize>,
+        _: Bounds<Pixels>,
+        _: &mut Window,
+        _: &mut Context<Self>,
+    ) -> Option<Bounds<Pixels>> {
+        Some(Bounds::new(
+            point(
+                self.stage.origin.x + self.caret.x,
+                self.stage.origin.y + self.caret.y,
+            ),
+            size(px(1.), px(18.)),
+        ))
+    }
+
+    fn character_index_for_point(
+        &mut self,
+        _: Point<Pixels>,
+        _: &mut Window,
+        _: &mut Context<Self>,
+    ) -> Option<usize> {
+        None
+    }
 }
 
 impl Render for BrowserView {
