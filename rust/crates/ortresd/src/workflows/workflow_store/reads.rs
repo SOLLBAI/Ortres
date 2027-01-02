@@ -209,12 +209,13 @@ impl WorkflowStore {
     pub async fn running_threads(&self, run_id: &str) -> rusqlite::Result<Vec<RunningThread>> {
         self.select(
             "
-        SELECT thread_id, environment_id, turn_id FROM workflow_steps
+        SELECT name, thread_id, environment_id, turn_id FROM workflow_steps
         WHERE run_id = ? AND status = 'running' AND thread_id IS NOT NULL
       ",
             bind![run_id],
             |row| {
                 Ok(RunningThread {
+                    name: row.get("name")?,
                     thread_id: row.get("thread_id")?,
                     environment: row.get("environment_id")?,
                     turn_id: row.get("turn_id")?,

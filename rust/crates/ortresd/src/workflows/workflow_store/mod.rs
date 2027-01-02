@@ -724,18 +724,36 @@ impl WorkflowStore {
         .await
     }
 
-    /// The steps a cancelled run left in flight are over: nothing will end them.
-    pub async fn steps_cancelled(&self, run_id: &str, except: &str) -> rusqlite::Result<()> {
+    /// Closes steps with no agent turn, and agent steps whose turn the other side confirmed
+    /// stopped. A step whose stop failed stays running so the sweep retries it.
+    pub async fn steps_cancelled(
+        &self,
+        run_id: &str,
+        except: &str,
+        stopped: &[String],
+    ) -> rusqlite::Result<()> {
         let at = self.now()?;
         self.write(
             run_id,
             "
           UPDATE workflow_steps SET status = 'failed', detail = 'cancelled', ended_at = ?
-          WHERE run_id = ? AND status = 'running' AND name != ?
+          WHERE run_id = ? AND status = 'running' AND name != ? AND thread_id IS NULL
         ",
             bind![at, run_id, except],
         )
-        .await
+        .await?;
+        for name in stopped {
+            self.write(
+                run_id,
+                "
+              UPDATE workflow_steps SET status = 'failed', detail = 'cancelled', ended_at = ?
+              WHERE run_id = ? AND status = 'running' AND name = ?
+            ",
+                bind![at, run_id, name],
+            )
+            .await?;
+        }
+        Ok(())
     }
 
     /// Counts one more arrival at `name` in this run and returns the count.

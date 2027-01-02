@@ -33,6 +33,7 @@ pub(crate) struct Agents {
     /// What every turn ends with, once there is something.
     pub(crate) answer: watch::Sender<Option<Result<AgentResult, WorkflowAgentError>>>,
     pub(crate) interrupted: Mutex<Vec<String>>,
+    pub(crate) interrupt_failures: AtomicUsize,
 }
 
 impl WorkflowAgents for Agents {
@@ -82,6 +83,18 @@ impl WorkflowAgents for Agents {
         _environment: Option<&'a str>,
         _turn_id: Option<&'a str>,
     ) -> BoxFuture<'a, Result<String, WorkflowAgentError>> {
+        if self
+            .interrupt_failures
+            .fetch_update(Ordering::SeqCst, Ordering::SeqCst, |left| {
+                (left > 0).then(|| left - 1)
+            })
+            .is_ok()
+        {
+            return std::future::ready(Err(WorkflowAgentError {
+                reason: "the link is down".to_owned(),
+            }))
+            .boxed();
+        }
         self.interrupted.lock().unwrap().push(thread_id.to_owned());
         std::future::ready(Ok("stopped".to_owned())).boxed()
     }
@@ -117,6 +130,7 @@ impl Rig {
             agents: Arc::new(Agents {
                 answer: watch::Sender::new(None),
                 interrupted: Mutex::default(),
+                interrupt_failures: AtomicUsize::new(0),
             }),
         }
     }
@@ -599,6 +613,46 @@ async fn cancel_stops_the_agent_and_the_child_and_cleans_up_after_the_step() {
     open.send_replace(true);
     cancelling.await.unwrap().unwrap();
     assert_eq!(*ends.lock().unwrap(), [EndOutcome::Cancelled]);
+}
+
+#[tokio::test]
+async fn a_failed_stop_is_retried_by_a_later_sweep() {
+    let rig = Rig::new();
+    rig.agents.interrupt_failures.store(1, Ordering::SeqCst);
+    let open = gate(false);
+    let (step_store, step_open) = (rig.fixture.store.clone(), Arc::clone(&open));
+    let flow: Def = Arc::new(definition("w", move |run: RunContext| {
+        let (store, run_id) = (step_store.clone(), run.run_id.clone());
+        let open = Arc::clone(&step_open);
+        let code: StepCode<Value> = Arc::new(move |_: InStep| {
+            let (store, run_id, open) = (store.clone(), run_id.clone(), Arc::clone(&open));
+            async move {
+                store
+                    .step_thread(&run_id, "work", "thread-1", None, "turn-1")
+                    .await?;
+                let _ = open.wait_for(|open| *open).await;
+                Ok::<Value, Cause>(json!("done"))
+            }
+            .boxed()
+        });
+        async move { step(&run, "work", returning(), code).await }
+    }));
+    let (_engine, service) = rig.build(vec![flow]).await;
+    let id = started(&service, "w", "k").await;
+    spin().await;
+
+    service.cancel(&id, Some("no")).await.unwrap();
+    let detail = service.get(&id).await.unwrap();
+    assert_eq!(detail["run"]["status"], json!("cancelled"));
+    assert_eq!(detail["steps"][0]["status"], json!("running"));
+    assert!(rig.agents.interrupted.lock().unwrap().is_empty());
+
+    service.sweep().await.unwrap();
+    spin().await;
+    assert_eq!(*rig.agents.interrupted.lock().unwrap(), ["thread-1"]);
+    let detail = service.get(&id).await.unwrap();
+    assert_eq!(detail["steps"][0]["status"], json!("failed"));
+    assert_eq!(detail["steps"][0]["detail"], json!("cancelled"));
 }
 
 #[tokio::test]
