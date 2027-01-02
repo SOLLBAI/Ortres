@@ -64,7 +64,7 @@ pub fn prompt_link_repository(identity: &serde_json::Value) -> Option<String> {
         }
         return Some(path);
     }
-    if host == "dev.azure.com" && !(segments.len() >= 4 && segments[segments.len() - 3] == "_git") {
+    if host == "dev.azure.com" && !(segments.len() >= 4 && segments[segments.len() - 2] == "_git") {
         return None;
     }
     Some(format!("https://{host}/{path}"))
@@ -118,6 +118,10 @@ mod tests {
             prompt_link_repository(&azure).as_deref(),
             Some("https://dev.azure.com/org/project/_git/app")
         );
+        let azure_without_git = serde_json::json!({
+            "canonicalKey": "dev.azure.com/org/project/app"
+        });
+        assert_eq!(prompt_link_repository(&azure_without_git), None);
         assert_eq!(
             prompt_link_with_context("go", "https://gitlab.com/team/sub/app", None, None)
                 .as_deref(),

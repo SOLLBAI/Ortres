@@ -106,10 +106,7 @@ function repositoryOf(host: string, path: string): PromptLinkRepository | null {
   }
   const clean = [...segments];
   clean[clean.length - 1] = clean[clean.length - 1]!.replace(/\.git$/i, "");
-  if (
-    cleanHost === "dev.azure.com" &&
-    !(clean.length >= 4 && clean[clean.length - 3] === "_git")
-  ) {
+  if (cleanHost === "dev.azure.com" && !(clean.length >= 4 && clean[clean.length - 2] === "_git")) {
     return null;
   }
   const repositoryPath = clean.join("/");
