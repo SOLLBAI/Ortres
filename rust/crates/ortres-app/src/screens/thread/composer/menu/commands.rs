@@ -123,7 +123,10 @@ fn skill_item(skill: &Value, in_slash_menu: bool) -> Item {
             (None, None) => "Run provider skill".to_owned(),
         },
         badge: Some(badge(skill, in_slash_menu)),
-        choice: Choice::Insert(format!("${name}")),
+        choice: Choice::Skill {
+            text: format!("${name}"),
+            path: text(skill, "path").map(str::to_owned),
+        },
         is_path: false,
     }
 }

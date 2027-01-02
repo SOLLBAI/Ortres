@@ -15,6 +15,8 @@ static CURRENCY_AMOUNT: LazyLock<Option<Regex>> =
     LazyLock::new(|| Regex::new(r"^\.?[0-9][0-9,._]*(?:[kKmMbBtT]|[eE][0-9]+)?[.,;:!?)]*$").ok());
 static SLASH_COMMAND: LazyLock<Option<Regex>> =
     LazyLock::new(|| Regex::new(r"^/[A-Za-z0-9_:-]+(?:\s|$)").ok());
+static COLON_SKILL: LazyLock<Option<Regex>> =
+    LazyLock::new(|| Regex::new(r"^:(?=[\p{L}\p{N}_-]|$)(\S*)$").ok());
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ComposerTriggerKind {
@@ -124,6 +126,10 @@ pub fn detect_composer_trigger(text: &str, cursor: usize) -> Option<ComposerTrig
         return (!is_path)
             .then(|| trigger(ComposerTriggerKind::SlashCommand, query, range_start))
             .flatten();
+    }
+    if let Some(found) = COLON_SKILL.as_ref().and_then(|regex| regex.captures(token)) {
+        let query = found.get(1).map_or("", |query| query.as_str());
+        return trigger(ComposerTriggerKind::Skill, query, range_start);
     }
     let symbol = currency_symbol_len(token);
     if symbol.is_none()
@@ -286,6 +292,23 @@ mod tests {
             found("Use $review(#1"),
             Some((Skill, "review(#1".to_owned(), 4))
         );
+    }
+
+    #[test]
+    fn detects_the_colon_skill_form_but_not_clock_times() {
+        use ComposerTriggerKind::Skill;
+        for (text, query) in [
+            (":", ""),
+            (":review", "review"),
+            ("Use :2fa", "2fa"),
+            ("Use :123", "123"),
+        ] {
+            let start = text.rfind(':').unwrap();
+            assert_eq!(found(text), Some((Skill, query.to_owned(), start)));
+        }
+        for text in ["time 12:30", "Looks :(", "http://example.com", "::"] {
+            assert_eq!(found(text), None, "{text}");
+        }
     }
 
     #[test]
