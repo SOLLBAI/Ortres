@@ -101,7 +101,7 @@ function ProjectTeamRuntime({
               },
         );
       }}
-      onClaim={workspace.claimGroupRequest}
+      onClaim={workspace.claimEndedRequest}
       onOrphaned={workspace.retireOrphanedGroupRequest}
       isDelivering={workspace.isDeliveringRequest}
       onStartQueued={workspace.startQueuedTurn}

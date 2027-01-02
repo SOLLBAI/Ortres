@@ -421,6 +421,31 @@ describe("the team's task queue", () => {
     ]);
   });
 
+  it("does not make a card the server already made", () => {
+    const ops = runQueueOps(
+      {
+        runs: [],
+        messages: [],
+        turnItems: [
+          {
+            runId: "run-1",
+            type: "dynamic_tool",
+            status: "completed",
+            toolName: "team_queue_add",
+            input: { tasks: [{ key: "a", task: "Write A" }] },
+            output: { message: 'Card #4. "a" is card #4. The board is updated now.' },
+          },
+        ],
+      },
+      "run-1",
+    );
+    expect(ops).toEqual([{ kind: "add", key: "a", task: "Write A", card: 4, made: true }]);
+    const before = base();
+    const after = queue(before, ops);
+    expect(after.state.tasks).toEqual(before.tasks);
+    expect(after.notes).toEqual([]);
+  });
+
   it("keeps the manager's choice of worktree on a queued task", () => {
     const ops = runQueueOps(
       {

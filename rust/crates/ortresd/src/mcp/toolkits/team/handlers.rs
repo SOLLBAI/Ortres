@@ -1,9 +1,8 @@
 //! Port of `apps/server/src/mcp/toolkits/team/handlers.ts`. The team chat runs in the web app:
-//! most tools here only answer whether a call will go through, and the web applies it when the
-//! caller's turn ends.
+//! tools that start or stop work only answer whether a call will go through, and the team chat
+//! applies it when the caller's turn ends. The queue tools change the board at once.
 
 use std::collections::{HashMap, HashSet};
-use std::sync::{Mutex, PoisonError};
 
 use futures::FutureExt as _;
 use futures::future::BoxFuture;
@@ -11,6 +10,13 @@ use ortres_shared::js_json;
 use ortres_shared::js_text::js_trim;
 use ortres_shared::team_planning::{TaskPlanItem, TaskPriority, TeamBrief};
 use ortres_shared::team_runtime::mentions::{USER, mentioned_names};
+use ortres_shared::team_runtime::requests::stopped_task_ids;
+use ortres_shared::team_runtime::stamp::Stamp;
+use ortres_shared::team_runtime::state::parse as parse_team_state;
+use ortres_shared::team_runtime::task_cards::number_cards;
+use ortres_shared::team_runtime::task_queue::{QueueChange, apply_queue_ops};
+use ortres_shared::team_runtime::turn::{BOARD_UPDATED, QueueOp, asked_ops};
+use ortres_shared::team_runtime::words::shown;
 use ortres_shared::team_work::{
     find_team_message_by_ref, is_cancel_only_task, team_send_line_tasks,
 };
@@ -24,8 +30,8 @@ use crate::mcp::mcp_tool_access::{Access, check_here};
 use crate::mcp::thread_access::{ThreadAccessReads, read_caller, unavailable};
 use crate::mcp::tool_handler::{ToolCall, ToolHandler, ToolOutcome};
 use crate::team_document::board_and_rules::{
-    PromisedCards, move_refusal, number_new_cards, remove_refusal, rule_add_refusal,
-    rule_remove_refusal, rule_update_refusal, running_handoff_task, unknown_member_refusal,
+    add_refusal, move_refusal, remove_refusal, rule_add_refusal, rule_remove_refusal,
+    rule_update_refusal, running_handoff_task, unknown_member_refusal,
 };
 use crate::team_document::build_member_brief::{
     PlanTasksInput, add_tasks_to_document, apply_workflow_preview, build_member_brief, plan_tasks,
@@ -43,10 +49,8 @@ use crate::team_document::{
     member_for_thread, parse_team_document,
 };
 
-/// `PromisedTeamCards`: cards promised to each team's manager, by project and team. In memory: the
-/// team chat makes them when the turn ends, and a promise lost to a restart only means the call is
-/// made again.
-pub type PromisedTeamCards = Mutex<HashMap<String, PromisedCards>>;
+/// How often a change of the board is tried again when someone else saved the team first.
+const BOARD_TRIES: u32 = 6;
 
 /// Why a tool stops early.
 #[derive(Debug)]
@@ -88,8 +92,6 @@ pub trait TeamHost: ThreadAccessReads {
         project_id: &'a str,
         key: &'a str,
     ) -> BoxFuture<'a, Option<String>>;
-
-    fn promised(&self) -> &PromisedTeamCards;
 
     /// The time now, as `DateTime.formatIso` writes it.
     fn now(&self) -> String;
@@ -657,12 +659,8 @@ async fn apply<H: TeamHost>(host: &H, scope: &McpInvocationScope, input: Workflo
     }))
 }
 
-// The team chat applies queue changes when the manager's turn ends, as it does hand-offs.
-fn queued(what: &str) -> String {
-    format!(
-        "{what} when your turn ends. Cards in To do wait there until you hand them out with team_send `tasks`, or the user does."
-    )
-}
+const CARDS_WAIT: &str =
+    "Cards in To do wait there until you hand them out with team_send `tasks`, or the user does.";
 
 const MANAGER_ONLY: &str = "Only the team manager can queue tasks.";
 
@@ -688,24 +686,6 @@ async fn queue_refusal<H: TeamHost>(
 struct ManagerTeam {
     doc: TeamDocument,
     group: TeamDocumentGroup,
-    promised_key: String,
-}
-
-fn promised_key(project_id: &str, group_id: &str) -> String {
-    format!("{project_id}:{group_id}")
-}
-
-/// Runs `read` with the cards promised to one team's manager.
-fn with_promised<H: TeamHost, T>(
-    host: &H,
-    key: &str,
-    read: impl FnOnce(&mut PromisedCards) -> T,
-) -> T {
-    let mut all = host
-        .promised()
-        .lock()
-        .unwrap_or_else(PoisonError::into_inner);
-    read(all.entry(key.to_string()).or_default())
 }
 
 /// The manager's team, for calls that check cards; the failure says why the call did nothing.
@@ -716,10 +696,122 @@ async fn manager_team<H: TeamHost>(
     refuse(queue_refusal(host, scope).await?)?;
     let loaded = load_team(host, scope, &Target::default()).await?;
     Ok(ManagerTeam {
-        promised_key: promised_key(&loaded.project_id, &loaded.group.id),
         doc: loaded.workspace.doc,
         group: loaded.group,
     })
+}
+
+/// A card a call made, or the card its work joined.
+struct MadeCard {
+    key: String,
+    number: u64,
+    joined: bool,
+}
+
+/// What a queue tool did to the board.
+#[derive(Default)]
+struct BoardChange {
+    made: Vec<MadeCard>,
+    /// What could not be done, for the manager.
+    notes: Vec<String>,
+}
+
+impl BoardChange {
+    fn answer(&self, what: &str) -> Value {
+        let mut message = vec![what, BOARD_UPDATED];
+        message.extend(self.notes.iter().map(String::as_str));
+        json!({ "message": message.join(" ") })
+    }
+}
+
+/// Makes the changes in the stored team, with the rules the board itself follows. `None` for the
+/// document when nothing changed.
+fn changed_board(
+    loaded: &Loaded,
+    ops: &[QueueOp],
+    at: &str,
+) -> Result<(BoardChange, Option<Value>), Stop> {
+    let unreadable = |_| Stop::Fail(unavailable());
+    let raw = js_json::stringify(&loaded.workspace.raw).map_err(unreadable)?;
+    let mut state =
+        parse_team_state(&raw, &loaded.project_id).ok_or_else(|| Stop::Fail(unavailable()))?;
+    let (group_id, manager_id) = (loaded.group.id.as_str(), loaded.manager_id.as_str());
+    let request = state.group_requests.iter().rfind(|request| {
+        request.is_running() && request.group_id == group_id && request.agent_id == manager_id
+    });
+    let parent = request.and_then(|request| request.handoff_task_id.clone());
+    let depth = request.and_then(|request| request.depth).unwrap_or(0) + 1;
+    let change = QueueChange {
+        group_id,
+        manager_id,
+        parent_task_id: parent.as_deref(),
+        depth,
+        handoff_limit: state
+            .group(group_id)
+            .map(|group| state.handoff_limit(group)),
+        stopped_task_ids: stopped_task_ids(&state),
+        by_user: false,
+    };
+    let before = state.tasks.clone();
+    let mut ids = || uuid::Uuid::new_v4().to_string();
+    let mut stamp = Stamp { at, ids: &mut ids };
+    let notes = apply_queue_ops(&mut state, &change, ops, &mut stamp).notes;
+    number_cards(&mut state);
+    let known: HashSet<&str> = before.iter().map(|task| task.id.as_str()).collect();
+    let made = state
+        .tasks
+        .iter()
+        .filter(|task| !known.contains(task.id.as_str()))
+        .filter_map(|task| {
+            let number = task.card?;
+            Some(MadeCard {
+                key: task.queue.as_ref()?.key.clone(),
+                number,
+                joined: before.iter().any(|other| other.card == Some(number)),
+            })
+        })
+        .collect();
+    let done = BoardChange {
+        made,
+        notes: notes.iter().map(|note| shown(note).to_owned()).collect(),
+    };
+    if state.tasks == before {
+        return Ok((done, None));
+    }
+    at.clone_into(&mut state.updated_at);
+    Ok((done, Some(encoded(&state)?)))
+}
+
+/// Changes the board now, so the manager and the user see it while the turn still runs. The
+/// failure says why nothing changed.
+async fn change_board<H: TeamHost>(
+    host: &H,
+    scope: &McpInvocationScope,
+    ops: &[QueueOp],
+) -> Result<BoardChange, Stop> {
+    let mut refused: Option<(Option<String>, Stop)> = None;
+    for _ in 0..BOARD_TRIES {
+        let loaded = load_team(host, scope, &Target::default()).await?;
+        let revision = loaded.workspace.revision.clone();
+        // Nobody saved in between, so the same save would fail again.
+        if let Some((_, stop)) = refused.take_if(|(tried, _)| *tried == revision) {
+            return Err(stop);
+        }
+        let (done, changed) = changed_board(&loaded, ops, &host.now())?;
+        let Some(raw) = changed else {
+            return if done.notes.is_empty() {
+                Ok(done)
+            } else {
+                Err(invalid(done.notes.join(" ")))
+            };
+        };
+        match save_team(host, &loaded.project_id, &raw, revision.clone()).await {
+            Ok(()) => return Ok(done),
+            Err(Stop::Fail(failure)) => refused = Some((revision, Stop::Fail(failure))),
+            Err(stop) => return Err(stop),
+        }
+    }
+    Err(refused.map_or_else(|| Stop::Fail(unavailable()), |(_, stop)| stop))
 }
 
 /// A refusal when a task names an issue number with a title that belongs to another issue, read
@@ -772,7 +864,12 @@ async fn issue_mix_up_refusal<H: TeamHost>(
     Ok(None)
 }
 
-async fn queue_add<H: TeamHost>(host: &H, scope: &McpInvocationScope, input: QueueAdd) -> Answer {
+async fn queue_add<H: TeamHost>(
+    host: &H,
+    scope: &McpInvocationScope,
+    input: QueueAdd,
+    ops: &[QueueOp],
+) -> Answer {
     let team = manager_team(host, scope).await?;
     let tasks: Vec<(Option<String>, String)> = input
         .tasks
@@ -788,21 +885,30 @@ async fn queue_add<H: TeamHost>(host: &H, scope: &McpInvocationScope, input: Que
         )));
     }
     refuse(issue_mix_up_refusal(host, scope, &tasks).await?)?;
-    let entries: Vec<(&str, &str)> = input
-        .tasks
-        .iter()
-        .map(|entry| (entry.key.as_str(), entry.task.as_str()))
+    let keys: Vec<&str> = input.tasks.iter().map(|entry| entry.key.as_str()).collect();
+    refuse(add_refusal(&team.doc, &team.group, &keys))?;
+    let done = change_board(host, scope, ops).await?;
+    if done.made.is_empty() {
+        return Err(invalid(done.notes.join(" ")));
+    }
+    let new = || done.made.iter().filter(|card| !card.joined);
+    let head = match (new().next(), new().next_back()) {
+        (Some(first), Some(last)) if first.number != last.number => {
+            format!("Cards #{} to #{}. ", first.number, last.number)
+        }
+        (Some(card), _) => format!("Card #{}. ", card.number),
+        _ => String::new(),
+    };
+    let cards: Vec<String> = (done.made.iter())
+        .map(|card| {
+            let verb = if card.joined { "goes on" } else { "is" };
+            format!("\"{}\" {verb} card #{}", card.key, card.number)
+        })
         .collect();
-    let text = with_promised(host, &team.promised_key, |promised| {
-        number_new_cards(&team.doc, &team.group, promised, &entries)
-    })
-    .map_err(invalid)?;
-    Ok(json!({
-        "message": format!(
-            "{text} You can use these numbers now, in this same turn. {}",
-            queued("They go in To do")
-        ),
-    }))
+    Ok(done.answer(&format!(
+        "{head}{}. They are in To do now, and you can use these numbers in this same turn. {CARDS_WAIT}",
+        cards.join(", ")
+    )))
 }
 
 fn card_names(cards: &[u64]) -> String {
@@ -813,7 +919,12 @@ fn card_names(cards: &[u64]) -> String {
         .join(", ")
 }
 
-async fn queue_move<H: TeamHost>(host: &H, scope: &McpInvocationScope, input: QueueMove) -> Answer {
+async fn queue_move<H: TeamHost>(
+    host: &H,
+    scope: &McpInvocationScope,
+    input: QueueMove,
+    ops: &[QueueOp],
+) -> Answer {
     let team = manager_team(host, scope).await?;
     if input.position.is_some() && input.before.is_some() {
         return Err(invalid(
@@ -830,35 +941,26 @@ async fn queue_move<H: TeamHost>(host: &H, scope: &McpInvocationScope, input: Qu
     }
     let mut named = input.cards.clone();
     named.extend(input.before);
-    let refusal = with_promised(host, &team.promised_key, |promised| {
-        move_refusal(&team.doc, &team.group, &named, promised)
-    });
-    refuse(refusal)?;
+    refuse(move_refusal(&team.doc, &team.group, &named))?;
+    let done = change_board(host, scope, ops).await?;
     let place = match input.before {
         None => format!("to number {} in To do", input.position.unwrap_or(1)),
         Some(before) => format!("before card #{before}"),
     };
-    let moves = if input.cards.len() == 1 {
-        "moves"
-    } else {
-        "move"
-    };
-    Ok(json!({
-        "message": format!(
-            "{} {moves} {place} when your turn ends; the other cards renumber themselves.",
-            card_names(&input.cards)
-        ),
-    }))
+    Ok(done.answer(&format!(
+        "{} moved {place}; the other cards renumbered themselves.",
+        card_names(&input.cards)
+    )))
 }
 
 /// `keyedQueue`: `team_queue_edit` and `team_queue_send` name waiting tasks by key. A key a member
-/// already took refuses the whole call. `entries` are `(key, send_to)` pairs.
-async fn keyed_queue<H: TeamHost>(
+/// already took refuses the whole call. `entries` are `(key, send_to)` pairs; the answer is what
+/// the manager should know about them.
+async fn check_keys<H: TeamHost>(
     host: &H,
     scope: &McpInvocationScope,
-    describe: String,
     entries: &[(&str, Option<&str>)],
-) -> Answer {
+) -> Result<Vec<String>, Stop> {
     refuse(queue_refusal(host, scope).await?)?;
     let checks = async {
         let Some(caller) = caller(host, scope).await? else {
@@ -887,9 +989,21 @@ async fn keyed_queue<H: TeamHost>(
     if !refusals.is_empty() {
         return Err(invalid(refusals.join("\n")));
     }
-    let mut message = vec![queued(&describe)];
-    message.extend(checks.into_iter().filter_map(|check| check.warning));
-    Ok(json!({ "message": message.join(" ") }))
+    Ok(checks
+        .into_iter()
+        .filter_map(|check| check.warning)
+        .collect())
+}
+
+async fn queue_edit<H: TeamHost>(
+    host: &H,
+    scope: &McpInvocationScope,
+    input: QueueEdit,
+    ops: &[QueueOp],
+) -> Answer {
+    check_keys(host, scope, &[(&input.key, None)]).await?;
+    let done = change_board(host, scope, ops).await?;
+    Ok(done.answer(&format!("\"{}\" has changed.", input.key)))
 }
 
 /// Why tasks handed out with `tool` would not go out: the checks the `@name:` lines and board
@@ -993,16 +1107,13 @@ async fn send<H: TeamHost>(host: &H, scope: &McpInvocationScope, input: Send) ->
         String::new()
     };
     let checked = async {
-        let (caller, workspace, member_id, group) =
+        let (_, workspace, member_id, group) =
             match calling_member(host, scope, "team_send").await? {
                 Ok(found) => found,
                 Err(refusal) => return Ok(Some(refusal)),
             };
         let numbers: Vec<u64> = cards.iter().map(|entry| entry.card).collect();
-        let key = promised_key(&caller.project_id, &group.id);
-        let missing = with_promised(host, &key, |promised| {
-            missing_card_refusal(&workspace.doc, &group, "hand", &numbers, promised)
-        });
+        let missing = missing_card_refusal(&workspace.doc, &group, "hand", &numbers);
         if missing.is_some() {
             return Ok(missing);
         }
@@ -1187,16 +1298,13 @@ async fn queue_remove<H: TeamHost>(
     host: &H,
     scope: &McpInvocationScope,
     input: QueueRemove,
+    ops: &[QueueOp],
 ) -> Answer {
     let team = manager_team(host, scope).await?;
     let keys: Vec<&str> = input.keys.iter().map(String::as_str).collect();
-    let refusal = with_promised(host, &team.promised_key, |promised| {
-        remove_refusal(&team.doc, &team.group, &keys, promised)
-    });
-    refuse(refusal)?;
-    Ok(json!({
-        "message": format!("{} card(s) leave the board when your turn ends.", keys.len()),
-    }))
+    refuse(remove_refusal(&team.doc, &team.group, &keys))?;
+    let done = change_board(host, scope, ops).await?;
+    Ok(done.answer(&format!("{} card(s) are off the board.", keys.len())))
 }
 
 async fn rule_read<H: TeamHost>(host: &H, scope: &McpInvocationScope, input: RuleRead) -> Answer {
@@ -1699,6 +1807,11 @@ const TOOLS: [&str; 17] = [
     "t3_team_workflow_apply",
 ];
 
+/// The changes a queue tool asks for, read the way the team chat reads a call.
+fn ops_of(tool: &'static str, arguments: &Map<String, Value>) -> Vec<QueueOp> {
+    asked_ops(tool, &Value::Object(arguments.clone()), &Value::Null)
+}
+
 /// Decodes the parameters, checks the tool's access rule, and runs it, as `McpToolAccess` does.
 async fn run_as<H, T>(
     host: &H,
@@ -1745,19 +1858,33 @@ pub async fn run<H: TeamHost>(
         "team_task_status" => {
             run_as(h, scope, Acts, a, async |i| task_status(h, scope, i).await).await
         }
-        "team_queue_add" => run_as(h, scope, Acts, a, async |i| queue_add(h, scope, i).await).await,
+        "team_queue_add" => {
+            let ops = ops_of("team_queue_add", &a);
+            run_as(h, scope, Acts, a, async |i| {
+                queue_add(h, scope, i, &ops).await
+            })
+            .await
+        }
         "team_queue_edit" => {
-            let edit = async |i: QueueEdit| {
-                let describe = format!("\"{}\" changes", i.key);
-                keyed_queue(h, scope, describe, &[(&i.key, None)]).await
-            };
-            run_as(h, scope, Acts, a, edit).await
+            let ops = ops_of("team_queue_edit", &a);
+            run_as(h, scope, Acts, a, async |i| {
+                queue_edit(h, scope, i, &ops).await
+            })
+            .await
         }
         "team_queue_move" => {
-            run_as(h, scope, Acts, a, async |i| queue_move(h, scope, i).await).await
+            let ops = ops_of("team_queue_move", &a);
+            run_as(h, scope, Acts, a, async |i| {
+                queue_move(h, scope, i, &ops).await
+            })
+            .await
         }
         "team_queue_remove" => {
-            run_as(h, scope, Acts, a, async |i| queue_remove(h, scope, i).await).await
+            let ops = ops_of("team_queue_remove", &a);
+            run_as(h, scope, Acts, a, async |i| {
+                queue_remove(h, scope, i, &ops).await
+            })
+            .await
         }
         "team_queue_send" => {
             let send_keys = async |i: QueueSend| {
@@ -1771,7 +1898,13 @@ pub async fn run<H: TeamHost>(
                     .iter()
                     .map(|entry| (entry.key.as_str(), Some(entry.to.as_str())))
                     .collect();
-                keyed_queue(h, scope, describe.join("; "), &entries).await
+                let warnings = check_keys(h, scope, &entries).await?;
+                let mut message = vec![format!(
+                    "{} when your turn ends. {CARDS_WAIT}",
+                    describe.join("; ")
+                )];
+                message.extend(warnings);
+                Ok(json!({ "message": message.join(" ") }))
             };
             run_as(h, scope, Acts, a, send_keys).await
         }
