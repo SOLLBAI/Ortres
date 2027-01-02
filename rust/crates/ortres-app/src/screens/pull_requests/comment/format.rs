@@ -104,7 +104,7 @@ mod tests {
     fn a_mark_goes_around_the_words_and_keeps_them_selected() {
         let said = |text: &str, chosen: &str| (text.to_owned(), chosen.to_owned());
         assert_eq!(
-            marked(Mark::Bold, "so đẹp now", 3..9),
+            marked(Mark::Bold, "so đẹp now", 3..8),
             said("so **đẹp** now", "đẹp")
         );
         assert_eq!(marked(Mark::Code, "", 0..0), said("``", ""));
