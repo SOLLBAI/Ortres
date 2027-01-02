@@ -66,6 +66,23 @@ fn refuses_only_both_ends_of_a_conflict() {
 }
 
 #[test]
+fn patch_for_a_model_uses_minimal_then_falls_back_to_the_fast_algorithm() {
+    let minimal = context_patch_args("--minimal", &[]);
+    assert!(minimal.iter().any(|arg| arg == "--minimal"));
+    assert!(minimal.iter().any(|arg| arg == "--cached"));
+    assert!(!minimal.iter().any(|arg| arg == "--diff-algorithm=myers"));
+    let fallback = context_patch_args("--diff-algorithm=myers", &[]);
+    assert!(fallback.iter().any(|arg| arg == "--diff-algorithm=myers"));
+    assert!(!fallback.iter().any(|arg| arg == "--minimal"));
+    let range = context_patch_args("--minimal", &["--end-of-options", "a..b"]);
+    assert!(range.ends_with(&[
+        "--minimal".to_owned(),
+        "--end-of-options".to_owned(),
+        "a..b".to_owned()
+    ]));
+}
+
+#[test]
 fn keeps_the_objects_of_the_repository_readable() {
     let counted = "count: 0\nalternate: /plain\nalternate: \"/quo\\\"ted\"\n";
     let env = private_objects(Path::new("/private"), "/re\"po:x", counted);
