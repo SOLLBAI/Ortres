@@ -122,6 +122,15 @@ impl TurnContext {
         position
     }
 
+    /// A fresh native item id whose position has not been used yet.
+    pub fn fresh_item_id(&self, stem: &str) -> String {
+        let positions = self
+            .positions
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        format!("{stem}:{}", positions.len())
+    }
+
     /// The `OrchestrationV2ProviderTurn` record, without its optional fields.
     pub fn record(&self, status: &str, completed_at: Option<&str>) -> Value {
         json!({

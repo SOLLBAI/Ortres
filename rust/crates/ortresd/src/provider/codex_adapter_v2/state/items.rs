@@ -517,6 +517,40 @@ fn fields(value: Value) -> Map<String, Value> {
     }
 }
 
+/// Hook output can carry terminal colour and title sequences; a notice only shows plain text.
+fn plain_hook_text(text: &str) -> String {
+    let mut plain = String::with_capacity(text.len());
+    let mut chars = text.chars().peekable();
+    while let Some(ch) = chars.next() {
+        if ch != '\u{1b}' {
+            plain.push(ch);
+            continue;
+        }
+        match chars.next() {
+            Some('[') => {
+                for next in chars.by_ref() {
+                    if ('\u{40}'..='\u{7e}').contains(&next) {
+                        break;
+                    }
+                }
+            }
+            Some(']') => {
+                while let Some(next) = chars.next() {
+                    if next == '\u{07}' {
+                        break;
+                    }
+                    if next == '\u{1b}' && chars.peek() == Some(&'\\') {
+                        chars.next();
+                        break;
+                    }
+                }
+            }
+            Some(_) | None => {}
+        }
+    }
+    plain
+}
+
 impl State {
     /// `item/started`. Every item but reasoning reserves its position here.
     pub fn item_started(&mut self, payload: &Value) {
@@ -946,29 +980,70 @@ impl State {
         );
     }
 
-    /// `hook/completed`: why a hook stopped the turn, which the turn's end says.
+    /// `hook/completed`: warnings and feedback a hook showed, and why it stopped the turn.
     pub fn hook_completed(&mut self, payload: &Value) {
         let run = &payload["run"];
-        let Some(turn) = text_of(payload, "turnId")
-            .filter(|_| run["status"] == "stopped")
-            .and_then(|turn_id| self.turns.active.get_mut(turn_id))
+        let Some(turn) =
+            text_of(payload, "turnId").and_then(|turn_id| self.turns.active.get_mut(turn_id))
         else {
             return;
         };
         if turn.context.native_thread_id() != text_of(payload, "threadId") {
             return;
         }
-        let entries = run["entries"].as_array().into_iter().flatten();
-        let reasons: Vec<String> = entries
-            .filter(|entry| entry["kind"] == "stop")
-            .filter_map(|entry| trim_text(text_of(entry, "text")))
-            .collect();
-        if reasons.is_empty() {
-            return;
-        }
+        let entries: &[Value] = run["entries"]
+            .as_array()
+            .map(Vec::as_slice)
+            .unwrap_or_default();
+        let entry_text = |kind: &str| {
+            entries
+                .iter()
+                .filter(|entry| entry["kind"] == kind)
+                .filter_map(|entry| text_of(entry, "text"))
+                .map(plain_hook_text)
+                .map(|text| text.trim().to_owned())
+                .filter(|text| !text.is_empty())
+                .collect::<Vec<_>>()
+                .join("\n")
+        };
         let event = text_of(run, "eventName").unwrap_or_default();
         let source = text_of(run, "source").map_or_else(String::new, |name| format!(" ({name})"));
-        turn.hook_stop_reason = Some(format!("{event} hook{source}: {}", reasons.join("\n")));
+        let hook_label = format!("{event} hook{source}");
+        let notice = [entry_text("warning"), entry_text("feedback")]
+            .into_iter()
+            .filter(|text| !text.is_empty())
+            .collect::<Vec<_>>()
+            .join("\n");
+        if !notice.is_empty() {
+            // `run.id` names the handler, not the run, so a hook firing twice needs its own item.
+            let native_item_id = turn.context.fresh_item_id(&format!(
+                "hook-warning:{}:{}",
+                turn.context.provider_turn_id,
+                text_of(run, "id").unwrap_or_default()
+            ));
+            let (_, started_at) = turn.context.position(&native_item_id, None);
+            let (_, mut turn_item) = turn.context.item(
+                &native_item_id,
+                "system_notice",
+                ("completed", "completed"),
+                true,
+                &started_at,
+            );
+            turn_item["nodeId"] = json!(turn.context.node_id);
+            turn_item["nativeItemRef"]["strength"] = json!("weak");
+            turn_item["type"] = json!("system_notice");
+            turn_item["title"] = json!(hook_label);
+            turn_item["message"] = json!(notice);
+            self.events.emit(turn_item_updated(turn_item));
+        }
+        if run["status"] != "stopped" {
+            return;
+        }
+        let reason = entry_text("stop");
+        if reason.is_empty() {
+            return;
+        }
+        turn.hook_stop_reason = Some(format!("{hook_label}: {reason}"));
     }
 
     /// Unloading an idle thread kills its terminals without completing their command items, while
