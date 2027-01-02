@@ -218,7 +218,7 @@ async fn serve(
 }
 
 fn pixmaps() -> Pixmaps {
-    vec![(PICTURE_SIDE, PICTURE_SIDE, sni::argb(PICTURE))]
+    vec![(PICTURE_SIDE, PICTURE_SIDE, sni::argb_pixels(PICTURE))]
 }
 
 struct Item(Arc<Shared>);

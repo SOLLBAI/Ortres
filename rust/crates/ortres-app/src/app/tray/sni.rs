@@ -51,7 +51,7 @@ pub fn chosen(id: i32, event: &str) -> Option<TrayCommand> {
 }
 
 /// `IconPixmap` wants ARGB in network byte order.
-pub fn argb(rgba: &[u8]) -> Vec<u8> {
+pub fn argb_pixels(rgba: &[u8]) -> Vec<u8> {
     let pixels = rgba.as_chunks::<4>().0.iter();
     pixels
         .flat_map(|[red, green, blue, alpha]| [*alpha, *red, *green, *blue])
@@ -104,7 +104,10 @@ mod tests {
     }
 
     #[test]
-    fn the_picture_turns_to_argb() {
-        assert_eq!(argb(&[1, 2, 3, 4, 5, 6, 7, 8]), [4, 1, 2, 3, 8, 5, 6, 7]);
+    fn the_picture_turns_to_argb_pixels() {
+        assert_eq!(
+            argb_pixels(&[1, 2, 3, 4, 5, 6, 7, 8]),
+            [4, 1, 2, 3, 8, 5, 6, 7]
+        );
     }
 }
