@@ -251,6 +251,10 @@ fn strings(values: &[&str]) -> Vec<String> {
     values.iter().map(|value| (*value).to_owned()).collect()
 }
 
+fn is_commit_sha(value: &str) -> bool {
+    (7..=64).contains(&value.len()) && value.chars().all(|character| character.is_ascii_hexdigit())
+}
+
 fn canonicalize_existing_path(value: &str) -> String {
     ortres_fs::read_file::node_realpath(value).unwrap_or_else(|_| value.to_owned())
 }
@@ -510,6 +514,61 @@ impl Request {
             .fetch_remote_branch(&self.remote_branch(cwd, &name), &self.local_branch)
             .await?;
         Ok(())
+    }
+
+    /// A closed or merged pull request's source branch can move on without it, so its branch
+    /// starts at the commit the host recorded, not at a tip.
+    async fn materialize_settled_head(&self, head_sha: &str) -> Result<String, Fault> {
+        let cwd = self.input.cwd.as_str();
+        let mut head = self.git().resolve_commit(cwd, head_sha).await.ok();
+        if head.is_none() {
+            let fetched = async {
+                let git_ref = self.change_request_head_ref(cwd).await?;
+                self.git().fetch_ref_commit(cwd, &git_ref).await?;
+                Ok::<_, Fault>(())
+            };
+            let _ = fetched.await;
+            head = self.git().resolve_commit(cwd, head_sha).await.ok();
+        }
+        if head.is_none() {
+            let fetched = async {
+                let repository = head_repository(&self.pull_request);
+                if repository.is_none() && self.pull_request.is_cross_repository == Some(true) {
+                    return Ok(());
+                }
+                let remote = match repository {
+                    Some(repository) => self.fork_remote(cwd, repository).await?.name,
+                    None => self.git().resolve_primary_remote_name(cwd).await?,
+                };
+                let remote = self.remote_branch(cwd, &remote);
+                self.git().fetch_remote_tracking_branch(&remote).await?;
+                Ok::<_, Fault>(())
+            };
+            let _ = fetched.await;
+            head = self.git().resolve_commit(cwd, head_sha).await.ok();
+        }
+        let Some(commit) = head else {
+            return Err(Fault::Git(manager_error(
+                OPERATION,
+                cwd,
+                &format!(
+                    "Pull request #{} is no longer open, and the commit it ended on is gone from its host, so it can't be checked out.",
+                    self.pull_request.number
+                ),
+            )));
+        };
+        self.git()
+            .create_branch(cwd, &self.local_branch, &commit)
+            .await?;
+        Ok(commit)
+    }
+
+    fn settled_head_sha(&self) -> Option<String> {
+        if self.pull_request.state == "open" {
+            return None;
+        }
+        let head_sha = js_trim(self.pull_request.head_sha.as_deref()?);
+        is_commit_sha(head_sha).then(|| head_sha.to_owned())
     }
 
     /// `materializePullRequestHeadBranch`.
@@ -1055,7 +1114,13 @@ impl Request {
             });
         }
 
-        self.materialize().await?;
+        let settled_commit = match self.settled_head_sha() {
+            Some(head_sha) => Some(self.materialize_settled_head(&head_sha).await?),
+            None => None,
+        };
+        if settled_commit.is_none() {
+            self.materialize().await?;
+        }
         let fetched = self.find_local_head_branch(root, true).await?;
         if let Some(prepared) = self.answer_for_checkout(fetched.as_ref(), root).await? {
             return Ok(prepared);
@@ -1066,10 +1131,18 @@ impl Request {
             .await
             .map_err(Fault::Git)?;
         self.run_setup_script(&path).await;
+        let on_head = match &settled_commit {
+            None => true,
+            Some(commit) => self
+                .git()
+                .resolve_commit(&path, "HEAD")
+                .await
+                .is_ok_and(|head| head == *commit),
+        };
         Ok(Prepared {
             branch,
             worktree_path: Some(path),
-            on_head: true,
+            on_head,
         })
     }
 }
